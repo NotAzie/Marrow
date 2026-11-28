@@ -1,0 +1,142 @@
+"""Checkpointed wake and rest transitions. Contract: contracts/body/lifecycle.md"""
+
+from marrow.body import budget
+from marrow.core import drives
+from marrow.core.state import State
+from marrow.core.tick import run_tick
+from marrow.hands import checkpoint, rollback
+from marrow.memory import consolidate, episodic, semantic
+from marrow.research import explore
+from marrow.self import model, narrative
+
+WORK_COST = 2
+REST_DRIVE_RECOVERY = 0.2
+RESEARCH_THRESHOLD = 0.7
+
+
+def advance(state):
+    """Charge one checkpointed work cycle, or return a rest transition."""
+    if budget.remaining() < WORK_COST:
+        return rest(state)
+
+    checkpoint_id = checkpoint.save(state)
+    try:
+        successor = run_tick(state)
+    except BaseException as exc:
+        _undo(checkpoint_id, exc)
+        raise
+    return {"kind": "tick", "state": successor, "checkpoint_id": checkpoint_id}
+
+
+def rest(state):
+    """Consolidate a replay batch and recover under one rollback checkpoint."""
+    # Contract signature: rest(state) -> report
+    checkpoint_id = checkpoint.save(state)
+    try:
+        balance = budget.replenish()
+        research_report = None
+        if (max(state.drives.get("curiosity", 0.0), state.drives.get("research", 0.0)) >= RESEARCH_THRESHOLD
+                and budget.remaining() >= explore.RESEARCH_COST):
+            history = episodic.tail(explore.HISTORY_LIMIT)
+            ledger = state.self_model.get("research", {})
+            persisted_sources = ledger.get("sources", []) if isinstance(ledger, dict) else []
+            recent_sources = [
+                entry.get("body", {}).get("source")
+                for entry in history
+                if entry.get("kind") == "research"
+                and entry.get("body", {}).get("source")
+            ]
+            known_sources = list(dict.fromkeys(
+                source
+                for source in list(persisted_sources) + recent_sources
+                if isinstance(source, str) and source.strip()
+            ))
+            question = explore.next_question()
+            research_report = explore.read(
+                question, state.tick, checkpoint_id, known_sources
+            )
+
+        sleep_report = consolidate.sleep_pass(episodic, semantic)
+
+        levels = dict(state.drives)
+        if "energy" in levels:
+            levels = drives.satisfy(
+                levels, "energy", min(REST_DRIVE_RECOVERY, levels["energy"])
+            )
+
+        episode_id = episodic.append(
+            {
+                "t": state.tick,
+                "kind": "rest",
+                "body": {
+                    "episodes_read": sleep_report["episodes_read"],
+                    "facts_written": sleep_report["facts_written"],
+                    "budget": balance,
+                    "research": research_report,
+                    "energy_recovered": state.drives.get("energy", 0.0) - levels.get("energy", 0.0),
+                    "checkpoint_id": checkpoint_id,
+                },
+            }
+        )
+        self_model = model.update(
+            {
+                "kind": "rest",
+                "tick": state.tick,
+                "episode": episode_id,
+                "facts_written": sleep_report["facts_written"],
+                "research": research_report,
+            }
+        )
+        narrative.append(
+            {
+                "t": state.tick,
+                "kind": "rest",
+                "text": (
+                    f"I rested after reviewing {sleep_report['episodes_read']} episodes; "
+                    f"I kept {sleep_report['facts_written']} sourced facts and recovered my budget."
+                    + _research_narrative(research_report)
+                ),
+            }
+        )
+        rested = State(
+            drives=levels,
+            memory_ref=state.memory_ref,
+            self_model=self_model,
+            goal_queue=state.goal_queue,
+            tick=state.tick,
+            seed=state.seed,
+        )
+    except BaseException as exc:
+        _undo(checkpoint_id, exc)
+        raise
+
+    return {
+        "kind": "rest",
+        "state": rested,
+        "checkpoint_id": checkpoint_id,
+        "sleep": sleep_report,
+        "research": research_report,
+    }
+
+
+def _research_narrative(report):
+    if report is None:
+        return ""
+    question = report["question"]
+    if report["status"] == "read":
+        return (
+            f" I read arXiv {report['source']} about {question} and kept "
+            f"{report['beliefs_added']} sourced claims after checking them for conflicts."
+        )
+    if report["status"] == "failed":
+        return f" I tried to research {question}, but the read failed: {report['error']}."
+    return f" I searched for {question}, but found {report['status'].replace('_', ' ')}."
+
+
+def _undo(checkpoint_id, original):
+    try:
+        rollback.undo(checkpoint_id)
+    except Exception as rollback_error:
+        raise RuntimeError(
+            f"lifecycle rollback failed for {checkpoint_id}: {rollback_error}"
+        ) from original

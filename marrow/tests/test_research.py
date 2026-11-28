@@ -1,0 +1,339 @@
+"""Contract tests for research/. One TestCase per module; contracts/research/."""
+
+import importlib.util
+import unittest
+
+from marrow.tests import support
+
+HAS_PYPDF = importlib.util.find_spec("pypdf") is not None
+
+
+@unittest.skipUnless(HAS_PYPDF, "pypdf is not installed; run the suite with .venv/bin/python")
+class TestExtract(unittest.TestCase):
+    def test_text_from_the_pdf_fixture(self):
+        from marrow.research.extract import text
+        self.assertIn("Marrow conformance fixture.", text(support.minimal_pdf_bytes()))
+
+    def test_claims_are_traceable_to_the_text(self):
+        from marrow.research.extract import claims, text
+        body = text(support.minimal_pdf_bytes())
+        self.assertTrue(claims(body))
+        for claim in claims(body):
+            start, end = claim["span"]
+            self.assertEqual(body[start:end], claim["statement"])
+
+    def test_non_pdf_bytes_are_rejected(self):
+        from marrow.research.extract import text
+        with self.assertRaises(ValueError):
+            text(b"not a pdf at all")
+
+    def test_truncated_pdf_is_a_value_error(self):
+        from marrow.research.extract import text
+        with self.assertRaises(ValueError):
+            text(support.minimal_pdf_bytes()[:120])
+
+    def test_claims_keep_order_and_drop_noise(self):
+        from marrow.research.extract import claims
+        body = "Drives decay over time. Safety matters more. ok\n\n7"
+        found = claims(body)
+        self.assertEqual([c["statement"] for c in found],
+                         ["Drives decay over time.", "Safety matters more."])
+        self.assertEqual([c["span"][0] for c in found], sorted(c["span"][0] for c in found))
+        self.assertTrue(all(c["source"] is None for c in found))
+
+    def test_claims_drop_unterminated_title_and_author_fragments(self):
+        from marrow.research.extract import claims
+        body = (
+            "Tracking Any Point with Agentic Visual Reasoning\n"
+            "Xuweiyi Chen and Linzhan Mou\n"
+            "We present a method that improves tracking accuracy."
+        )
+        found = claims(body)
+        self.assertEqual(
+            [claim["statement"] for claim in found],
+            ["We present a method that improves tracking accuracy."],
+        )
+
+    def test_empty_text_yields_no_claims(self):
+        from marrow.research.extract import claims
+        self.assertEqual(claims(""), [])
+        self.assertEqual(claims("   \n\t "), [])
+
+
+class TestBeliefs(unittest.TestCase):
+    def test_belief_without_a_source_is_invalid(self):
+        from marrow.research.beliefs import assert_
+        from marrow.memory import semantic
+        with support.isolated_store():
+            for bad in ("", None):
+                with self.subTest(source=bad):
+                    with self.assertRaises(ValueError):
+                        assert_(support.make_claim(), bad, 0.8)
+            self.assertEqual(semantic.query(["drives"], 5), [])
+
+    def test_confidence_outside_unit_range_is_rejected(self):
+        from marrow.research.beliefs import assert_
+        with support.isolated_store():
+            with self.assertRaises(ValueError):
+                assert_(support.make_claim(), support.SOURCE_ARXIV, 1.5)
+            with self.assertRaises(ValueError):
+                assert_(support.make_claim(), support.SOURCE_ARXIV, True)
+
+    def test_contradict_reads_and_does_not_delete(self):
+        from marrow.research import beliefs
+        from marrow.memory import semantic
+        with support.isolated_store():
+            beliefs.assert_(support.make_claim("Drives decay."), support.SOURCE_ARXIV, 0.9)
+            before = semantic.query(["drives"], 10)
+            found = beliefs.contradict(support.make_claim("Drives never decay."))
+            self.assertIsInstance(found, list)
+            self.assertTrue(found)
+            self.assertEqual(found[0]["source"], support.SOURCE_ARXIV)
+            self.assertEqual(found[0]["confidence"], 0.9)
+            self.assertEqual(semantic.query(["drives"], 10), before)
+
+    def test_stored_belief_is_queryable_with_its_source(self):
+        from marrow.research.beliefs import assert_
+        from marrow.memory import semantic
+        with support.isolated_store():
+            belief_id = assert_(support.make_claim("Drives decay exponentially."), support.SOURCE_ARXIV, 0.8)
+            stored = semantic.query(["decay"], 5)
+            self.assertEqual([fact["id"] for fact in stored], [belief_id])
+            self.assertEqual(stored[0]["source"], support.SOURCE_ARXIV)
+            self.assertEqual(stored[0]["confidence"], 0.8)
+
+    def test_restating_a_belief_is_not_a_contradiction(self):
+        from marrow.research import beliefs
+        with support.isolated_store():
+            beliefs.assert_(support.make_claim("Drives decay."), support.SOURCE_ARXIV, 0.9)
+            self.assertEqual(beliefs.contradict(support.make_claim("Drives decay.")), [])
+            self.assertEqual(beliefs.contradict(support.make_claim("Birds migrate south.")), [])
+
+    def test_malformed_claims_are_rejected(self):
+        from marrow.research.beliefs import assert_, contradict
+        with support.isolated_store():
+            for bad in (None, "drives decay", {}, {"statement": ""}):
+                with self.subTest(claim=bad):
+                    with self.assertRaises(ValueError):
+                        assert_(bad, support.SOURCE_ARXIV, 0.5)
+                    with self.assertRaises(ValueError):
+                        contradict(bad)
+
+
+class TestExplore(unittest.TestCase):
+    def test_reader_advances_to_the_next_search_page_after_ten_attempts(self):
+        from unittest import mock
+        from marrow.core.state import State
+        from marrow.hands import checkpoint
+        from marrow.memory import episodic
+        from marrow.research import explore
+        from marrow.senses import papers
+
+        topic = '"intrinsic motivation"'
+        first_page = [f"2401.{index:05d}v1" for index in range(10)]
+        next_source = "2611.13113v1"
+        pdf = _pdf_with_text(
+            "Abstract. We show that intrinsic motivation guides learning. 1 Introduction."
+        )
+        with support.isolated_store():
+            state = State(
+                drives={"curiosity": 0.8}, memory_ref="mem:research-pages",
+                self_model={}, goal_queue=[], tick=10, seed=7,
+            )
+            checkpoint_id = checkpoint.save(state)
+            for index, source in enumerate(first_page):
+                episodic.append({
+                    "t": index, "kind": "research",
+                    "body": {"question": topic, "status": "read", "source": source},
+                })
+            with mock.patch("time.sleep"), \
+                 mock.patch.object(
+                     papers, "search_page",
+                     side_effect=lambda question, start: first_page if start == 0 else [next_source],
+                 ) as search_page, \
+                 mock.patch.object(papers, "fetch", return_value=pdf):
+                report = explore.read(topic, 10, checkpoint_id, first_page)
+            self.assertEqual(report["status"], "read")
+            self.assertEqual(report["source"], next_source)
+            self.assertEqual([call.args[1] for call in search_page.call_args_list], [0, 10])
+
+    def test_research_topics_use_exact_concepts(self):
+        from marrow.research.explore import TOPICS
+        self.assertEqual(
+            TOPICS,
+            (
+                '"intrinsic motivation"',
+                '"continual learning"',
+                '"open-ended learning"',
+                '"active inference"',
+            ),
+        )
+
+    def test_research_discards_layout_fragments_and_keeps_a_proposition(self):
+        from unittest import mock
+        from marrow.core.state import State
+        from marrow.hands import checkpoint
+        from marrow.memory import semantic
+        from marrow.research import explore
+        from marrow.senses import papers
+
+        pdf = _pdf_with_text(
+            "AGENT TRACKING STUDY. Abstract. "
+            "Authors: Xuweiyi Chen.\n"
+            "point localization and visibility prediction.\n"
+            "We show that AGENTAP improves point localization accuracy. 1 Introduction."
+        )
+        with support.isolated_store():
+            state = State(
+                drives={"curiosity": 0.8}, memory_ref="mem:research-quality",
+                self_model={}, goal_queue=[], tick=1, seed=7,
+            )
+            checkpoint_id = checkpoint.save(state)
+            with mock.patch("time.sleep"), \
+                 mock.patch.object(papers, "search_page", return_value=[support.SOURCE_ARXIV]), \
+                 mock.patch.object(papers, "fetch", return_value=pdf):
+                report = explore.read("agent tracking", 1, checkpoint_id)
+            facts = semantic.query(["agentap", "localization"], 10)
+            self.assertEqual(report["beliefs_added"], 1)
+            self.assertEqual(
+                [fact["statement"] for fact in facts],
+                ["We show that AGENTAP improves point localization accuracy."],
+            )
+
+    def test_research_stores_abstract_claims_not_later_body_sentences(self):
+        from unittest import mock
+        from marrow.core.state import State
+        from marrow.hands import checkpoint
+        from marrow.memory import semantic
+        from marrow.research import explore
+        from marrow.senses import papers
+
+        abstract = (
+            "We present a persistent agent that organizes its memories and goals. "
+            "Our evaluation shows that the agent improves its predictions over time. "
+            "The system stores each finding with a traceable source for later review."
+        )
+        pdf = _pdf_with_text(
+            "Persistent Agents. Authors: A. Researcher. Abstract. " + abstract +
+            " 1 Introduction. We demonstrate that unrelated body text enters the paper."
+        )
+        with support.isolated_store():
+            state = State(
+                drives={"curiosity": 0.8}, memory_ref="mem:research-abstract",
+                self_model={}, goal_queue=[], tick=2, seed=7,
+            )
+            checkpoint_id = checkpoint.save(state)
+            with mock.patch("time.sleep"), \
+                 mock.patch.object(papers, "search_page", return_value=[support.SOURCE_ARXIV]), \
+                 mock.patch.object(papers, "fetch", return_value=pdf):
+                explore.read("persistent agents", 2, checkpoint_id)
+            facts = semantic.query(["agent", "memories", "predictions", "source"], 20)
+            statements = [fact["statement"] for fact in facts]
+            self.assertTrue(any("persistent agent" in item.lower() for item in statements))
+            self.assertEqual(semantic.query(["unrelated", "body", "text"], 20), [])
+
+    def test_curiosity_research_extracts_and_keeps_sourced_claims_under_checkpoint(self):
+        from unittest import mock
+        from marrow.core.state import State
+        from marrow.hands import checkpoint
+        from marrow.memory import episodic, semantic
+        from marrow.research import explore
+        from marrow.senses import papers
+
+        with support.isolated_store():
+            state = State(
+                drives={"curiosity": 0.8, "energy": 0.3, "safety": 0.2},
+                memory_ref="mem:research",
+                self_model={},
+                goal_queue=[],
+                tick=1,
+                seed=7,
+            )
+            checkpoint_id = checkpoint.save(state)
+            with mock.patch("time.sleep"), \
+                 mock.patch.object(papers, "search_page", return_value=[support.SOURCE_ARXIV]), \
+                 mock.patch.object(
+                     papers, "fetch",
+                     return_value=_pdf_with_text(
+                         "Abstract. We show that Marrow is a conformance fixture. 1 Introduction."
+                     ),
+                 ):
+                report = explore.read(
+                    "intrinsic motivation", 1, checkpoint_id, known_sources=[]
+                )
+
+            self.assertEqual(report["status"], "read")
+            self.assertEqual(report["source"], support.SOURCE_ARXIV)
+            self.assertGreater(report["beliefs_added"], 0)
+            facts = semantic.query(["marrow", "conformance"], 10)
+            self.assertTrue(facts)
+            self.assertEqual(facts[0]["source"], support.SOURCE_ARXIV)
+            self.assertEqual(episodic.tail(1)[0]["kind"], "research")
+
+    def test_research_rejects_a_source_claim_that_conflicts_with_memory(self):
+        from unittest import mock
+        from marrow.core.state import State
+        from marrow.hands import checkpoint
+        from marrow.memory import semantic
+        from marrow.research import explore
+        from marrow.senses import papers
+
+        with support.isolated_store():
+            state = State(
+                drives={"curiosity": 0.8, "energy": 0.3, "safety": 0.2},
+                memory_ref="mem:research",
+                self_model={},
+                goal_queue=[],
+                tick=1,
+                seed=7,
+            )
+            checkpoint_id = checkpoint.save(state)
+            semantic.write(
+                {"statement": "Marrow is not a conformance fixture.", "confidence": 0.7},
+                "user:prior",
+            )
+            with mock.patch("time.sleep"), \
+                 mock.patch.object(papers, "search_page", return_value=[support.SOURCE_ARXIV]), \
+                 mock.patch.object(
+                     papers, "fetch",
+                     return_value=_pdf_with_text(
+                         "Abstract. We show that Marrow is a conformance fixture. 1 Introduction."
+                     ),
+                 ):
+                report = explore.read(
+                    "intrinsic motivation", 1, checkpoint_id, known_sources=[]
+                )
+
+            self.assertEqual(report["beliefs_added"], 0)
+            self.assertGreater(report["conflicts"], 0)
+            self.assertEqual(len(semantic.query(["marrow"], 10)), 1)
+
+
+def _pdf_with_text(text):
+    """Build a minimal one-page PDF for real pypdf extraction tests."""
+    stream = f"BT /F1 12 Tf 40 160 Td ({text.replace(chr(10), ') Tj T* (')}) Tj ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 250] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        f"<< /Length {len(stream.encode('ascii'))} >>\nstream\n{stream}\nendstream".encode("ascii"),
+    ]
+    output = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(output))
+        output.extend(f"{number} 0 obj\n".encode("ascii"))
+        output.extend(body + b"\nendobj\n")
+    xref = len(output)
+    output.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+    for offset in offsets[1:]:
+        output.extend(f"{offset:010d} 00000 n \n".encode("ascii"))
+    output.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(output)
+
+
+if __name__ == "__main__":
+    unittest.main()

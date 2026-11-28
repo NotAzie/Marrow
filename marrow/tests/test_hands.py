@@ -1,0 +1,433 @@
+"""Contract tests for hands/. One TestCase per module; contracts/hands/."""
+
+import unittest
+
+from marrow.tests import support
+
+
+def _tree(path):
+    """(file count, total bytes) under `path`, creating nothing."""
+    if not path.is_dir():
+        return (0, 0)
+    files = [entry for entry in path.iterdir() if entry.is_file()]
+    return (len(files), sum(entry.stat().st_size for entry in files))
+
+
+class TestExec(unittest.TestCase):
+    def test_write_reports_create_update_and_unchanged_truthfully(self):
+        from marrow.hands import exec as hands_exec
+
+        with support.temp_dir(), support.isolated_store():
+            state = support.make_state()
+            step = {"op": "write", "args": {"path": "note.txt", "text": "one"}}
+            first = hands_exec.run(step, state)
+            second = hands_exec.run(step, state)
+            step["args"]["text"] = "two"
+            third = hands_exec.run(step, state)
+            self.assertEqual(first["observed"]["effect"], "file created")
+            self.assertEqual(second["observed"]["effect"], "file unchanged")
+            self.assertEqual(third["observed"]["effect"], "file updated")
+
+    def test_interrupt_during_mutation_restores_file_budget_and_checkpoint(self):
+        from unittest import mock
+        from marrow.body import budget
+        from marrow.hands import checkpoint, exec as hands_exec
+
+        with support.temp_dir() as root, support.isolated_store():
+            target = root / "partial.txt"
+
+            def interrupt_after_partial_write(op, args, state):
+                from marrow.hands import sandbox
+                path = sandbox.confine(args["path"])
+                path.write_text("partial")
+                raise KeyboardInterrupt
+
+            with mock.patch.object(hands_exec, "_perform", side_effect=interrupt_after_partial_write):
+                with self.assertRaises(KeyboardInterrupt):
+                    hands_exec.run(
+                        {"op": "write", "args": {"path": "partial.txt", "text": "full"}},
+                        support.make_state(),
+                    )
+
+            self.assertFalse(target.exists())
+            self.assertEqual(budget.remaining(), support.BUDGET_UNITS)
+            self.assertEqual(checkpoint.list(), [])
+
+    def test_mutating_exec_spends_budget_after_its_checkpoint(self):
+        from marrow.body import budget
+        from marrow.hands import checkpoint, exec as hands_exec
+        with support.temp_dir(), support.isolated_store():
+            state = support.make_state()
+            result = hands_exec.run(
+                {"op": "write", "args": {"path": "note.txt", "text": "one"}}, state
+            )
+            self.assertTrue(result["ok"])
+            self.assertEqual(budget.remaining(), support.BUDGET_UNITS - 1)
+            self.assertEqual(checkpoint.restore(result["checkpoint_id"]).tick, state.tick)
+
+    def test_checkpoint_exists_before_the_step_runs(self):
+        from marrow.hands import checkpoint, exec as hands_exec
+        with support.temp_dir() as root, support.isolated_store():
+            state = support.make_state()
+            before = set(checkpoint.list())
+            result = hands_exec.run({"op": "write", "args": {"path": str(root / "x"), "text": "v"}, "effect": "file created"}, state)
+            self.assertIn(result["checkpoint_id"], checkpoint.list())
+            self.assertNotIn(result["checkpoint_id"], before)
+
+    def test_denied_op_never_runs(self):
+        from marrow.hands import checkpoint, exec as hands_exec
+        with support.temp_dir() as root, support.isolated_store():
+            before = checkpoint.list()
+            with self.assertRaises(PermissionError):
+                hands_exec.run({"op": "rm_rf", "args": {"path": str(root / "x")}, "effect": "none"}, support.make_state())
+            self.assertEqual(checkpoint.list(), before)
+            self.assertFalse((root / "x").exists())
+
+    def test_escaping_path_is_refused_before_any_checkpoint(self):
+        from marrow.hands import checkpoint, exec as hands_exec
+        with support.temp_dir(), support.isolated_store():
+            before = checkpoint.list()
+            with self.assertRaises(PermissionError):
+                hands_exec.run({"op": "write", "args": {"path": "../escape.txt", "text": "v"}}, support.make_state())
+            self.assertEqual(checkpoint.list(), before)
+
+    def test_write_then_undo_leaves_no_file(self):
+        from marrow.hands import checkpoint, exec as hands_exec, rollback
+        with support.temp_dir() as root, support.isolated_store():
+            result = hands_exec.run({"op": "write", "args": {"path": str(root / "deep" / "x.txt"), "text": "v"}}, support.make_state())
+            self.assertTrue(result["ok"])
+            self.assertEqual((root / "deep" / "x.txt").read_text(), "v")
+            rollback.undo(result["checkpoint_id"])
+            self.assertFalse((root / "deep").exists())
+
+    def test_failed_step_is_reported_and_left_for_rollback(self):
+        from marrow.hands import checkpoint, exec as hands_exec, rollback
+        with support.temp_dir() as root, support.isolated_store():
+            (root / "blocked").write_text("a file, not a directory")
+            state = support.make_state(tick=2)
+            result = hands_exec.run({"op": "write", "args": {"path": str(root / "blocked" / "x.txt"), "text": "v"}}, state)
+            self.assertFalse(result["ok"])
+            self.assertTrue(result["error"])
+            self.assertIn(result["checkpoint_id"], checkpoint.list())
+            restored = rollback.undo(result["checkpoint_id"])
+            self.assertEqual(support.state_snapshot(restored), support.state_snapshot(state))
+            self.assertFalse((root / "blocked" / "x.txt").exists())
+
+    def test_read_is_confined_and_checkpointed_before_execution(self):
+        from marrow.hands import checkpoint, exec as hands_exec
+        with support.temp_dir() as root, support.isolated_store():
+            (root / "note.txt").write_text("inside")
+            result = hands_exec.run({"op": "read", "args": {"path": "note.txt"}}, support.make_state())
+            self.assertEqual(result["observed"]["text"], "inside")
+            self.assertIsNotNone(result["checkpoint_id"])
+            self.assertIn(result["checkpoint_id"], checkpoint.list())
+            with self.assertRaises(PermissionError):
+                hands_exec.run({"op": "read", "args": {"path": "/etc/hostname"}}, support.make_state())
+
+    def test_required_action_vocabulary_is_allowlisted(self):
+        from marrow.hands.sandbox import allow
+        required = (
+            "read", "write", "append", "delete", "move", "list", "grep",
+            "fetch_url", "search_papers", "fetch_paper", "extract_claims",
+            "assert_belief", "contradict_belief", "run_shell", "run_test",
+            "compose_file", "split_file", "diff", "journal", "ask_user", "rest",
+        )
+        self.assertEqual([verb for verb in required if not allow(verb)], [])
+
+    def test_structured_actions_are_checkpointed_and_rollback_as_one_unit(self):
+        from unittest import mock
+        from marrow.hands import checkpoint, exec as hands_exec, rollback
+        from marrow.senses import papers, web
+
+        with support.temp_dir() as root, support.isolated_store():
+            (root / "source.txt").write_text("alpha\nbeta\n")
+            (root / "left.txt").write_text("same\n")
+            (root / "right.txt").write_text("same\n")
+            (root / "paper.pdf").write_bytes(support.minimal_pdf_bytes())
+            state = support.make_state()
+            steps = [
+                {"op": "list", "args": {"path": "."}},
+                {"op": "grep", "args": {"path": "source.txt", "pattern": "alpha"}},
+                {"op": "diff", "args": {"left": "left.txt", "right": "right.txt"}},
+                {"op": "run_shell", "args": {"command": "pwd"}},
+                {"op": "run_test", "args": {"checks": [{"kind": "contains", "path": "source.txt", "text": "beta"}]}},
+                {"op": "compose_file", "args": {"path": "composed.txt", "text": "one\ntwo\n"}},
+                {"op": "split_file", "args": {"path": "source.txt", "directory": "parts", "lines_per_file": 1}},
+                {"op": "journal", "args": {"path": "journal.txt", "text": "observed"}},
+                {"op": "assert_belief", "args": {"statement": "A test claim is true.", "source": "fixture:1", "confidence": 0.5}},
+                {"op": "contradict_belief", "args": {"statement": "A test claim is false."}},
+                {"op": "ask_user", "args": {"question": "Should I keep this test note?"}},
+                {"op": "fetch_url", "args": {"url": "https://example.test/page", "path": "page.txt"}},
+                {"op": "search_papers", "args": {"query": '"intrinsic motivation"'}},
+                {"op": "fetch_paper", "args": {"id": "2401.01234", "path": "fetched.pdf"}},
+                {"op": "extract_claims", "args": {"path": "paper.pdf"}},
+                {"op": "rest", "args": {}},
+                {"op": "move", "args": {"source": "left.txt", "destination": "moved.txt"}},
+                {"op": "delete", "args": {"path": "moved.txt"}},
+            ]
+            with mock.patch.object(web, "fetch", return_value="page contents"), \
+                 mock.patch.object(papers, "search", return_value=["2401.01234"]), \
+                 mock.patch.object(papers, "fetch", return_value=support.minimal_pdf_bytes()):
+                results = [hands_exec.run(step, state) for step in steps]
+            self.assertTrue(all(result["ok"] for result in results))
+            self.assertTrue(all(result["checkpoint_id"] for result in results))
+            for result in reversed(results):
+                rollback.undo(result["checkpoint_id"])
+            self.assertEqual(checkpoint.list(), [])
+            self.assertTrue((root / "source.txt").is_file())
+            self.assertFalse((root / "composed.txt").exists())
+            self.assertFalse((root / "page.txt").exists())
+
+    def test_shell_interpreter_rejects_metacharacters_and_confines_files(self):
+        from marrow.hands import exec as hands_exec
+        with support.temp_dir() as root, support.isolated_store():
+            with self.assertRaises(ValueError):
+                hands_exec.run(
+                    {"op": "run_shell", "args": {"command": "pwd; cat /etc/passwd"}},
+                    support.make_state(),
+                )
+            with self.assertRaises(PermissionError):
+                hands_exec.run(
+                    {"op": "run_shell", "args": {"command": "cat /etc/hostname"}},
+                    support.make_state(),
+                )
+
+
+class TestSandbox(unittest.TestCase):
+    def test_parent_escape_is_refused(self):
+        from marrow.hands.sandbox import confine
+        with support.temp_dir() as root:
+            with self.assertRaises(PermissionError):
+                confine(str(root / ".." / ".." / "etc" / "passwd"))
+
+    def test_unknown_op_is_not_allowed(self):
+        from marrow.hands.sandbox import allow
+        self.assertFalse(allow("definitely_not_an_op"))
+
+    def test_allowed_op_confines_inside_root(self):
+        from marrow.hands.sandbox import confine
+        with support.temp_dir() as root:
+            self.assertTrue(str(confine(str(root / "inside.txt"))).startswith(str(root)))
+
+    def test_relative_path_resolves_inside_root(self):
+        from marrow.hands.sandbox import confine
+        with support.temp_dir() as root:
+            self.assertEqual(confine("sub/file.txt"), (root / "sub" / "file.txt").resolve())
+
+    def test_symlink_escape_is_refused(self):
+        import os
+        from marrow.hands.sandbox import confine
+        with support.temp_dir() as root:
+            link = root / "link"
+            os.symlink("/", link)
+            with self.assertRaises(PermissionError):
+                confine(str(link / "etc"))
+
+    def test_non_string_path_is_rejected(self):
+        from marrow.hands.sandbox import confine
+        with support.temp_dir():
+            with self.assertRaises(TypeError):
+                confine(["x"])
+
+
+class TestCheckpoint(unittest.TestCase):
+    def test_append_only_log_snapshots_store_offsets_and_truncate_on_undo(self):
+        import json
+        from marrow.hands import checkpoint, rollback
+        from marrow.memory import episodic
+        with support.isolated_store() as root:
+            first = episodic.append(support.make_episode(t=1, body={"note": "before"}))
+            checkpoint_id = checkpoint.save(support.make_state(tick=1))
+            record = json.loads(
+                (root / "checkpoints" / f"{checkpoint_id}.json").read_text(encoding="utf-8")
+            )
+            offset = record["roots"]["data"]["episodic.jsonl"]
+            self.assertEqual(offset, {
+                "append_only": True,
+                "size": (root / "episodic.jsonl").stat().st_size,
+            })
+            episodic.append(support.make_episode(t=2, body={"note": "after"}))
+            rollback.undo(checkpoint_id)
+            self.assertEqual([event["id"] for event in episodic.tail(10)], [first])
+
+    def test_restore_is_exact_and_repeatable(self):
+        from marrow.hands import checkpoint
+        with support.isolated_store():
+            state = support.make_state(tick=3, goal_queue=[support.make_goal()])
+            cid = checkpoint.save(state)
+            self.assertEqual(support.state_snapshot(checkpoint.restore(cid)), support.state_snapshot(state))
+            self.assertEqual(support.state_snapshot(checkpoint.restore(cid)), support.state_snapshot(state))
+
+    def test_list_is_oldest_first(self):
+        from marrow.hands import checkpoint
+        with support.isolated_store():
+            ids = [checkpoint.save(support.make_state(tick=t)) for t in range(3)]
+            self.assertEqual(checkpoint.list(), ids)
+
+    def test_unknown_id_is_rejected(self):
+        from marrow.hands import checkpoint
+        with support.isolated_store():
+            with self.assertRaises(KeyError):
+                checkpoint.restore("cp-99")
+
+    def test_corrupt_checkpoint_is_refused(self):
+        from marrow.hands import checkpoint
+        with support.isolated_store() as root:
+            cid = checkpoint.save(support.make_state())
+            path = root / "checkpoints" / f"{cid}.json"
+            path.write_text("{\"id\": \"cp-1\", \"state\": ")
+            with self.assertRaises(ValueError):
+                checkpoint.restore(cid)
+
+    def test_save_keeps_the_store_bounded_and_never_evicts_the_newest(self):
+        from marrow.hands import checkpoint
+        with support.isolated_store():
+            ids = [checkpoint.save(support.make_state(tick=t))
+                   for t in range(checkpoint.MAX_CHECKPOINTS + 5)]
+            kept = checkpoint.list()
+            self.assertEqual(len(kept), checkpoint.MAX_CHECKPOINTS)
+            self.assertEqual(kept[-1], ids[-1])
+            self.assertNotIn(ids[0], kept)
+            self.assertEqual(kept, ids[-checkpoint.MAX_CHECKPOINTS:])
+
+    def test_an_evicted_checkpoint_cannot_be_restored_or_undone(self):
+        from marrow.hands import checkpoint, rollback
+        with support.isolated_store():
+            first = checkpoint.save(support.make_state(tick=0))
+            for t in range(checkpoint.MAX_CHECKPOINTS):
+                checkpoint.save(support.make_state(tick=t + 1))
+            self.assertNotIn(first, checkpoint.list())
+            with self.assertRaises(KeyError):
+                checkpoint.restore(first)
+            with self.assertRaises(KeyError):
+                rollback.undo(first)
+
+    def test_identical_content_is_stored_once(self):
+        from marrow.hands import checkpoint
+        with support.temp_dir() as sandbox, support.isolated_store() as root:
+            (sandbox / "note.txt").write_text("unchanging content")
+            checkpoint.save(support.make_state(tick=1))
+            blobs = root / "checkpoints" / "blobs"
+            count, size = _tree(blobs)
+            for tick in range(2, 6):
+                checkpoint.save(support.make_state(tick=tick))
+            self.assertEqual(_tree(blobs), (count, size),
+                             "five snapshots of the same bytes must add no bytes")
+            self.assertEqual(len(checkpoint.list()), 5)
+
+    def test_an_added_file_costs_only_its_own_bytes(self):
+        from marrow.hands import checkpoint
+        with support.temp_dir() as sandbox, support.isolated_store() as root:
+            checkpoint.save(support.make_state(tick=1))
+            blobs = root / "checkpoints" / "blobs"
+            _, before = _tree(blobs)
+            payload = "x" * 5000
+            (sandbox / "big.txt").write_text(payload)
+            first = checkpoint.save(support.make_state(tick=2))
+            _, after_one = _tree(blobs)
+            checkpoint.save(support.make_state(tick=3))
+            _, after_two = _tree(blobs)
+            self.assertGreaterEqual(after_one - before, len(payload))
+            self.assertEqual(after_two, after_one, "the second snapshot reuses the blob")
+            self.assertEqual(checkpoint.restore(first).tick, 2)
+
+    def test_eviction_reclaims_the_blobs_of_evicted_snapshots(self):
+        from marrow.hands import checkpoint
+        with support.temp_dir() as sandbox, support.isolated_store() as root:
+            blobs = root / "checkpoints" / "blobs"
+            for i in range(checkpoint.MAX_CHECKPOINTS + 3):
+                (sandbox / "grow.txt").write_text(f"version {i}" * 500)
+                checkpoint.save(support.make_state(tick=i))
+            count, size = _tree(blobs)
+            self.assertEqual(len(checkpoint.list()), checkpoint.MAX_CHECKPOINTS)
+            # One distinct version per snapshot in the window, not one per save.
+            self.assertLessEqual(count, checkpoint.MAX_CHECKPOINTS + 2)
+            self.assertLess(size, (checkpoint.MAX_CHECKPOINTS + 3) * 6000)
+
+    def test_undo_reclaims_the_bytes_only_the_undone_snapshot_referenced(self):
+        import hashlib
+        from marrow.hands import checkpoint, rollback
+        with support.temp_dir() as sandbox, support.isolated_store() as root:
+            payload = "content only this snapshot recorded"
+            (sandbox / "keep.txt").write_text(payload)
+            cid = checkpoint.save(support.make_state(tick=1))
+            blob = root / "checkpoints" / "blobs" / hashlib.sha256(payload.encode()).hexdigest()
+            self.assertTrue(blob.is_file())
+            restored = rollback.undo(cid)
+            # The file is back because the revert wrote it, and its blob is gone
+            # because no manifest references it any more.
+            self.assertEqual((sandbox / "keep.txt").read_text(), payload)
+            self.assertEqual(restored.tick, 1)
+            self.assertFalse(blob.exists(), "the sweep reclaims what only cp-1 held")
+
+    def test_a_missing_blob_makes_the_revert_fail_loudly(self):
+        from marrow.hands import checkpoint, rollback
+        with support.temp_dir() as sandbox, support.isolated_store() as root:
+            (sandbox / "note.txt").write_text("recorded")
+            cid = checkpoint.save(support.make_state(tick=1))
+            for blob in (root / "checkpoints" / "blobs").iterdir():
+                blob.unlink()
+            with self.assertRaises(RuntimeError) as caught:
+                rollback.undo(cid)
+            self.assertIn("missing the blob", str(caught.exception))
+            self.assertIn(cid, checkpoint.list(), "an interrupted undo leaves the checkpoint")
+
+    def test_recent_checkpoints_still_roll_back_after_eviction(self):
+        from marrow.hands import checkpoint, rollback
+        with support.isolated_store() as root:
+            state = support.make_state(tick=99)
+            for t in range(checkpoint.MAX_CHECKPOINTS + 3):
+                checkpoint.save(support.make_state(tick=t))
+            latest = checkpoint.save(state)
+            (root / "after.txt").write_text("written after the checkpoint")
+            restored = rollback.undo(latest)
+            self.assertEqual(support.state_snapshot(restored), support.state_snapshot(state))
+            self.assertFalse((root / "after.txt").exists())
+
+    def test_unwritable_store_returns_no_id(self):
+        from marrow.hands import checkpoint
+        with support.isolated_store() as root:
+            (root / "checkpoints").write_text("not a directory")
+            with self.assertRaises(OSError):
+                checkpoint.save(support.make_state())
+
+
+class TestRollback(unittest.TestCase):
+    def test_undo_leaves_zero_residue(self):
+        from marrow.hands import checkpoint, rollback
+        with support.isolated_store() as root:
+            state = support.make_state(tick=1)
+            cid = checkpoint.save(state)
+            (root / "residue.txt").write_text("written after the checkpoint")
+            (root / "nested").mkdir()
+            (root / "nested" / "deep.txt").write_text("more residue")
+            restored = rollback.undo(cid)
+            self.assertEqual(support.state_snapshot(restored), support.state_snapshot(state))
+            self.assertFalse((root / "residue.txt").exists())
+            self.assertFalse((root / "nested").exists())
+
+    def test_undo_reverts_memory_written_after_the_checkpoint(self):
+        from marrow.hands import checkpoint, rollback
+        from marrow.memory import episodic, semantic
+        with support.isolated_store():
+            kept = episodic.append(support.make_episode(t=0))
+            semantic.write(support.make_fact(), kept)
+            cid = checkpoint.save(support.make_state(tick=1))
+            episodic.append(support.make_episode(t=1))
+            semantic.write(support.make_fact("Written after the checkpoint."), kept)
+            rollback.undo(cid)
+            self.assertEqual([entry["t"] for entry in episodic.tail(10)], [0])
+            self.assertEqual([fact["statement"] for fact in semantic.query(["drives"], 10)],
+                             [support.make_fact()["statement"]])
+
+    def test_second_undo_of_the_same_checkpoint_is_rejected(self):
+        from marrow.hands import checkpoint, rollback
+        with support.isolated_store():
+            cid = checkpoint.save(support.make_state())
+            rollback.undo(cid)
+            with self.assertRaises(KeyError):
+                rollback.undo(cid)
+
+
+if __name__ == "__main__":
+    unittest.main()

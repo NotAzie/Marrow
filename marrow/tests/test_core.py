@@ -1,0 +1,392 @@
+"""Contract tests for core/. One TestCase per module; contracts/core/."""
+
+import unittest
+
+from marrow.tests import support
+
+
+class TestState(unittest.TestCase):
+    def test_json_roundtrip_is_exact(self):
+        state = support.make_state(goal_queue=[support.make_goal()])
+        self.assertEqual(support.state_snapshot(state),
+                         support.state_snapshot(support.roundtrip(state)))
+
+    def test_goal_queue_order_survives_roundtrip(self):
+        goals = support.make_goals()
+        restored = support.roundtrip(support.make_state(goal_queue=goals))
+        self.assertEqual([g["id"] for g in restored.goal_queue], [g["id"] for g in goals])
+
+    def test_non_json_field_is_rejected(self):
+        from marrow.core.state import State
+        with self.assertRaises(ValueError):
+            State(drives=support.make_drives(), memory_ref="mem:x",
+                  self_model={"bad": object()}, goal_queue=[], tick=0, seed=1)
+
+    def test_negative_tick_is_rejected(self):
+        with self.assertRaises(ValueError):
+            support.make_state(tick=-1)
+
+
+class TestDrives(unittest.TestCase):
+    def test_affect_is_pure(self):
+        from marrow.core.drives import affect
+        vec = support.make_drives()
+        before = dict(vec)
+        self.assertEqual(affect(vec), affect(dict(vec)))
+        self.assertEqual(vec, before)
+
+    def test_decay_does_not_mutate_input(self):
+        from marrow.core.drives import decay
+        vec = support.make_drives()
+        before = dict(vec)
+        decay(vec, 1.0)
+        self.assertEqual(vec, before)
+
+    def test_satisfy_clamps_to_unit_range(self):
+        from marrow.core.drives import satisfy
+        out = satisfy(support.make_drives(), "curiosity", 10.0)
+        self.assertLessEqual(out["curiosity"], 1.0)
+        self.assertGreaterEqual(min(out.values()), 0.0)
+
+    def test_demote_stalled_keeps_goal_content(self):
+        from marrow.core.drives import demote_stalled
+        goals = [support.make_goal("stalled", last_progress=0),
+                 support.make_goal("fresh", last_progress=9)]
+        out = demote_stalled(goals, n=5)
+        self.assertEqual([g["id"] for g in out], ["fresh", "stalled"])
+        self.assertEqual({g["id"]: g for g in out}["stalled"], goals[0])
+
+
+class TestRng(unittest.TestCase):
+    def test_same_seed_same_sequence(self):
+        from marrow.core.rng import Rng
+        seq = ["a", "b", "c"]
+        a, b = Rng(11), Rng(11)
+        self.assertEqual([a.choice(seq) for _ in range(20)],
+                         [b.choice(seq) for _ in range(20)])
+
+    def test_weighted_never_picks_zero_weight(self):
+        from marrow.core.rng import Rng
+        rng = Rng(3)
+        self.assertEqual({rng.weighted(["a", "b"], [1, 0]) for _ in range(50)}, {"a"})
+
+    def test_float_stays_in_half_open_range(self):
+        from marrow.core.rng import Rng
+        rng = Rng(5)
+        self.assertTrue(all(0.0 <= rng.float(0.0, 1.0) < 1.0 for _ in range(100)))
+
+    def test_empty_sequence_is_rejected(self):
+        from marrow.core.rng import Rng
+        with self.assertRaises(ValueError):
+            Rng(0).choice([])
+
+
+class TestTick(unittest.TestCase):
+    def test_goal_lifecycle_records_creation_completion_and_abandonment(self):
+        from marrow.core.tick import _goal_lifecycle
+        from marrow.core.state import State
+        state = State(drives={"curiosity": 0.8}, memory_ref="mem:goal-life",
+                      self_model={}, goal_queue=[], tick=0, seed=1)
+        candidate = {"id": "goal-curiosity", "progress": 0.0}
+        ledger, events = _goal_lifecycle(state, [candidate], "goal-curiosity", {"curiosity": 0.8}, None, 1)
+        self.assertEqual(events, [{"goal": "goal-curiosity", "event": "created"}])
+        state.self_model["goal_ledger"] = ledger
+        state.self_model["goal_ledger"]["goals"]["goal-curiosity"]["stalled"] = 19
+        ledger, events = _goal_lifecycle(state, [candidate], "goal-curiosity", {"curiosity": 0.8}, {"ok": True}, 2)
+        self.assertEqual(events, [{"goal": "goal-curiosity", "event": "abandoned"}])
+        state.self_model["goal_ledger"] = ledger
+        state.self_model["goal_ledger"]["goals"]["goal-energy"] = {"status": "active", "stalled": 0, "attempts": 0}
+        ledger, events = _goal_lifecycle(state, [], None, {"curiosity": 0.8, "energy": 0.1}, None, 3)
+        self.assertEqual(events, [{"goal": "goal-energy", "event": "completed"}])
+
+    def test_goal_progress_uses_success_rate_change_across_attempts(self):
+        from marrow.core.tick import _goal_lifecycle
+        from marrow.core.state import State
+        candidate = {"id": "goal-curiosity", "progress": 0.0}
+        state = State(drives={"curiosity": 0.8}, memory_ref="mem:measured-progress",
+                      self_model={}, goal_queue=[], tick=0, seed=1)
+        success = {"op": "read", "ok": True, "predicted": "file read", "observed": "file read"}
+        ledger, _ = _goal_lifecycle(state, [candidate], "goal-curiosity", {"curiosity": 0.8}, success, 1)
+        self.assertEqual(ledger["goals"]["goal-curiosity"]["learning_progress_peak"], 1.0)
+        state.self_model["goal_ledger"] = ledger
+        state.self_model["skills"] = {"read": {"attempts": 1, "correct": 1}}
+        ledger, _ = _goal_lifecycle(state, [candidate], "goal-curiosity", {"curiosity": 0.8}, success, 2)
+        self.assertEqual(ledger["goals"]["goal-curiosity"]["stalled"], 1)
+
+    def test_delete_goal_progress_uses_delete_not_its_preparation_write(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+        from marrow.tests.support import make_state
+        with support.temp_dir(), support.isolated_store():
+            state = make_state()
+            with mock.patch("marrow.cognition.goals.Rng.choice", return_value="delete"):
+                successor = run_tick(state)
+            goal = episodic.tail(1)[0]["body"]["goal"]
+            progress = successor.self_model["goal_ledger"]["goals"][goal]["learning_progress_peak"]
+            self.assertEqual(episodic.tail(1)[0]["body"]["outcomes"][-1]["op"], "delete")
+            self.assertEqual(progress, 1.0)
+
+    def test_goal_creation_events_are_durable_and_counted(self):
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+        with support.temp_dir(), support.isolated_store():
+            state = run_tick(support.make_state(seed=74129))
+            body = episodic.tail(1)[0]["body"]
+            self.assertTrue(any(event["event"] == "created" for event in body["goal_events"]))
+            counts = state.self_model["goal_ledger"]["counts"]
+            self.assertGreaterEqual(counts["created"], 1)
+
+    def test_recent_verified_prediction_mismatch_spike_raises_research_drive(self):
+        from marrow.core.tick import _appraise
+        from marrow.tests.support import make_state
+        state = make_state(tick=12)
+        state.self_model["prediction_error_ticks"] = [9, 11]
+        levels = _appraise(state)
+        self.assertEqual(levels["research"], 1.0)
+        clean = make_state(tick=12)
+        self.assertNotIn("research", _appraise(clean))
+
+    def test_accelerated_homeostasis_preserves_unmet_safety_and_scales_time(self):
+        from unittest import mock
+        from marrow.core.tick import _appraise
+        from marrow.tests.support import make_state
+        state = make_state()
+        with mock.patch.dict("os.environ", {"MARROW_DT_MULTIPLIER": "60"}):
+            levels = _appraise(state)
+        self.assertEqual(levels["safety"], 0.55)
+        self.assertEqual(levels["curiosity"], 1.0)
+
+    def test_low_budget_tick_uses_a_read_only_optional_action(self):
+        from unittest import mock
+        import os
+        from marrow.body import budget, watchdog
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+        with support.temp_dir(), support.isolated_store(), mock.patch.dict(os.environ, {"MARROW_BUDGET": "3"}):
+            successor = run_tick(support.make_state(seed=19))
+            body = episodic.tail(1)[0]["body"]
+            self.assertEqual(body["outcomes"][-1]["op"], "read")
+            self.assertEqual(budget.remaining(), 1)
+            self.assertIsNone(watchdog._stop)
+            self.assertEqual(successor.tick, 1)
+
+    def test_tick_checkpoint_exists_before_perception_can_consume_inbox(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.hands import checkpoint
+        with support.temp_dir(), support.isolated_store():
+            seen = []
+            def perceive():
+                seen.extend(checkpoint.list())
+                return []
+            with mock.patch("marrow.core.tick.user.pending", side_effect=perceive):
+                run_tick(support.make_state())
+            self.assertTrue(seen, "perception must run inside a pre-existing checkpoint")
+
+    def setUp(self):
+        import importlib
+        from marrow.body import watchdog
+        importlib.reload(watchdog)  # a fresh, unstopped watchdog per test
+
+    def test_tick_advances_by_exactly_one(self):
+        from marrow.core.tick import run_tick
+        with support.temp_dir(), support.isolated_store():
+            self.assertEqual(run_tick(support.make_state(tick=4)).tick, 5)
+
+    def test_stalled_goal_is_demoted_behind_a_fresh_candidate(self):
+        from marrow.core.state import State
+        from marrow.core import tick
+        from marrow.cognition.goals import generate
+
+        stale = support.make_goal(
+            "goal-curiosity", progress=0.9, reversibility=1.0, cost=1.0,
+            last_progress=0,
+        )
+        state = State(
+            drives={"safety": 0.8}, memory_ref="mem:stalled-goal",
+            self_model={}, goal_queue=[stale], tick=10, seed=7,
+        )
+        queue = tick._queue(state, generate(state))
+        self.assertEqual(queue[0]["id"], "goal-safety")
+
+    def test_all_stalled_goals_keep_score_order_until_novelty_is_due(self):
+        from marrow.core.state import State
+        from marrow.core import tick
+
+        first = support.make_goal("goal-first", last_progress=0)
+        second = support.make_goal("goal-second", last_progress=0)
+        state = State(
+            drives={"curiosity": 0.8}, memory_ref="mem:all-stalled",
+            self_model={"goal_last_selected": {"goal-first": 9, "goal-second": 10}},
+            goal_queue=[first, second], tick=10, seed=7,
+        )
+        queue = tick._queue(state, [])
+        self.assertEqual(queue[0]["id"], "goal-first")
+
+    def test_goal_free_tick_checkpoints_its_memory_commit(self):
+        from marrow.core.state import State
+        from marrow.core.tick import run_tick
+        from marrow.hands import checkpoint
+        from marrow.memory import episodic
+
+        with support.temp_dir(), support.isolated_store():
+            state = State(
+                drives={"curiosity": 0.1, "energy": 0.1, "safety": 0.2},
+                memory_ref="mem:calm",
+                self_model={},
+                goal_queue=[],
+                tick=0,
+                seed=7,
+            )
+            run_tick(state)
+            body = episodic.tail(1)[0]["body"]
+            self.assertEqual(body["steps"], 0)
+            self.assertEqual(len(body["checkpoints"]), 1)
+            self.assertEqual(checkpoint.restore(body["checkpoints"][0]).tick, 0)
+
+    def test_curiosity_restlessness_tracks_prediction_learning_progress(self):
+        from marrow.core.state import State
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+
+        def make_learning_state(progress):
+            return State(
+                drives={"curiosity": 0.45, "energy": 0.1, "safety": 0.1},
+                memory_ref="mem:learning-progress",
+                self_model={"skills": {"write": {"learning_progress": progress}}},
+                goal_queue=[],
+                tick=0,
+                seed=7,
+            )
+
+        with support.temp_dir(), support.isolated_store():
+            stalled = run_tick(make_learning_state(0.0))
+            self.assertEqual(episodic.tail(1)[0]["body"]["goal"], "goal-curiosity")
+            self.assertGreater(stalled.drives["curiosity"], 0.5)
+
+        with support.temp_dir(), support.isolated_store():
+            progressing = run_tick(make_learning_state(1.0))
+            self.assertIsNone(episodic.tail(1)[0]["body"]["goal"])
+            self.assertLess(progressing.drives["curiosity"], 0.5)
+
+    def test_tick_episode_records_predicted_and_observed_skill_outcomes(self):
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+
+        with support.temp_dir(), support.isolated_store():
+            run_tick(support.make_state())
+            body = episodic.tail(1)[0]["body"]
+            self.assertEqual(len(body["outcomes"]), 4)
+            self.assertTrue(all(
+                outcome["ok"]
+                and outcome["predicted"] == outcome["observed"]
+                for outcome in body["outcomes"]
+            ))
+
+    def test_tripped_watchdog_blocks_the_next_tick(self):
+        from marrow.body import watchdog
+        from marrow.core.tick import run_tick
+        watchdog.arm()
+        watchdog.trip("budget")
+        with support.temp_dir(), support.isolated_store():
+            with self.assertRaises(RuntimeError):
+                run_tick(support.make_state())
+
+    def test_tick_leaves_the_input_state_alone_and_logs_one_episode(self):
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+        with support.temp_dir(), support.isolated_store():
+            state = support.make_state(tick=2)
+            before = support.state_snapshot(state)
+            successor = run_tick(state)
+            self.assertEqual(support.state_snapshot(state), before)
+            self.assertIsNot(successor, state)
+            body = [entry for entry in episodic.tail(10) if entry["kind"] == "tick"]
+            self.assertEqual([entry["t"] for entry in body], [3])
+            self.assertTrue(body[0]["body"]["committed"])
+            self.assertEqual(body[0]["body"]["steps"], 4)
+            self.assertTrue(successor.goal_queue)
+            self.assertEqual(body[0]["body"]["goal"], successor.goal_queue[0]["id"])
+
+    def test_same_seed_and_state_give_an_identical_tick(self):
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+        state = support.make_state(tick=3)
+        with support.temp_dir(), support.isolated_store():
+            first = run_tick(state)
+            first_episode = episodic.tail(1)[0]
+        with support.temp_dir(), support.isolated_store():
+            second = run_tick(state)
+            second_episode = episodic.tail(1)[0]
+        # Same state in, same state out, and the same log entry: nothing in the
+        # tick depends on wall-clock time, identity or a fresh random draw.
+        self.assertEqual(support.state_snapshot(first), support.state_snapshot(second))
+        self.assertEqual(first_episode, second_episode)
+
+    def test_the_successor_mirrors_the_self_model_store(self):
+        import json
+        from marrow.core.tick import run_tick
+        with support.temp_dir(), support.isolated_store() as root:
+            state = support.make_state(tick=0)
+            successor = run_tick(state)
+            stored = json.loads((root / "self_model.json").read_text(encoding="utf-8"))
+            self.assertEqual(successor.self_model, stored)
+            self.assertEqual(successor.self_model["observations"], 1)
+            self.assertEqual(successor.self_model["kinds"], {"tick": 1})
+            self.assertEqual(successor.self_model["last_kind"], "tick")
+            self.assertEqual(successor.self_model["updated"], 1)
+            self.assertEqual(successor.self_model["source"], "ep-1")
+            # The input state still carries what it arrived with.
+            self.assertEqual(state.self_model, {"note": "fixture"})
+
+    def test_a_failed_tick_leaves_the_self_model_alone(self):
+        import json
+        from unittest import mock
+        from marrow.cognition.verify import Verdict
+        from marrow.core.tick import run_tick
+        with support.temp_dir(), support.isolated_store() as root:
+            with mock.patch("marrow.cognition.verify.check", return_value=Verdict(False, "forced")):
+                with self.assertRaises(RuntimeError):
+                    run_tick(support.make_state())
+            self.assertFalse((root / "self_model.json").exists())
+
+    def test_failed_verification_rolls_back_and_raises(self):
+        from unittest import mock
+        from marrow.cognition.verify import Verdict
+        from marrow.core.tick import run_tick
+        with support.temp_dir() as root, support.isolated_store():
+            with mock.patch("marrow.cognition.verify.check", return_value=Verdict(False, "forced failure")):
+                with self.assertRaises(RuntimeError) as caught:
+                    run_tick(support.make_state())
+            self.assertIn("forced failure", str(caught.exception))
+            self.assertEqual(list(root.iterdir()), [], "rollback must remove what the tick wrote")
+
+    def test_timeout_trips_the_watchdog(self):
+        from unittest import mock
+        from marrow.body import watchdog
+        from marrow.core.tick import run_tick
+        with support.temp_dir(), support.isolated_store():
+            with mock.patch("marrow.core.tick.TICK_TIMEOUT_SECONDS", 0.0):
+                with self.assertRaises(RuntimeError):
+                    run_tick(support.make_state())
+            self.assertEqual(watchdog._stop["reason"], "tick_timeout")
+            with self.assertRaises(RuntimeError):
+                run_tick(support.make_state())
+        watchdog.arm()  # clear the stop for any later test
+
+
+class TestClock(unittest.TestCase):
+    def test_now_never_moves_backwards(self):
+        from marrow.core.clock import now
+        first, second = now(), now()
+        self.assertLessEqual(first, second)
+
+    def test_elapsed_is_never_negative(self):
+        from marrow.core.clock import elapsed, now
+        started = now()
+        self.assertGreaterEqual(elapsed(started), 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

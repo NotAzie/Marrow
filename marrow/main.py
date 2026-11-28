@@ -1,0 +1,241 @@
+"""Entry point. Contract: contracts/main.md"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from marrow import config
+from marrow.body import budget, lifecycle
+from marrow.comms.report import digest
+from marrow.core.state import State
+from marrow.memory import episodic
+from marrow.self import docs, journal, narrative
+from marrow.hands import rollback
+
+
+def main(argv=None):
+    # Contract signature: main(argv=None) -> int
+    """Tick the organism `ticks` times, print a digest, return an exit code."""
+    parser = _parser()
+    args = parser.parse_args(argv)
+    resolved = config.settings()
+
+    seed = resolved["seed"] if args.seed is None else args.seed
+    ticks = args.ticks if args.continuous else (
+        resolved["ticks"] if args.ticks is None else args.ticks
+    )
+    if ticks is not None and ticks < 0:
+        parser.error("--ticks must be >= 0")
+    if args.interval < 0:
+        parser.error("--interval must be >= 0")
+
+    state_path = Path(resolved["data_root"]) / "state.json"
+    state = _load_state(state_path, args.seed)
+    if state is None:
+        state = State(
+            drives=config.DEFAULT_DRIVES,
+            memory_ref=f"mem:{seed}",
+            self_model={},
+            goal_queue=[],
+            tick=_last_tick(),
+            seed=seed,
+        )
+
+    completed = 0
+    try:
+        while ticks is None or completed < ticks:
+            try:
+                transition = lifecycle.advance(state)
+            except Exception as exc:
+                print(f"marrow stopped at tick {state.tick + 1}: {exc}", file=sys.stderr)
+                return 1
+            successor = transition["state"]
+            if transition["kind"] == "rest":
+                try:
+                    _persist_state(state_path, successor)
+                except BaseException as exc:
+                    try:
+                        rollback.undo(transition["checkpoint_id"])
+                    except Exception as rollback_exc:
+                        print(
+                            f"marrow stopped: rest state write failed ({exc}); rollback failed ({rollback_exc})",
+                            file=sys.stderr,
+                        )
+                        return 1
+                    if not isinstance(exc, Exception):
+                        raise
+                    print(f"marrow stopped: rest state write failed: {exc}", file=sys.stderr)
+                    return 1
+                state = successor
+                if args.continuous:
+                    _progress("rest", state)
+                    time.sleep(args.interval)
+                continue
+
+            episode = episodic.tail(1)[0]
+            try:
+                _persist_state(state_path, successor)
+                _record(episode)
+            except BaseException as exc:
+                rollback_errors = []
+                tick_checkpoints = [
+                    transition["checkpoint_id"],
+                    *episode["body"].get("checkpoints", []),
+                ]
+                for checkpoint_id in reversed(tick_checkpoints):
+                    try:
+                        rollback.undo(checkpoint_id)
+                    except KeyError:
+                        continue
+                    except Exception as rollback_exc:
+                        rollback_errors.append(f"{checkpoint_id}: {rollback_exc}")
+                if not isinstance(exc, Exception):
+                    if rollback_errors:
+                        raise RuntimeError("interrupted tick rollback failed: " + "; ".join(rollback_errors)) from exc
+                    raise
+                detail = f"tick commit failed at tick {successor.tick}: {exc}"
+                if rollback_errors:
+                    detail += "; rollback failed: " + "; ".join(rollback_errors)
+                print(f"marrow stopped: {detail}", file=sys.stderr)
+                return 1
+            state = successor
+            completed += 1
+            if args.continuous:
+                _progress("tick", state)
+                time.sleep(args.interval)
+    except KeyboardInterrupt:
+        if not args.continuous:
+            raise
+
+    written = None
+    if args.docs is not None:
+        written = _write(Path(args.docs), docs.render(state))
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "tick": state.tick,
+                    "seed": state.seed,
+                    "goal": state.goal_queue[0]["id"] if state.goal_queue else None,
+                    "drives": state.drives,
+                    "observations": state.self_model.get("observations", 0),
+                    "docs": written,
+                },
+                sort_keys=True,
+            )
+        )
+    else:
+        print(digest(state))
+    return 0
+
+
+def _parser():
+    parser = argparse.ArgumentParser(
+        prog="marrow",
+        description="Run the Marrow organism for a while, then print what it is doing.",
+    )
+    parser.add_argument("--ticks", type=int, default=None,
+                        help="ticks to run (default: MARROW_TICKS or %d)" % config.DEFAULT_TICKS)
+    parser.add_argument("--seed", type=int, default=None,
+                        help="seed for the run (default: MARROW_SEED or %d)" % config.DEFAULT_SEED)
+    parser.add_argument("--docs", nargs="?", const="docs/STATE.md", default=None, metavar="PATH",
+                        help="write generated documentation to PATH (default docs/STATE.md)")
+    parser.add_argument("--json", action="store_true", help="print a JSON summary instead of the digest")
+    parser.add_argument("--continuous", action="store_true",
+                        help="keep waking until interrupted (combine with --ticks to cap cycles)")
+    parser.add_argument("--interval", type=float, default=1.0,
+                        help="seconds between continuous transitions (default 1)")
+    return parser
+
+
+def _last_tick():
+    """Continue the organism's numbering after a restart.
+
+    The tick counter resumes from the durable log so a second run is the same
+    organism's next cycle rather than a second childhood: journal entries are
+    one per cycle, and restarting at zero would collide with them.
+    """
+    entries = episodic.tail(1)
+    return entries[0]["t"] if entries else 0
+
+
+def _load_state(path, requested_seed):
+    """Load the last committed successor, or return None before the first run."""
+    if not path.is_file():
+        return None
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        if not isinstance(payload, dict) or set(payload) != {
+            "drives", "memory_ref", "self_model", "goal_queue", "tick", "seed"
+        }:
+            raise ValueError("state record must contain exactly the six State fields")
+        state = State(**payload)
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise ValueError(f"durable state at {path} is invalid: {exc}") from exc
+    if requested_seed is not None and state.seed != requested_seed:
+        raise ValueError(
+            f"durable state seed {state.seed} differs from requested seed {requested_seed}"
+        )
+    return state
+
+
+def _persist_state(path, state):
+    """Atomically replace the durable record with a JSON copy of `state`."""
+    payload = {
+        name: getattr(state, name)
+        for name in ("drives", "memory_ref", "self_model", "goal_queue", "tick", "seed")
+    }
+    _write(path, json.dumps(payload, ensure_ascii=False, allow_nan=False, sort_keys=True))
+
+
+def _progress(kind, state):
+    print(json.dumps({"event": kind, "tick": state.tick,
+                      "goal": state.goal_queue[0]["id"] if state.goal_queue else None,
+                      "energy": state.drives.get("energy"),
+                      "budget": budget.remaining()},
+                     sort_keys=True), flush=True)
+
+
+def _record(episode):
+    """Close the wake cycle: one journal entry and one line of narrative."""
+    body = episode["body"]
+    journal.write(
+        {
+            "tick": episode["t"],
+            "summary": (
+                f"goal {body['goal']}, {body['steps']} steps, "
+                f"committed={body['committed']}, mood {body['affect']}"
+            ),
+        }
+    )
+    narrative.append(
+        {
+            "t": episode["t"],
+            "kind": "tick",
+            "text": f"I worked on {body['goal']} and committed {body['committed']}.",
+        }
+    )
+
+
+def _write(path, text):
+    """Write `text` to `path` atomically; returns the path as a string."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_name(path.name + ".tmp")
+    try:
+        staging.write_text(text, encoding="utf-8")
+        with staging.open("rb") as handle:
+            os.fsync(handle.fileno())
+        os.replace(staging, path)
+    except Exception:
+        staging.unlink(missing_ok=True)
+        raise
+    return str(path)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

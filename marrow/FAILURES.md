@@ -1,0 +1,396 @@
+# FAILURES
+
+Every error that cost real time: what it was, the cause, and the change that
+prevents it. Append-only.
+
+## 1. `pypdf` could not be installed for the system interpreter
+
+`pip install pypdf` refused with `externally-managed-environment` (PEP 668).
+**Cause:** the host Python is managed by the distro. **Change:** a project-local
+`.venv/` with `pypdf 7.2.0`; the six `extract` tests skip with a message when
+`pypdf` is absent, so the system run stays green and nothing is hidden.
+
+## 2. `watchdog.arm()` refused a second arm, so the second tick could never start
+
+`arm()` raised when a watch was still open. A successful tick never trips, so its
+watch stayed open and tick 2 died. **Cause:** I invented a guard that assumed
+every watch ends in a trip. **Change:** `arm()` replaces the open watch (a watch
+covers one tick), the guard test was replaced by
+`test_rearming_replaces_the_open_watch`, and refusing a *stopped* organism moved
+to `core/tick.py`, which reads the stop record before arming. Contract amended
+before the body changed.
+
+## 3. `goals.generate` produced records the rest of the system could not read
+
+Generated goals had no `last_progress`, yet the contract says their output is
+what `State.goal_queue` holds. Real ticks then broke `drives.demote_stalled` and
+`comms/report.py` with `ValueError: queued goal is missing 'last_progress'`.
+**Cause:** two modules disagreed about what a goal record is, and no test crossed
+the seam. **Change:** `generate` stamps `last_progress = state.tick`, the
+contract says so, and a test feeds generated goals through `demote_stalled`.
+Found by wiring the whole organism, not by a unit test.
+
+## 4. `checkpoint.py` called `list(_walk_root(...))` and hit its own `list()`
+
+`TypeError: list() takes 0 positional arguments but 1 was given` inside
+`_revert_root`. **Cause:** this module's public `list()` shadows the builtin
+(documented in MANIFEST), and I wrote builtin-style code inside it. **Change:** a
+list comprehension instead of `list(...)`, and the shadowing is called out in the
+module docstring and MANIFEST so the next edit remembers.
+
+## 5. End-to-end tests failed only in the full suite
+
+`RuntimeError: organism is stopped (budget)` for every whole-organism test when
+discovered together with `test_body.py`. **Cause:** the watchdog's stop record is
+process-wide, and the budget test leaves it tripped. **Change:** `TestAWholeLife`
+and `TestMain` reload `marrow.body.watchdog` in `setUp`, with a comment saying
+why, and the suite was re-run in a deliberately reversed order to prove order
+independence.
+
+## 6. `python -m marrow.main` printed nothing and wrote no docs
+
+**Cause:** `main.py` defined `main()` but had no `if __name__ == "__main__"`
+guard, so the module imported and exited 0 doing nothing. **Change:** the guard
+added — at the end of the file, after `_write`, so the docs path cannot hit a
+`NameError` mid-run.
+
+## 7. A second `main.py` run crashed on its own journal
+
+`marrow stopped at tick 1: wake cycle 1 already has a journal entry`, because
+each run started at `tick=0` and journal entries are unique per tick. **Cause:**
+"one entry per wake cycle" plus a restart that replays cycle 1. **Change:** the
+starting tick resumes from the last episodic entry, the main contract states that
+only the numbering resumes (not the state), and a test runs `main` twice against
+one store.
+
+## 8. The reclaim test asserted the wrong thing about blobs
+
+A test expected `rollback.undo(cp-1)` to delete a blob that `cp-2`'s manifest
+still referenced. **Cause:** my expectation, not the code — a live snapshot must
+keep its bytes. **Change:** the test now covers the real case (undoing the only
+snapshot that referenced a blob), and the invariant is written in the contract:
+the sweep keeps anything a remaining manifest points at.
+
+## 9. My own tick used wall-clock decay, which broke determinism
+
+The appraise stage decayed drives by measured elapsed time, so two runs of the
+same state could differ. **Cause:** reading the contract's "drives updated" as
+"updated by real time". **Change:** a fixed `TICK_DECAY_SECONDS` per tick; the
+clock is measured for the timeout only. A two-store determinism test compares
+successor states and log entries.
+
+## 10. Docs and digest wording promised more than the code could do
+
+`docs` claimed "reproducible from state alone" while reading the narration store;
+`report` promised "what changed since last report" while being forbidden to store
+the last report. **Cause:** contract prose written in the skeleton phase, before
+the bodies made the consequences concrete. **Change:** contracts amended first —
+a deterministic projection of state plus narration, and recent-change reporting
+instead of a diff — then the tests were written to the amended words.
+
+## 11. Restart restored only the tick number, not the organism's state
+
+The restart acceptance test failed with `FileNotFoundError` for
+`$MARROW_DATA/state.json`; `main.py` rebuilt drives, queue and self-model from
+defaults even though the episode number continued. A second acceptance test
+then showed that a state-file write failure left the tick episode and sandbox
+artifact committed. **Cause:** the entry point treated the episodic log as if it
+were a complete state snapshot, and did not include its new state write in the
+tick's rollback boundary. **Change:** `main.py` now atomically persists all six
+`State` fields, restores them on restart, rejects an explicit seed mismatch,
+and undoes that tick's checkpoints if state persistence fails. The two red tests
+now pass and assert state continuity plus zero tick residue on write failure.
+
+## 12. Ctrl-C left lifecycle and executor checkpoints live
+
+The first interruption acceptance test patched the tick with `KeyboardInterrupt`
+and found `cp-1` still present after `advance()` propagated. A deeper test
+interrupted after a real write and found `cp-2` and `cp-3` remaining even though
+the outer checkpoint restored the sandbox. **Cause:** lifecycle and tick cleanup
+caught `Exception`, and the executor did not locally undo an interrupted step.
+**Change:** lifecycle and tick now roll back on `BaseException` before
+re-raising; executor locally undoes its step checkpoint on interruption. The
+acceptance tests verify no sandbox file, budget loss, or checkpoint residue.
+
+## 13. Ctrl-C during state persistence committed the tick episode
+
+The entry-point acceptance test interrupted `_persist_state` after the lifecycle
+had completed a tick. `main` propagated `KeyboardInterrupt` while the tick
+episode and sandbox artifact remained committed. **Cause:** the state and
+wake-recording handlers also caught only `Exception`. **Change:** those handlers
+now roll back transition and step checkpoints on `BaseException`, then re-raise
+interruptions after cleanup; the acceptance test verifies empty episodic and
+sandbox stores plus no checkpoint residue.
+
+## 14. Static goal scores starved a queued drive
+
+The new four-tick scheduler acceptance test showed every tick chose
+`goal-curiosity`, leaving `goal-safety` queued but never selected. **Cause:** a
+stable score ordering was recomputed every tick, so the same higher score won
+forever. **Change:** planning now uses the persisted previous selected id to
+move that goal behind the next candidate when another goal is available. The
+four-tick test verifies deterministic alternation, and sleep replay now retains
+separate sourced claims from both activities.
+
+## 15. Budget overrun did not activate the watchdog
+
+The new budget acceptance test reached zero and raised on an extra spend, but
+the watchdog remained armed. **Cause:** hard-budget enforcement and organism
+stopping were separate mechanisms. **Change:** an overspend now writes zero,
+trips the shared `budget` stop path, then raises; the test asserts the stop
+reason as well as the hard balance.
+
+## 16. A goal-free tick wrote memory without a checkpoint
+
+The no-goal acceptance test found a tick episode with an empty checkpoint list.
+**Cause:** action steps normally supplied checkpoints, hiding the missing
+boundary around tick logging when no action ran. **Change:** the log stage takes
+a checkpoint before appending whenever no mutating step has supplied one; the
+test confirms the checkpoint contains the pre-log state.
+
+## 17. A single-goal organism could repeat forever
+
+The three-turn acceptance test showed no stop after the same sole goal was
+selected repeatedly. **Cause:** the watchdog exposed `repeated_action` but the
+tick never detected it. **Change:** the prior goal and its consecutive streak
+are persisted in the self-model; on the third identical turn with no alternative
+goal, the tick runs a no-action verified cycle, logs the stop decision under a
+checkpoint, trips the watchdog, and makes no third mutation.
+
+## 18. Two-goal fairness still starved the third goal
+
+The new three-goal test failed because the previous cursor was only rotated
+when it was first in the score-ranked list; the first goal therefore returned
+on the next tick and displaced the third. **Cause:** fairness was implemented
+as a special case for the top item, not a real cursor. **Change:** tick planning
+now resumes immediately after the prior goal wherever it sits in the ranked
+queue; the three-goal test verifies a full repeatable round.
+
+## 19. Self-model counted wakes but not learned action predictions
+
+The new skill acceptance test failed because the model had no per-operation
+accuracy or learning-progress fields. **Cause:** it counted observations and
+named the latest goal but learned nothing from predicted versus observed
+effects. **Change:** tick outcomes now update cumulative per-operation accuracy
+and signed accuracy change; `describe()` reports the weakest tested prediction
+and current goal.
+
+## 20. Curiosity ignored learning progress
+
+The appraise acceptance test started curiosity just below threshold and a
+stalled skill; the planner still returned no goal. **Cause:** appraise decayed
+all drives and planning generated candidates from the pre-appraisal state.
+**Change:** curiosity homeostasis now adds drive in proportion to absent or
+negative measured accuracy progress, and planning sees the appraised state.
+
+## 21. Repeated writes falsely reported new files
+
+The planner and executor acceptance tests failed on the second write: both
+reported `file created` even though the same path already held identical bytes.
+**Cause:** effect labels described operation names rather than actual changes.
+**Change:** dry-run reads the confined target and predicts create, update, or
+unchanged; execution compares bytes, reports the matching effect, and avoids
+rewriting identical bytes. This prevents action counts from masquerading as
+learning progress.
+
+## 22. Rest did not turn stalled curiosity into paper reading
+
+The new lifecycle acceptance test failed with `KeyError: 'research'`. **Cause:**
+`research/explore.py` existed, but checkpointed rest never called it or included
+its report. **Change:** rest now selects the least-attempted question above the
+curiosity threshold, reads under its outer checkpoint, consolidates the new
+episode, and records the sourced result in its episode, self-model and narrative.
+
+## 23. Lifecycle research assertion looked at the wrong self-model level
+
+The integration test expected `last.research`; the model correctly stores the
+observation as `last.rest.research`. **Cause:** the test did not follow the
+existing `self/model.py` record shape. **Change:** assert the research report
+inside the rest observation, while retaining the direct lifecycle report check.
+
+## 24. PDF extraction promoted title and author lines to claims
+
+The new extraction test failed because unterminated title and author fragments
+were returned alongside the abstract sentence. **Cause:** sentence splitting
+treated a page-line boundary as an ending punctuation mark. **Change:** claim
+candidates now require explicit sentence-ending punctuation; their text spans
+remain exact and unterminated layout fragments are omitted.
+
+## 25. Punctuation alone did not distinguish claims from layout fragments
+
+The real-paper bounded run still stored fragments such as “transmitter and the
+receiver.” **Cause:** PDF line wrapping can leave fragments with terminal
+punctuation. **Change:** `research/explore.py` now requires a capitalized,
+period-terminated sentence with a recognized predicate before belief checks;
+the integration test verifies that only a complete proposition is stored.
+Two earlier pipeline tests then failed because their fixture sentence had no
+predicate. They now use a grammatical sentence so they exercise the intended
+source, extraction, contradiction, and persistence path.
+
+## 26. Abstract-only extraction invalidated body-only research fixtures
+
+Three pipeline tests failed with zero accepted beliefs after research began
+requiring an identifiable abstract and introduction boundary. **Cause:** their
+synthetic PDFs had claim sentences but no paper structure. **Change:** those
+fixtures now mark the abstract and Introduction; a separate longer fixture
+proves later body text is excluded. A manual check against two live arXiv PDFs
+confirmed both numbered and Roman-numbered Introduction boundaries and line
+wrapped abstracts are identified.
+
+## 27. Broad arXiv topics returned recent but off-topic papers
+
+The live reader searched a multiword topic and selected recent papers that
+matched only a generic token such as “agent” or “learning.” **Cause:** the API
+query was a broad all-fields search, not an exact concept phrase. **Change:**
+the four fixed research topics now pass quoted exact phrases; a live query for
+`"intrinsic motivation"` returned on-topic sources, and a test pins the query
+set so it cannot silently broaden again.
+
+## 28. Failed PDF sources were retried forever during rest
+
+A lifecycle acceptance test failed because a source with a recorded failed
+fetch was absent from the next call's `known_sources`. **Cause:** rest tracked
+only successful reads, so a PDF over the size cap could pin research forever.
+**Change:** every returned arXiv id is treated as attempted regardless of the
+report status; failed sources are skipped on later searches.
+
+## 29. Stalled goals never reached the demotion function
+
+The new tick acceptance test failed because a high-scoring stale goal remained
+ahead of a newly generated goal. **Cause:** `core/tick.py` ranked goals without
+calling `drives.demote_stalled`. **Change:** tick planning now demotes after
+ranking and supplies a temporary current-tick record, preserving the pinned
+`demote_stalled(goals, n)` signature while detecting goals equally old.
+
+## 30. Demoting an all-stalled queue broke the three-goal fairness test
+
+The full suite failed because the first demotion implementation held the first
+stalled goal in place and starved the other two. **Cause:** the stop-oriented
+cursor rule conflicted with the round-robin fairness invariant. **Change:**
+rotate the full queue when all goals are stalled; restrict rotation to the
+fresh prefix only when it exists. The full suite now passes.
+
+## 31. Research exhausted its first ten arXiv results and stalled
+
+The v7 soak showed repeated `no_new_source` reports after ten papers per topic.
+**Cause:** `senses/papers.search` always requested offset 0, so every later
+search returned only known ids. **Change:** added `search_page(q, start)` and
+research now resumes a recorded page, advances only after exhausting it, and
+caps one pass at twenty pages. A live two-page arXiv query returned distinct
+ids with no overlap.
+
+## 32. Attempted paper ids existed only in the bounded episode tail
+
+The acceptance test failed because rest omitted a failed source id once it
+was supplied only by the successor state's self-model. **Cause:** source
+history came from the last 10,000 episodic records and would eventually forget
+old attempts in a continuous run. **Change:** `self/model.py` now keeps a
+durable de-duplicated list of every attempted arXiv source, and rest merges it
+with recent episodic ids before searching.
+
+## 33. Inspection actions drained the action budget
+
+The expanded action acceptance test and low-budget tick tests first failed
+because checkpointed read-only inspections paid the same charge as persistent
+mutations. **Cause:** the executor charged by verb presence, not effect.
+**Change:** read-only work remains checkpointed but costs zero; mutating
+actions cost one unit, and a tick with three or fewer units selects a read-only
+optional action.
+
+## 34. Prediction errors included failed operations and clock noise
+
+The first research-spike test treated a failed fetch like a bad prediction.
+**Cause:** operation failure and prediction mismatch were conflated.
+**Change:** only a successfully executed operation with unequal predicted and
+observed effects enters the rolling mismatch window; two such mismatches in
+five ticks are required before opening a research drive.
+
+## 35. Stale queued actions kept resting after the energy deficit recovered
+
+The 200-tick trace spent 70% of its actions on rest and stopped exercising
+other verbs. **Cause:** queued goals were retained when their drive was no
+longer unmet, so an old `rest` action outranked a refreshed candidate.
+**Change:** remove queued goals whose drive is below threshold, and force rest
+only when energy deficit reaches 0.75.
+
+## 36. Round-robin fairness conflicted with measured winner-take-most
+
+Existing integration tests expected alternating goals, contrary to the
+requested measured-score scheduler. **Cause:** fairness had been implemented
+as a cursor. **Change:** rank by signed observed success-rate delta, reversibility,
+cost, and deficit; use the eight-tick novelty deadline only for neglected
+active goals. Tests now pin score selection and the explicit deadline.
+
+## 37. Repeated-goal stopping killed useful work
+
+The old third-turn watchdog stopped a goal even when its action and artifact
+changed. **Cause:** goal identity was used as a proxy for repeated work.
+**Change:** keep the organism running, rotate artifact subjects every eight
+ticks, and record abandonment after twenty selected attempts without positive
+measured learning progress.
+
+## 38. Optional source failures rolled back useful local work
+
+Offline `extract_claims` and paper actions made whole ticks fail after the core
+goal artifact had already been verified. **Cause:** all plan steps shared one
+failure boundary. **Change:** roll back a failed optional action at its own
+checkpoint, log the failure, and commit only when the three core artifact
+steps pass; core failures still undo the full tick.
+
+## 39. Automatic network actions broke seeded trace replay
+
+The two-run behavior test found different results for `fetch_url` on the same
+seed. **Cause:** remote responses and timeouts are not deterministic organism
+state. **Change:** keep network retrieval in the checkpointed lifecycle
+research path and choose local actions through the seeded RNG during a tick.
+
+## 40. Belief action could attach a fabricated statement to a placeholder id
+
+Review of the 21-action planner found that a generated sentence could be
+asserted with a default paper id. **Cause:** a source id was mistaken for
+evidence that the source supported the sentence. **Change:** only assert an
+existing semantic fact verbatim with its stored source and confidence; remove
+the action from sampling when no such fact exists.
+
+## 41. Accelerated elapsed time erased all active drives
+
+The first accelerated 24-hour run completed but failed abandonment,
+progress-variance, and subject-growth checks. **Cause:** time-scaled passive
+decay outpaced per-tick curiosity homeostasis and removed safety needs; the
+sampler also omitted research-ledger subjects. **Change:** scale curiosity
+homeostasis by simulated elapsed time, keep safety at a 0.55 homeostatic floor,
+and include sourced research events in the trace. The corrected accelerated
+run is in progress; the failed report is retained at
+`/tmp/marrow-accelerated-report.json`.
+
+## 42. Unique note paths made long runs quadratic in checkpoint work
+
+The second accelerated run slowed as its sandbox gained one new note directory
+per tick, so it was stopped before the time limit. **Cause:** checkpoint
+manifests scanned an ever-growing workspace. **Change:** rotate goal notes
+through eight-tick path cycles, preserving the loop bound while limiting the
+number of live paths. The current 24-hour run uses this bounded layout.
+
+## 43. Perception consumed inbox messages before a tick checkpoint
+
+A review of the mutation invariant found `senses/user.pending()` marked
+messages read before the tick's first checkpoint. **Cause:** checkpointing was
+deferred until after perception. **Change:** `run_tick` now saves a whole-tick
+checkpoint before entering the fixed stage order; a new test checks that the
+checkpoint exists before the inbox is read.
+
+## 44. A fallback paper id could turn a missing ledger into false provenance
+
+Planner review found that `fetch_paper` used a fixed example arXiv id when no
+source had been researched. **Cause:** an example id was treated as a useful
+default. **Change:** refuse paper-fetch plans without an id from the durable
+source ledger; URL fetch uses the real arXiv root when there is no paper id.
+
+## 45. Goal progress sampled before the selected action ran
+
+The accelerated run showed no active goal with non-zero progress. **Cause:**
+goal records copied the action's previous learning delta; a first successful
+attempt happened after that value had already been read, and multi-step delete
+plans sampled their preparation write. **Change:** compute the exact cumulative
+success-rate delta from prior attempts and the selected action's actual result,
+including the final delete step; tests cover first and repeated attempts.

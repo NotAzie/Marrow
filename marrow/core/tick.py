@@ -1,0 +1,416 @@
+"""The tick loop. Contract: contracts/core/tick.md"""
+
+import math
+import os
+
+from marrow.body import watchdog
+from marrow.body import budget
+from marrow.cognition import critic, goals, plan, verify
+from marrow.core import clock, drives
+from marrow.core.state import State
+from marrow.hands import checkpoint, exec as hands_exec, rollback
+from marrow.memory import episodic
+from marrow.self import model
+from marrow.senses import user
+
+# The fixed stage order. Never reordered, never skipped.
+STAGES = (
+    "perceive",
+    "appraise",
+    "plan",
+    "dry_run",
+    "act",
+    "observe",
+    "verify",
+    "commit_or_rollback",
+    "log",
+)
+
+TICK_TIMEOUT_SECONDS = 5.0
+GOAL_QUEUE_SIZE = 8
+STALL_GOAL_TICKS = 5
+NOVELTY_FLOOR_TICKS = 8
+
+# Drives decay by a fixed step per tick, not by the wall-clock time the tick
+# happened to take: state evolution must be a function of seed and state alone,
+# so the same seed and state produce the same tick. The clock is still measured,
+# but only for the timeout.
+TICK_DECAY_SECONDS = 1.0
+CURIOSITY_HOMEOSTASIS_GAIN = 0.1
+
+_DEFAULT_CRITERIA = (
+    {"kind": "exists", "name": "the tick produced an artifact"},
+    {"kind": "json_native", "name": "the artifact is JSON-native"},
+)
+
+
+# Contract signature: run_tick(state) -> state
+def run_tick(state):
+    """Run one full cycle and return the successor state."""
+    if watchdog._stop is not None:
+        raise RuntimeError(
+            f"organism is stopped ({watchdog._stop['reason']}); re-arm it before the next tick"
+        )
+
+    started = clock.now()
+    watchdog.arm()
+    checkpoints = [checkpoint.save(state)]
+    self_model = state.self_model
+
+    try:
+        perceived = user.pending()                                    # 1 perceive
+        _check_timeout(started, "perceive")
+
+        levels = _appraise(state)                                       # 2 appraise
+        mood = drives.affect(levels)
+        _check_timeout(started, "appraise")
+
+        planning_state = State(
+            drives=levels,
+            memory_ref=state.memory_ref,
+            self_model=state.self_model,
+            goal_queue=state.goal_queue,
+            tick=state.tick,
+            seed=state.seed,
+        )
+        candidates = goals.generate(planning_state)
+        if budget.remaining() <= 3:
+            for candidate in candidates:
+                candidate["action"] = "read"
+        queue = _queue(planning_state, candidates) # 3 plan
+        selected_goal = queue[0]["id"] if queue else None
+        goal_streak = _goal_streak(state, selected_goal)
+        repeated_action = False
+        steps = plan.expand(queue[0], planning_state) if queue else []
+        _check_timeout(started, "plan")
+
+        trace = plan.dry_run(steps, planning_state)                   # 4 dry_run
+        _check_timeout(started, "dry_run")
+
+        results = []                                                  # 5 act
+        for index, step in enumerate(steps):
+            result = hands_exec.run(step, state)
+            if result["checkpoint_id"] is not None:
+                if result["ok"] or index < 3:
+                    checkpoints.append(result["checkpoint_id"])
+                else:
+                    # Optional research/action failures are recorded, while
+                    # that action alone is rolled back so unreachable sources
+                    # do not prevent the organism from continuing its cycle.
+                    rollback.undo(result["checkpoint_id"])
+            results.append(result)
+        if any(step["op"] == "rest" and results[index]["ok"] for index, step in enumerate(steps)) and "energy" in levels:
+            levels["energy"] = 0.1
+        _check_timeout(started, "act")
+
+        observed = [result["observed"] for result in results]         # 6 observe
+        outcomes = [
+            {
+                "op": step["op"],
+                "subject": _action_subject(step.get("args", {})),
+                "predicted": trace[index].get("predicted_effect"),
+                "observed": result["observed"].get("effect"),
+                "ok": result["ok"],
+            }
+            for index, (step, result) in enumerate(zip(steps, results))
+        ]
+        artifact = {
+            "steps": steps,
+            "observed": observed,
+            "ok": all(result["ok"] for result in results[:3]),
+            "perceived": perceived,
+        }
+        _check_timeout(started, "observe")
+
+        verdict = verify.check(artifact, list(_DEFAULT_CRITERIA))     # 7 verify
+
+        # 8 commit_or_rollback: committing is doing nothing, so the only work
+        # here is deciding; the failure path rolls back in the handler below.
+        committed = verdict.pass_ and artifact["ok"]
+        if not committed:
+            note = "" if verdict.pass_ else f": {verdict.reason}"
+            raise RuntimeError(f"tick {state.tick + 1} did not commit{note}")
+
+        notes = critic.review(trace, {"verdict": verdict, "observed": [result["observed"].get("effect") for result in results]})
+        action_result = None
+        action_op = queue[0].get("action") if queue else None
+        action_index = next((index for index, step in enumerate(steps[3:], 3)
+                             if step["op"] == action_op), None)
+        if action_index is not None:
+            action_result = {
+                "op": steps[action_index]["op"], "ok": results[action_index]["ok"],
+                "predicted": trace[action_index].get("predicted_effect"),
+                "observed": results[action_index]["observed"].get("effect"),
+            }
+        goal_ledger, goal_events = _goal_lifecycle(
+            state, queue, selected_goal, levels, action_result, state.tick + 1
+        )
+        research_reports = [result["observed"].get("research") for result in results
+                            if isinstance(result.get("observed"), dict)
+                            and result["observed"].get("research") is not None]
+        research_report = research_reports[-1] if research_reports else None
+
+        if repeated_action:
+            claim_statement = (
+                f"I stopped before making a third identical attempt at {selected_goal}."
+            )
+        else:
+            claim_statement = (
+                f"At tick {state.tick + 1}, the {selected_goal or 'work'} plan produced verified effects: "
+                f"{', '.join(item.get('effect', 'unknown') for item in observed)}."
+            )
+
+        episode_id = episodic.append(                               # 9 log
+            {
+                "t": state.tick + 1,
+                "kind": "tick",
+                "body": {
+                    "goal": queue[0]["id"] if queue else None,
+                    "goal_events": goal_events,
+                    "research": research_report,
+                    "stop_reason": "repeated_action" if repeated_action else None,
+                    "affect": mood,
+                    "steps": len(steps),
+                    "effects": [result["observed"].get("effect") for result in results],
+                    "outcomes": outcomes,
+                    "committed": committed,
+                    "verdict": verdict.reason,
+                    "claims": [{
+                        "statement": claim_statement,
+                        "confidence": 0.9,
+                    }],
+                    "notes": [note["kind"] for note in notes],
+                    "checkpoints": list(checkpoints),
+                    "perceived": len(perceived),
+                },
+            }
+        )
+        # The successor's self_model mirrors the store just written, so the
+        # state is not a stale copy of what the organism believes about itself.
+        self_model = model.update(
+            {
+                "kind": "tick",
+                "tick": state.tick + 1,
+                "episode": episode_id,
+                "steps": len(steps),
+                "committed": committed,
+                "goal": queue[0]["id"] if queue else None,
+                "goal_last_selected": _record_goal_visit(state.self_model, queue[0]["id"] if queue else None, state.tick + 1),
+                "goal_ledger": goal_ledger,
+                "research": research_report,
+                "goal_streak": goal_streak,
+                "outcomes": outcomes,
+            }
+        )
+    except BaseException as exc:
+        _rollback(checkpoints, original=exc)
+        raise
+
+    return State(
+        drives=levels,
+        memory_ref=state.memory_ref,
+        self_model=self_model,
+        goal_queue=queue,
+        tick=state.tick + 1,
+        seed=state.seed,
+    )
+
+
+def _queue(state, candidates):
+    """Rank by learning yield, with an eight-tick maximum neglect interval."""
+    by_id = {}
+    ledger = state.self_model.get("goal_ledger", {})
+    ledger_goals = ledger.get("goals", {}) if isinstance(ledger, dict) else {}
+    for goal in state.goal_queue:
+        drive_name = goal["id"].removeprefix("goal-")
+        record = ledger_goals.get(goal["id"], {}) if isinstance(ledger_goals, dict) else {}
+        cooling_down = (
+            isinstance(record, dict) and record.get("status") == "abandoned"
+            and state.tick - record.get("abandoned_tick", state.tick) < 20
+        )
+        if state.drives.get(drive_name, 0.0) >= goals.NEED_THRESHOLD and not (
+            cooling_down
+        ):
+            by_id[goal["id"]] = goal
+    for goal in candidates:
+        by_id[goal["id"]] = goal
+    ranked = goals.queue(list(by_id.values()), GOAL_QUEUE_SIZE)
+    visits = state.self_model.get("goal_last_selected", {})
+    visits = visits if isinstance(visits, dict) else {}
+    neglected = [g for g in ranked if state.tick - visits.get(g["id"], 0) >= NOVELTY_FLOOR_TICKS]
+    if neglected:
+        neglected.sort(key=lambda g: (visits.get(g["id"], 0), -g.get("deficit", 0.0), g["id"]))
+        winner = neglected[0]
+        ranked.remove(winner)
+        ranked.insert(0, winner)
+    else:
+        clock_goal = {"id": None, "last_progress": state.tick}
+        ranked = [goal for goal in drives.demote_stalled(ranked + [clock_goal], STALL_GOAL_TICKS) if goal is not clock_goal]
+    return ranked
+
+
+def _record_goal_visit(model_state, goal_id, tick):
+    visits = model_state.get("goal_last_selected", {})
+    visits = dict(visits) if isinstance(visits, dict) else {}
+    if goal_id:
+        visits[goal_id] = tick
+    return visits
+
+
+def _goal_lifecycle(state, candidates, selected_goal, levels, action_result, tick):
+    # Contract signature: _goal_lifecycle(state, candidates, selected_goal, levels, action_result, tick)
+    ledger = state.self_model.get("goal_ledger", {})
+    ledger = {"goals": dict(ledger.get("goals", {})),
+              "counts": dict(ledger.get("counts", {}))} if isinstance(ledger, dict) else {"goals": {}, "counts": {}}
+    events = []
+    candidate_map = {goal["id"]: goal for goal in candidates}
+    for goal_id, goal in candidate_map.items():
+        record = ledger["goals"].get(goal_id)
+        if (record is None or record.get("status") == "completed"
+                or (record.get("status") == "abandoned" and tick - record.get("abandoned_tick", tick) >= 20)):
+            ledger["goals"][goal_id] = {"status": "active", "created_tick": tick,
+                                        "last_progress_tick": tick, "attempts": 0, "stalled": 0,
+                                        "learning_progress_peak": 0.0}
+            _goal_event(ledger, events, goal_id, "created")
+        else:
+            record["learning_progress_peak"] = max(
+                float(record.get("learning_progress_peak", 0.0)), float(goal.get("progress", 0.0))
+            )
+    for goal_id, record in ledger["goals"].items():
+        drive_name = goal_id.removeprefix("goal-")
+        if record.get("status") == "active" and levels.get(drive_name, 0.0) < goals.NEED_THRESHOLD:
+            record["status"] = "completed"
+            _goal_event(ledger, events, goal_id, "completed")
+    if selected_goal and action_result is not None:
+        record = ledger["goals"].get(selected_goal)
+        if record and record.get("status") == "active":
+            record["attempts"] += 1
+            progress = _observed_progress(state, action_result)
+            record["learning_progress_peak"] = max(
+                float(record.get("learning_progress_peak", 0.0)), progress
+            )
+            if progress > 0:
+                record["stalled"] = 0
+                record["last_progress_tick"] = tick
+            else:
+                record["stalled"] += 1
+            if record["stalled"] >= 20:
+                record["status"] = "abandoned"
+                record["abandoned_tick"] = tick
+                record["abandoned_at_drive"] = levels.get(selected_goal.removeprefix("goal-"), 0.0)
+                _goal_event(ledger, events, selected_goal, "abandoned")
+    return ledger, events
+
+
+def _observed_progress(state, outcome):
+    # Contract signature: _observed_progress(state, outcome) -> float
+    if not isinstance(outcome, dict) or not isinstance(outcome.get("op"), str):
+        return 0.0
+    skill = state.self_model.get("skills", {}).get(outcome["op"], {})
+    attempts = skill.get("attempts", 0) if isinstance(skill, dict) else 0
+    correct = skill.get("correct", 0) if isinstance(skill, dict) else 0
+    if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 0:
+        attempts = 0
+    if isinstance(correct, bool) or not isinstance(correct, int) or correct < 0 or correct > attempts:
+        correct = 0
+    prior = correct / attempts if attempts else 0.0
+    success = bool(outcome.get("ok") and outcome.get("predicted") == outcome.get("observed"))
+    after = (correct + int(success)) / (attempts + 1)
+    return round(after - prior, 6)
+
+
+def _goal_event(ledger, events, goal_id, kind):
+    events.append({"goal": goal_id, "event": kind})
+    ledger["counts"][kind] = ledger["counts"].get(kind, 0) + 1
+
+
+def _action_subject(args):
+    for field in ("path", "query", "id", "url", "command", "question", "statement"):
+        value = args.get(field) if isinstance(args, dict) else None
+        if isinstance(value, str) and value:
+            return value
+    if isinstance(args, dict) and ("source" in args or "left" in args):
+        return f"{args.get('source', args.get('left'))}->{args.get('destination', args.get('right', ''))}"
+    return "organism-state"
+
+
+def _appraise(state):
+    """Decay drives, then make curiosity restless when prediction learning stalls."""
+    multiplier = _dt_multiplier()
+    decaying = {name: level for name, level in state.drives.items() if name != "energy"}
+    levels = drives.decay(decaying, TICK_DECAY_SECONDS * multiplier) if decaying else {}
+    if "safety" in levels:
+        levels["safety"] = max(0.55, levels["safety"])
+    if "energy" in state.drives:
+        levels["energy"] = min(1.0, state.drives["energy"] + 0.15)
+    skills = state.self_model.get("skills", {})
+    progress = [
+        skill.get("learning_progress", 0.0)
+        for skill in skills.values()
+        if isinstance(skill, dict)
+        and isinstance(skill.get("learning_progress", 0.0), (int, float))
+        and not isinstance(skill.get("learning_progress", 0.0), bool)
+    ]
+    if "curiosity" in levels:
+        mean_progress = sum(progress) / len(progress) if progress else 0.0
+        learned = min(1.0, max(0.0, mean_progress))
+        levels["curiosity"] = min(
+            1.0,
+            levels["curiosity"] + CURIOSITY_HOMEOSTASIS_GAIN * multiplier * (1.0 - learned),
+        )
+    errors = state.self_model.get("prediction_error_ticks", [])
+    recent_errors = [tick for tick in errors if isinstance(tick, int) and 0 <= state.tick - tick <= 5]
+    if len(recent_errors) >= 2:
+        levels["research"] = 1.0
+    elif "research" in levels:
+        levels["research"] = 0.0
+    return levels
+
+
+def _dt_multiplier():
+    raw = os.environ.get("MARROW_DT_MULTIPLIER", "1")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"MARROW_DT_MULTIPLIER must be a finite number >= 1, got {raw!r}") from exc
+    if not math.isfinite(value) or value < 1:
+        raise ValueError(f"MARROW_DT_MULTIPLIER must be a finite number >= 1, got {raw!r}")
+    return value
+
+
+def _goal_streak(state, selected_goal):
+    """Count consecutive ticks selecting this same goal from persisted history."""
+    if selected_goal is None:
+        return 0
+    last = state.self_model.get("last")
+    previous = last.get("tick") if isinstance(last, dict) else None
+    if not isinstance(previous, dict) or previous.get("goal") != selected_goal:
+        return 1
+    count = previous.get("goal_streak", 1)
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        return 2
+    return count + 1
+
+
+def _check_timeout(started, stage):
+    if clock.elapsed(started) >= TICK_TIMEOUT_SECONDS:
+        record = watchdog.trip("tick_timeout")
+        raise RuntimeError(
+            f"watchdog tripped during {stage} after {clock.elapsed(started):.3f}s ({record['reason']})"
+        )
+
+
+def _rollback(checkpoints, original=None):
+    """Undo this tick's checkpoints, newest first; never hides a rollback failure."""
+    remaining = []
+    for checkpoint_id in reversed(checkpoints):
+        try:
+            rollback.undo(checkpoint_id)
+        except KeyError:
+            continue  # already undone by an earlier branch
+        except Exception as exc:
+            remaining.append(f"{checkpoint_id}: {exc}")
+    if remaining:
+        raise RuntimeError(
+            "rollback left checkpoints behind: " + "; ".join(remaining)
+        ) from original

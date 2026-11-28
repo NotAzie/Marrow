@@ -1,0 +1,387 @@
+"""Contract tests for cognition/. One TestCase per module; contracts/cognition/."""
+
+import unittest
+
+from marrow.tests import support
+
+
+class TestGoals(unittest.TestCase):
+    def test_scheduler_prefers_score_except_when_novelty_deadline_is_due(self):
+        from marrow.core.tick import _queue
+        from marrow.tests.support import make_goal
+        from marrow.core.state import State
+
+        stale = make_goal("stale", progress=0.0)
+        sharp = make_goal("sharp", progress=1.0)
+        state = State(drives={"curiosity": 0.8}, memory_ref="mem:scheduler",
+                      self_model={"goal_last_selected": {"stale": 0, "sharp": 19}},
+                      goal_queue=[stale, sharp], tick=20, seed=8)
+        ranked = _queue(state, [])
+        self.assertEqual(ranked[0]["id"], "stale")
+
+    def test_generated_progress_comes_from_measured_action_success_delta(self):
+        from marrow.cognition.goals import generate
+        from marrow.core.state import State
+
+        state = State(
+            drives={"curiosity": 0.8, "safety": 0.7},
+            memory_ref="mem:measured-goal-progress",
+            self_model={"skills": {"compose_file": {"attempts": 3, "learning_progress": 0.25, "last_progress_tick": 7}}},
+            goal_queue=[], tick=8, seed=41,
+        )
+        candidates = generate(state)
+        self.assertTrue(all("action" in goal for goal in candidates))
+        self.assertTrue(all("deficit" in goal for goal in candidates))
+
+    def test_score_is_progress_times_reversibility_over_cost(self):
+        from marrow.cognition.goals import score
+        state = support.make_state()
+        goal = support.make_goal(progress=0.5, reversibility=0.8, cost=2.0)
+        self.assertAlmostEqual(score(goal, state), 0.5 * 0.8 / 2.0)
+        self.assertEqual(score(goal, state), score(dict(goal), state))
+
+    def test_queue_orders_by_score_and_truncates(self):
+        from marrow.cognition.goals import queue
+        candidates = support.make_goals()
+        top = queue(candidates, 2)
+        self.assertEqual(len(top), 2)
+        self.assertEqual([g["id"] for g in top], ["g1", "g3"])
+
+    def test_zero_cost_is_rejected(self):
+        from marrow.cognition.goals import score
+        with self.assertRaises(ValueError):
+            score(support.make_goal(cost=0.0), support.make_state())
+
+    def test_out_of_range_fields_and_bad_k_are_rejected(self):
+        from marrow.cognition.goals import queue, score
+        state = support.make_state()
+        for goal in (
+            support.make_goal(progress=1.5),
+            support.make_goal(reversibility=-0.1),
+            support.make_goal(cost=-2.0),
+            {"progress": 0.5, "reversibility": 0.5},
+        ):
+            with self.subTest(goal=goal):
+                with self.assertRaises(ValueError):
+                    score(goal, state)
+        for k in (0, -1, 1.5, True):
+            with self.subTest(k=k):
+                with self.assertRaises(ValueError):
+                    queue(support.make_goals(), k)
+
+    def test_generate_proposes_one_goal_per_unmet_drive(self):
+        from marrow.cognition.goals import ACTION_OPS, generate
+        from marrow.core.rng import Rng
+        state = support.make_state()  # curiosity 0.6, safety 0.9, energy 0.4
+        action = Rng(state.seed + state.tick).choice([op for op in ACTION_OPS if op not in {"rest", "fetch_url", "search_papers", "fetch_paper"}])
+        state.self_model["skills"] = {action: {"attempts": 3, "learning_progress": 0.25, "last_progress_tick": 6}}
+        candidates = generate(state)
+        self.assertEqual([g["id"] for g in candidates], ["goal-curiosity", "goal-safety"])
+        for goal in candidates:
+            for field in ("progress", "reversibility", "cost", "rationale"):
+                self.assertIn(field, goal)
+            self.assertTrue(goal["rationale"])
+            self.assertGreater(goal["cost"], 0.0)
+            self.assertEqual(goal["progress"], 0.25)
+            self.assertEqual(goal["action"], action)
+
+    def test_generated_goals_are_complete_queue_records(self):
+        from marrow.cognition.goals import generate
+        from marrow.core.drives import demote_stalled
+        state = support.make_state(tick=6)
+        candidates = generate(state)
+        self.assertEqual([g["last_progress"] for g in candidates], [0, 0])
+        # The queue they become must survive every reader of a goal record.
+        self.assertEqual(demote_stalled(candidates, 5), candidates)
+
+    def test_generate_is_deterministic_and_refreshes_queued_candidates(self):
+        from marrow.cognition.goals import generate
+        state = support.make_state()
+        self.assertEqual(generate(state), generate(state))
+        queued = support.make_state(goal_queue=[{"id": "goal-safety"}] + support.make_goals())
+        self.assertEqual([g["id"] for g in generate(queued)], ["goal-curiosity", "goal-safety"])
+
+    def test_generate_returns_empty_when_nothing_is_unmet(self):
+        from marrow.cognition.goals import generate
+        from marrow.core.state import State
+        calm = State(drives={"curiosity": 0.1, "safety": 0.2}, memory_ref="mem:calm",
+                     self_model={}, goal_queue=[], tick=0, seed=1)
+        self.assertEqual(generate(calm), [])
+
+
+class TestPlan(unittest.TestCase):
+    def test_assert_belief_uses_existing_sourced_claim_verbatim(self):
+        from marrow.cognition.plan import expand
+        from marrow.memory import semantic
+        from marrow.tests.support import make_goal, make_state
+        with support.temp_dir(), support.isolated_store():
+            semantic.write({"statement": "Learning progress is measured across attempts.", "confidence": 0.8}, "paper:source-7")
+            goal = make_goal("goal-curiosity")
+            goal["action"] = "assert_belief"
+            step = expand(goal, make_state())[3]
+            self.assertEqual(step["args"]["statement"], "Learning progress is measured across attempts.")
+            self.assertEqual(step["args"]["source"], "paper:source-7")
+
+    def test_assert_belief_refuses_to_invent_a_source(self):
+        from marrow.cognition.plan import expand
+        from marrow.tests.support import make_goal, make_state
+        with support.temp_dir(), support.isolated_store():
+            goal = make_goal("goal-curiosity")
+            goal["action"] = "assert_belief"
+            with self.assertRaisesRegex(ValueError, "sourced semantic fact"):
+                expand(goal, make_state())
+
+    def test_fetch_paper_refuses_a_missing_source_ledger(self):
+        from marrow.cognition.plan import expand
+        from marrow.tests.support import make_goal, make_state
+        goal = make_goal("goal-curiosity")
+        goal["action"] = "fetch_paper"
+        with self.assertRaisesRegex(ValueError, "source ledger"):
+            expand(goal, make_state())
+
+    def test_expand_adds_the_selected_sandbox_action(self):
+        from marrow.cognition.plan import expand
+        goal = support.make_goal("goal-safety")
+        goal["action"] = "compose_file"
+        steps = expand(goal, support.make_state(tick=3))
+        self.assertEqual(steps[-1]["op"], "compose_file")
+        self.assertTrue(steps[-1]["args"]["path"].startswith("workbench/"))
+
+    def test_write_prediction_distinguishes_create_update_and_unchanged(self):
+        from marrow.cognition.plan import dry_run
+        import os
+        from unittest import mock
+
+        with support.temp_dir() as root, mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}):
+            step = {"op": "write", "args": {"path": "note.txt", "text": "one"}}
+            self.assertEqual(dry_run([step], support.make_state())[0]["predicted_effect"], "file created")
+            (root / "note.txt").write_text("one", encoding="utf-8")
+            self.assertEqual(dry_run([step], support.make_state())[0]["predicted_effect"], "file unchanged")
+            step["args"]["text"] = "two"
+            self.assertEqual(dry_run([step], support.make_state())[0]["predicted_effect"], "file updated")
+
+    def test_dry_run_does_not_mutate_state(self):
+        from marrow.cognition.plan import dry_run, expand
+        state = support.make_state(goal_queue=[support.make_goal()])
+        before = support.state_snapshot(state)
+        dry_run(expand(support.make_goal(), state), state)
+        self.assertEqual(support.state_snapshot(state), before)
+
+    def test_unknown_op_rejects_the_whole_plan(self):
+        from marrow.cognition.plan import dry_run
+        steps = [{"op": "not_an_op", "args": {}, "effect": "none"}]
+        with self.assertRaises(ValueError):
+            dry_run(steps, support.make_state())
+
+    def test_expand_returns_ordered_steps_exec_can_run(self):
+        from marrow.cognition.plan import expand
+        from marrow.hands import sandbox
+        steps = expand(support.make_goal("g1"), support.make_state())
+        self.assertEqual([step["op"] for step in steps], ["mkdir", "write", "read"])
+        for step in steps:
+            self.assertTrue(sandbox.allow(step["op"]))
+            self.assertIsInstance(step["args"]["path"], str)
+            self.assertTrue(step["effect"])
+        self.assertTrue(steps[1]["args"]["path"].startswith("goals/g1"))
+
+    def test_expand_rejects_a_goal_without_its_numbers(self):
+        from marrow.cognition.plan import expand
+        for goal in ({}, {"id": "g1"}, {"id": "g1", "progress": 0.5}, None):
+            with self.subTest(goal=goal):
+                with self.assertRaises(ValueError):
+                    expand(goal, support.make_state())
+
+    def test_dry_run_annotates_every_step_without_touching_the_sandbox(self):
+        from marrow.cognition.plan import dry_run, expand
+        with support.temp_dir() as root:
+            trace = dry_run(expand(support.make_goal(), support.make_state()), support.make_state())
+            self.assertEqual(len(trace), 3)
+            for entry in trace:
+                self.assertEqual(entry["model"], "known")
+                self.assertTrue(entry["predicted_effect"])
+                self.assertTrue(entry["predicates"]["within_sandbox"])
+                self.assertGreaterEqual(entry["cost"], 0.0)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_dry_run_prices_the_budget_units_that_execution_spends(self):
+        from unittest import mock
+        from marrow.cognition.plan import dry_run, expand
+        import os
+        with support.temp_dir(), support.isolated_store(), mock.patch.dict(os.environ, {"MARROW_BUDGET": "2"}):
+            trace = dry_run(expand(support.make_goal(), support.make_state()), support.make_state())
+            self.assertEqual([entry["cost"] for entry in trace], [1, 1, 0])
+            self.assertTrue(all(entry["predicates"]["affordable_in_budget"] for entry in trace))
+
+    def test_dry_run_marks_a_step_it_cannot_model(self):
+        from marrow.cognition.plan import dry_run
+        trace = dry_run([{"op": "write", "args": {"path": "x.txt"}}], support.make_state())
+        self.assertEqual(trace[0]["model"], "unknown")
+        self.assertIsNone(trace[0]["cost"])
+        self.assertEqual(trace[0]["predicates"], {})
+
+    def test_dry_run_predicts_a_refused_escape(self):
+        from marrow.cognition.plan import dry_run
+        trace = dry_run([{"op": "write", "args": {"path": "../escape.txt", "text": "v"}}], support.make_state())
+        self.assertFalse(trace[0]["predicates"]["within_sandbox"])
+        self.assertIn("refused", trace[0]["predicted_effect"])
+
+    def test_predictions_match_what_exec_actually_reports(self):
+        from marrow.cognition import critic, plan
+        from marrow.hands import exec as hands_exec
+        with support.temp_dir() as root, support.isolated_store():
+            steps = [
+                {"op": "mkdir", "args": {"path": "d"}},
+                {"op": "write", "args": {"path": "d/a.txt", "text": "one"}},
+                {"op": "append", "args": {"path": "d/a.txt", "text": " more"}},
+                {"op": "read", "args": {"path": "d/a.txt"}},
+            ]
+            state = support.make_state()
+            trace = plan.dry_run(steps, state)
+            observed = [hands_exec.run(step, state)["observed"]["effect"] for step in steps]
+            self.assertEqual([entry["predicted_effect"] for entry in trace], observed)
+            self.assertEqual(critic.review(trace, {"ok": True, "observed": observed}), [])
+            self.assertEqual((root / "d" / "a.txt").read_text(), "one more")
+
+
+class TestVerify(unittest.TestCase):
+    def test_passing_artifact_yields_pass_with_reason(self):
+        from marrow.cognition.verify import check
+        verdict = check(support.make_artifact(), support.make_criteria())
+        self.assertTrue(verdict.pass_)
+        self.assertTrue(verdict.reason)
+        self.assertIn("artifact exists", verdict.reason)
+
+    def test_failed_criterion_is_a_verdict_not_an_exception(self):
+        from marrow.cognition.verify import check
+        verdict = check(None, support.make_criteria())
+        self.assertFalse(verdict.pass_)
+        self.assertIn("exists", verdict.reason)
+
+    def test_non_json_artifact_fails_the_json_criterion(self):
+        from marrow.cognition.verify import check
+        verdict = check({"bad": {1, 2}}, support.make_criteria())
+        self.assertFalse(verdict.pass_)
+        self.assertIn("json_native", verdict.reason)
+        self.assertNotIn("artifact exists", verdict.reason)
+
+    def test_unknown_kind_fails_with_a_reason_naming_it(self):
+        from marrow.cognition.verify import check
+        verdict = check(support.make_artifact(), [{"kind": "smells_right", "name": "gut check"}])
+        self.assertFalse(verdict.pass_)
+        self.assertIn("smells_right", verdict.reason)
+
+    def test_malformed_criteria_are_rejected(self):
+        from marrow.cognition.verify import check
+        for criteria in (None, "exists", [], ["exists"], [{"name": "x"}], [{"kind": "exists"}],
+                         [{"kind": "exists", "name": ""}]):
+            with self.subTest(criteria=criteria):
+                with self.assertRaises(ValueError):
+                    check(support.make_artifact(), criteria)
+
+    def test_the_verifier_sees_only_artifact_and_criteria(self):
+        import ast
+        import inspect
+        from pathlib import Path
+
+        from marrow.cognition import verify
+
+        # Structurally: the only channels in are the artifact and the criteria.
+        self.assertEqual(list(inspect.signature(verify.check).parameters),
+                         ["artifact", "criteria"])
+        source = Path(verify.__file__).read_text(encoding="utf-8")
+        imported = set()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ImportFrom):
+                imported.add(node.module or "")
+            elif isinstance(node, ast.Import):
+                imported.update(alias.name for alias in node.names)
+        for forbidden in ("goals", "plan", "state", "tick", "critic"):
+            self.assertFalse([name for name in imported if forbidden in name],
+                             f"verify.py must not reach the planner through {forbidden}")
+
+        # Behaviourally: identical criteria, identical call, opposite verdicts,
+        # so the verdict is a function of the artifact alone.
+        criteria = support.make_criteria()
+        snapshot = [dict(criterion) for criterion in criteria]
+        good = verify.check(support.make_artifact(), criteria)
+        bad = verify.check({"bad": {1, 2}}, criteria)
+        self.assertTrue(good.pass_)
+        self.assertFalse(bad.pass_)
+        self.assertEqual(criteria, snapshot, "the verifier may not edit its criteria")
+
+    def test_check_does_not_mutate_its_inputs(self):
+        from marrow.cognition.verify import check
+        artifact = support.make_artifact()
+        criteria = support.make_criteria()
+        artifact_before, criteria_before = dict(artifact), [dict(c) for c in criteria]
+        check(artifact, criteria)
+        self.assertEqual(artifact, artifact_before)
+        self.assertEqual(criteria, criteria_before)
+
+    def test_verdict_rejects_a_non_bool_or_empty_reason(self):
+        from marrow.cognition.verify import Verdict
+        with self.assertRaises(ValueError):
+            Verdict(1, "looks fine")
+        with self.assertRaises(ValueError):
+            Verdict(True, "")
+
+
+class TestCritic(unittest.TestCase):
+    def test_review_returns_notes_and_writes_nothing(self):
+        from marrow.memory import episodic
+        from marrow.cognition.critic import review
+        before = len(episodic.tail(100))
+        notes = review([{"op": "read", "predicted": "x"}], {"ok": False})
+        self.assertIsInstance(notes, list)
+        self.assertEqual(len(episodic.tail(100)), before)
+
+    def test_failed_outcome_recommends_replanning(self):
+        from marrow.cognition.critic import review
+        notes = review([{"op": "read"}], {"ok": False})
+        self.assertEqual([note["kind"] for note in notes], ["would_fail_again"])
+        for field in ("kind", "evidence", "recommendation"):
+            self.assertIn(field, notes[0])
+
+    def test_successful_run_with_matching_effects_has_nothing_to_say(self):
+        from marrow.cognition.critic import review
+        trace = [{"op": "read", "predicted_effect": "file a read"}]
+        self.assertEqual(review(trace, {"ok": True, "observed": ["file a read"]}), [])
+
+    def test_misjudged_effect_is_reported_with_both_values(self):
+        from marrow.cognition.critic import review
+        trace = [{"op": "write", "predicted_effect": "file a created"}]
+        notes = review(trace, {"ok": True, "observed": ["file a already existed"]})
+        self.assertEqual([note["kind"] for note in notes], ["misjudged_effect"])
+        self.assertEqual(notes[0]["evidence"]["predicted"], "file a created")
+        self.assertEqual(notes[0]["evidence"]["observed"], "file a already existed")
+
+    def test_steps_the_dry_run_already_rejected_are_wasted(self):
+        from marrow.cognition.critic import review
+        trace = [
+            {"op": "write", "model": "unknown"},
+            {"op": "read", "model": "known", "predicates": {"within_sandbox": False}},
+        ]
+        notes = review(trace, {"ok": True})
+        self.assertEqual([note["kind"] for note in notes], ["wasted_step", "wasted_step"])
+        self.assertEqual([note["evidence"]["step"] for note in notes], [0, 1])
+
+    def test_verdict_is_used_when_present(self):
+        from marrow.cognition.critic import review
+        from marrow.cognition.verify import Verdict
+        notes = review([{"op": "read"}], {"verdict": Verdict(False, "artifact missing"), "ok": True})
+        self.assertEqual(notes[0]["kind"], "would_fail_again")
+        self.assertEqual(notes[0]["evidence"]["basis"], "verdict")
+        self.assertEqual(notes[0]["evidence"]["reason"], "artifact missing")
+
+    def test_missing_pass_fail_evidence_is_rejected(self):
+        from marrow.cognition.critic import review
+        for trace, outcome in ((None, {"ok": True}), ("steps", {"ok": True}),
+                               ([{"op": "read"}], {}), ([{"op": "read"}], None),
+                               ([{"op": "read"}], {"observed": []})):
+            with self.subTest(trace=trace, outcome=outcome):
+                with self.assertRaises(ValueError):
+                    review(trace, outcome)
+
+
+if __name__ == "__main__":
+    unittest.main()

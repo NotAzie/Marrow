@@ -1,0 +1,142 @@
+"""Source-cited fact store. Contract: contracts/memory/semantic.md"""
+
+import json
+import math
+import os
+import re
+from pathlib import Path
+
+DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
+
+_WORD = re.compile(r"[a-z0-9]+")
+
+
+def write(fact, source):
+    """Store `fact` under a non-empty `source` id and return the fact's id."""
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("every fact must carry a non-empty source id")
+    if not isinstance(fact, dict):
+        raise ValueError("fact must be a JSON-native dict")
+    _require_json(fact, "fact")
+    statement = fact.get("statement")
+    if not isinstance(statement, str) or not statement.strip():
+        raise ValueError("fact must carry a non-empty 'statement'")
+    confidence = fact.get("confidence", 1.0)
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        raise ValueError("fact confidence must be a number")
+    if not 0.0 <= confidence <= 1.0:
+        raise ValueError(f"fact confidence {confidence} outside [0.0, 1.0]")
+
+    records = _load()
+    fact_id = f"fact-{len(records) + 1}"
+    records.append(
+        {
+            "id": fact_id,
+            "statement": statement,
+            "source": source,
+            "confidence": float(confidence),
+            "terms": sorted(set(_terms(statement))),
+        }
+    )
+    _save(records)
+    return fact_id
+
+
+def query(terms, k):
+    """Up to `k` facts, best match first: relevance, then confidence, then id."""
+    if isinstance(k, bool) or not isinstance(k, int) or k <= 0:
+        raise ValueError("k must be an int > 0")
+    if isinstance(terms, str) or not isinstance(terms, (list, tuple)):
+        raise ValueError("terms must be a list of strings")
+    wanted = {term.lower() for term in terms if isinstance(term, str) and term.strip()}
+    if not wanted:
+        return []
+
+    scored = []
+    for record in _load():
+        hits = len(wanted & set(record["terms"]))
+        if hits:
+            scored.append((-hits, -record["confidence"], record["id"], record))
+    scored.sort(key=lambda item: item[:3])
+    return [_copy(record) for *_, record in scored[:k]]
+
+
+def contains(statement):
+    """Return whether the exact non-empty statement is already stored."""
+    if not isinstance(statement, str) or not statement.strip():
+        raise ValueError("statement must be a non-empty string")
+    return any(record["statement"] == statement for record in _load())
+
+
+def prune(threshold):
+    """Remove facts below `threshold`; returns (ids removed, count)."""
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+        raise ValueError("threshold must be a number")
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError(f"threshold {threshold} outside [0.0, 1.0]")
+
+    records = _load()
+    kept = [record for record in records if record["confidence"] >= threshold]
+    removed = [record["id"] for record in records if record["confidence"] < threshold]
+    _save(kept)
+    return removed, len(removed)
+
+
+def _store_path():
+    root = Path(os.environ.get("MARROW_DATA", DEFAULT_STORE))
+    return root / "semantic.json"
+
+
+def _load():
+    path = _store_path()
+    if not path.exists():
+        return []
+    with path.open("r", encoding="utf-8") as handle:
+        try:
+            records = json.load(handle)
+        except ValueError as exc:
+            raise ValueError(f"corrupt semantic store: {exc}") from exc
+    if not isinstance(records, list):
+        raise ValueError("corrupt semantic store: expected a list of facts")
+    return records
+
+
+def _save(records):
+    path = _store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_name(path.name + ".tmp")
+    with staging.open("w", encoding="utf-8") as handle:
+        json.dump(records, handle, sort_keys=True, allow_nan=False, indent=2)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(staging, path)
+
+
+def _terms(statement):
+    return _WORD.findall(statement.lower())
+
+
+def _copy(value):
+    return json.loads(json.dumps(value, allow_nan=False))
+
+
+def _require_json(value, path):
+    if value is None or isinstance(value, (bool, int, str)):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{path} is not a finite JSON number")
+        return
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _require_json(item, f"{path}[{index}]")
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError(
+                    f"{path} has a non-string key {key!r}; JSON would coerce it"
+                )
+            _require_json(item, f"{path}.{key}")
+        return
+    raise ValueError(f"{path} is {type(value).__name__}, not a JSON-native value")

@@ -1,0 +1,78 @@
+# DECISIONS
+
+One line each: the choice, the alternative rejected, and why. Append-only.
+
+## Process
+
+- Contract first, body second — rejected: code first and document after, because the tests encode the contract and would drift from it within a day.
+- Assertions are never weakened to make a body pass; the contract changes instead — rejected: bending the test, which would have made every later test untrustworthy.
+- Stdlib `unittest` — rejected: pytest, because the MANIFEST dep rule is stdlib plus `pypdf` and a test runner is not worth an exception.
+- Tests that drive the tick reload `marrow.body.watchdog` in `setUp` — rejected: a process-global stop record and hope, because a tripped watchdog in one test refused the next test's first tick.
+
+## Runtime state
+
+- Durable state under `$MARROW_DATA` (default `marrow/data/`), sandbox under `$MARROW_SANDBOX` (default `marrow/workspace/`) — rejected: state beside the source tree with no override, because tests would write into the repository.
+- A checkpoint snapshots **both** roots — rejected: snapshotting the data root only, because an executor write inside the sandbox would survive its own rollback.
+- Checkpoints are content-addressed blobs plus a manifest, capped at `MAX_CHECKPOINTS` 20 with a blob sweep — rejected: one flat JSON per snapshot, which cost a full copy of both roots per mutation (measured 220 KiB at tick 30 for 20 snapshots).
+- Eviction deletes the oldest manifest and sweeps unreferenced blobs; an evicted id raises `KeyError` — rejected: silently keeping a partial history, because a rollback that cannot reach back must say so.
+- `rollback.undo` consumes its checkpoint, so a second undo is `KeyError` — rejected: keeping it, because a consumed checkpoint invites a rollback to a world that has already moved on.
+- `exec` does **not** roll back a failed step; it reports `ok=False` and the checkpoint id — rejected: auto-rollback inside `exec`, because `core/tick.py` owns `commit_or_rollback` and must run it exactly once.
+- The tick decays drives by a fixed `TICK_DECAY_SECONDS` per tick — rejected: decaying by measured elapsed time, which made the successor state depend on machine speed and broke "same seed + state = same tick".
+- Tick failure undoes its own checkpoints newest-first and re-raises — rejected: returning a partially applied state.
+
+## Organism behaviour
+
+- Budget exhaustion raises `RuntimeError` rather than a public `BudgetExhausted` — rejected: a new public exception class, because `test_no_extra_public_callables` forbids extra public callables and the contract was amended first.
+- The watchdog owns the stop record; refusing a stopped tick lives in `core/tick.py`, which reads `watchdog._stop` before arming — rejected: a "is stopped" query on the watchdog, whose pinned two-function signature has no room for it, and rejected: `arm()` refusing while armed, which made the second successful tick impossible.
+- Effect vocabulary is shared: `file read`, `file created`, `file appended`, `directory ensured`, with paths in `args` — rejected: prose effects, because `plan` predicts effects and `exec` reports them, and a guard test compares them.
+- `goals.generate` stamps `last_progress = state.tick` on every candidate — rejected: leaving it out, which broke `drives.demote_stalled` and `comms/report.py` on any real tick queue.
+- `self/model.py` keeps a durable store and the tick mirrors the dict it returns into `State.self_model` — rejected: an in-memory global, because a fresh process would forget what it believes about itself.
+- `self/journal.py` and `self/narrative.py` append to JSONL and enforce their invariants at the door (one entry per wake cycle; first-person text) — rejected: rewriting third-person text into first person, because history must never be edited.
+- `self/docs.py` is a deterministic projection of state plus the narration store; "reproducible from state alone" was amended to say so — rejected: claiming purity it does not have, and rejected: dropping narration from the document.
+- `comms/report.py` reports what the state records as recent instead of diffing against the last digest — rejected: storing the last digest, which would break its read-only invariant.
+- `main.py` resumes the tick numbering from the episodic log but not the drive/queue state — rejected: claiming persistence it does not have, and rejected: restarting at tick 0, which collided with its own journal.
+- `main.py` writes one journal entry and one narrative line per wake — rejected: leaving that to the user, because "one entry per wake cycle" needs a place where a cycle ends.
+- `soak.py` sits at the repository root, outside the package — rejected: `marrow/soak.py`, because conformance demands a contract for every module in the tree and the harness is not an organism module.
+- `senses/papers.py` accepts bare arXiv ids only, fixed hosts, a 3 s in-process rate limiter that refuses locally — rejected: accepting URLs and relying on the remote server to refuse, because a refusal must not need a request.
+- `pypdf` lives in a project venv (`.venv/`) because system Python is PEP 668 — rejected: `--break-system-packages`, which would edit the host interpreter.
+- `main.py` saves the complete committed `State` as `$MARROW_DATA/state.json` after every successful tick, with atomic replacement — rejected: rebuilding only the tick number from episodic history, because drives, goal queue, self-model and seed are organism state and must survive process restarts.
+- A persisted seed is used when `--seed` is omitted; an explicit mismatching `--seed` is rejected — rejected: silently mixing histories from different random streams in one durable data root.
+- If durable state replacement fails, `main.py` consumes the current tick's checkpoints newest-first and returns failure — rejected: leaving the episode and sandbox artifact committed without the successor state that describes them.
+- Lifecycle and tick transitions catch `BaseException` only to roll back their checkpoint(s), then immediately re-raise; an interrupted individual executor step consumes its own checkpoint — rejected: rolling back only ordinary exceptions, because Ctrl-C during a partially completed action must not leave files, budget loss, or orphan checkpoints behind.
+- The entry point also catches `BaseException` around successor-state persistence and wake recording, rolls back transition and action checkpoints, then re-raises interruptions — rejected: treating Ctrl-C as failure to commit but leaving its already logged actions in the durable world.
+- The tick scheduler stores its last selected goal in the self-model and resumes the ranked queue immediately after that cursor — rejected: recalculating the same static top-score first every tick, which starved lower-ranked goals.
+- The third consecutive selection of one goal with no alternative produces a checkpointed, verified no-action tick and trips `repeated_action` before another mutation — rejected: either silently repeating forever or truncating the fixed nine-stage tick before verification and logging.
+- A tick with no mutating step takes a checkpoint specifically for its episodic/self-model log — rejected: leaving autonomous rest-like or no-goal observations outside the rollback boundary.
+- Budget overspend trips the watchdog after storing zero and before raising — rejected: an exception that reports exhaustion while leaving the organism free to continue acting.
+- Action competence is measured as cumulative correctness of predicted versus observed operation effects, and learning progress is the per-outcome change in that accuracy — rejected: raw surprise, action count, or self-reported success as a proxy for learning.
+- Curiosity rises by `0.1 * (1 - clamp(mean learning_progress, 0, 1))` after fixed decay — rejected: decaying curiosity toward zero even when measured learning is stalled.
+- Writes report `created`, `updated`, or `unchanged` from byte comparison, and dry-run predicts from current confined bytes — rejected: calling every write “created,” which would let repeated overwrite actions fake novelty or competence.
+- Rest researches one least-attempted fixed topic when curiosity reaches 0.7; it reads an unseen arXiv source, checks extracted claims against beliefs, and records only sourced non-conflicting claims — rejected: surprising or noisy observations as curiosity targets, and rejected: storing paper text as fact without source and conflict checks.
+- PDF claim extraction requires explicit sentence-ending punctuation — rejected: treating every line break as a claim boundary, because PDF layout headers and author lists then became beliefs.
+- Research persistence adds a conservative uppercase, period, recognized-predicate filter — rejected: storing every punctuated PDF fragment, because column and line breaks can leave grammatical-looking tails that are not claims.
+- Only the abstract before the Introduction is eligible for memory — rejected: taking the first five sentences from the whole PDF, because body text and layout fragments can dominate the claim list.
+- Fixed arXiv topics use quoted exact phrases — rejected: loose all-fields multiword matching, because recent unrelated papers sharing one generic term were selected first.
+- Remember every source id that was attempted, including failed PDF fetches — rejected: remembering successful reads only, which made oversized or persistently unavailable results recur forever.
+- Tick planning passes a temporary current-tick goal to `demote_stalled` and rotates only the fresh prefix, or the full queue when none are fresh — rejected: sorting away the demotion or freezing an all-stalled queue, which silently ignored the stalled-goal rule or starved other goals.
+- Paper exploration resumes a page offset per exact topic and advances by arXiv's page size after exhausting it — rejected: re-querying only the newest ten results, which made a long-lived reader stall permanently after ten papers.
+- Attempted arXiv ids are retained in the durable self-model as well as episodic history — rejected: relying on a bounded tail, which eventually forgets old failed and successful source ids during a continuous run.
+
+## Research basis — 2026-11-28
+
+- Curiosity should follow competence or compression progress rather than raw novelty — the Oudeyer/Kaplan typology warns that novelty, surprise, and learning progress are distinct operational drives, so surprise alone is rejected ([2007 typology](https://pmc.ncbi.nlm.nih.gov/articles/PMC2533589/), [Schmidhuber's compression-progress formulation](https://arxiv.org/abs/0812.4360)).
+- Intrinsic rewards should depend on action-controllable outcomes — Pathak et al. use a learned feature space that ignores observations the agent cannot affect, which addresses noisy-TV attraction better than pixel surprise ([ICML 2017](https://proceedings.mlr.press/v70/pathak17a.html)).
+- Rest must replay experience and preserve older knowledge — sleep-like replay improved retention across sequential tasks in the tested neural systems; simply discarding old episodes is rejected ([Nature Communications 2022](https://www.nature.com/articles/s41467-022-34938-7)).
+- Open-endedness cannot be proved by one fixed scalar — mechanisms and system-specific analysis matter because an open-ended process may leave the measure's model behind ([Artificial Life 2024](https://doi.org/10.1162/artl_a_00399)).
+- Reflection must feed future action — Reflexion stores verbal feedback in episodic memory to alter later attempts; a narrative that only describes the past is not enough ([NeurIPS 2023](https://proceedings.neurips.cc/paper/2023/file/1b44b878bb782e6954cd888628510e90-Paper-Conference.pdf)).
+- Action selection can include information gain as well as homeostatic preference — active-inference formulations evaluate expected future outcomes, not just immediate reward; Marrow's current fixed planner does not yet implement that model ([Parr and Friston 2019](https://discovery.ucl.ac.uk/10082773/1/Parr-Friston2019_Article_GeneralisedFreeEnergyAndActive.pdf)).
+
+## Hardening — 2026-11-28
+
+- The sandbox exposes the complete required action vocabulary through one checkpointed executor and a fixed internal shell command set — rejected arbitrary subprocess execution because shell text can escape the path-confined interface.
+- Goal selection uses measured signed success-rate change times reversibility over cost, deficit tie-break, and an eight-tick novelty deadline — rejected round-robin because it ignores learning yield.
+- Network search and retrieval run in lifecycle rest, while per-tick action sampling is seeded and local — rejected live network calls inside `run_tick` because remote responses break seeded trace replay and can exceed the tick watchdog.
+- A failed optional action rolls back at its own checkpoint and is logged while the verified core artifact remains committable — rejected whole-tick rollback for unreachable sources because one optional exploration failure should not erase verified local work.
+- Goal assertions reuse a stored semantic fact with its exact source id and confidence — rejected generated claims with placeholder source ids because provenance must support the asserted text.
+- Goal notes rotate in eight-tick path cycles — rejected one new directory per tick because checkpoint scans grew with the entire run; the cycle length also caps repeated path pairs at the novelty bound.
+- Rest selection is forced at energy deficit 0.75, and full budget recovery remains in lifecycle rest — rejected always-available rest because it starved other verbs, and rejected budget reset inside each action because it prevented real lifecycle rest and research.
+- Accelerated time scales time-driven decay and curiosity homeostasis; energy remains tied to work cycles and safety retains a 0.55 deficit floor — rejected accelerating passive decay alone because all goals disappeared and the organism stopped learning.

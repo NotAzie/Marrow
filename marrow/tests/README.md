@@ -1,0 +1,75 @@
+# tests/
+
+Skeleton first, implementation second. One module per package in `marrow/`,
+one `TestCase` per module under test.
+
+## Run
+
+From the repository root:
+
+```
+python3 -m unittest discover -s marrow/tests -t .
+```
+
+Stdlib `unittest` only — no pytest, no third-party test deps, matching the
+`MANIFEST.md` dep list.
+
+## What runs today
+
+`test_conformance.py` passes against the tree. It pins the exact signatures from
+`MANIFEST.md`, checks every module has a contract carrying purpose / signature /
+inputs / outputs / failure modes / invariant, and enforces two standing rules:
+only `core/rng.py` touches randomness, and the only non-stdlib import allowed is
+`pypdf` inside `research/extract.py`.
+
+Every module has a real body and its tests are enabled: all of `core/`,
+`memory/`, `hands/`, `senses/`, `body/`, `cognition/`, `research/`, `self/` and
+`comms/`, tested in `test_core.py`, `test_memory.py`, `test_hands.py`,
+`test_senses.py`, `test_body.py`, `test_cognition.py`, `test_research.py`,
+`test_self.py` and `test_comms.py`. Nothing is skipped for a stub, and
+`support.pending` no longer appears in the suite.
+
+Tick tests drive a whole cycle, so they need both roots:
+`support.temp_dir()` and `support.isolated_store()`.
+
+`senses/papers.py`'s `test_search_returns_arxiv_ids` is the one test that needs
+the outside world: it queries `export.arxiv.org` once per run. The other five
+papers tests are offline, patching `urlopen`.
+
+The six `extract` tests need `pypdf`, which is not installed for the system
+interpreter (PEP 668). Run the suite with the project venv instead:
+`.venv/bin/python -m unittest discover -s marrow/tests -t .`. Without pypdf
+those tests skip with a message; nothing else changes. `support.isolated_store()` is the data
+root and `support.temp_dir()` is the sandbox root; together they are the two
+roots a checkpoint snapshots and a rollback reverts. The sleep pass is tested
+against a real checkpoint, and the only mocks in the suite force failures that
+cannot be produced honestly — a verdict that must fail, a tick timeout of zero
+— rather than standing in for a module under test.
+
+Tests that touch a store — memory, `self/`, and anything that drives a tick —
+run inside `support.isolated_store()`, so no run leaves records behind.
+
+`test_whole_organism.py` is the one file that is not about a single module: it
+lives five ticks end to end and checks the seams — one episode per tick, the
+sandbox holding only what was really written, `State.self_model` matching the
+store, snapshots staying inside `MAX_CHECKPOINTS`, `docs.render` and
+`comms.report.digest` agreeing with the state, a failed tick leaving no residue,
+and the next tick still working. It also drives the two paths that leave the
+loop: a human message that is perceived once and answered through the durable
+outbox, and a sleep pass that turns an episode's claim into a sourced fact —
+and then undoes it, facts and episode together, with `hands/rollback.py`.
+
+Do not weaken an assertion to make a body pass. If a body cannot meet an
+assertion, the contract is wrong and changes first.
+
+## Conventions
+
+- Fixtures live in `support.py` and are named after the contract fields they
+  fill; they build inputs only, never behavior.
+- Every test name states the invariant it checks, e.g.
+  `test_dry_run_does_not_mutate_state`.
+- Tests never construct a stubbed class with made-up arguments to dodge a
+  `NotImplementedError`; they stay skipped until the constructor is real.
+- `fixtures/minimal.pdf` is a hand-generated 602-byte one-page PDF (text:
+  "Marrow conformance fixture.") used by `research/extract.py` tests. It has not
+  been round-tripped through pypdf yet because pypdf is not installed here.

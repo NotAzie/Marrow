@@ -1,0 +1,19 @@
+# main.py
+
+**Purpose:** Start the organism and let it tick, then report what it is doing.
+
+**Signature:** `main(argv=None) -> int`
+
+**Inputs:** `argv` — argument list, defaulting to `sys.argv[1:]`. Flags: `--ticks N`, `--seed N`, `--docs [PATH]`, `--json`, `--continuous`, `--interval SECONDS`.
+
+**Outputs:** Exit code 0 after a successful finite run or a graceful Ctrl-C in continuous mode, 1 if a tick raised. Prints `comms/report.digest` of the final state, or a JSON summary with `--json` (tick, seed, active goal, drives, observation count, docs path). Continuous mode also emits one JSON progress record after each rest or tick. With `--docs`, writes `self/docs.render` of the final state to PATH (default `docs/STATE.md`).
+
+**Failure modes:** a tick raising (the error is reported on stderr and the exit code is 1, with the failed tick's own writes already rolled back); state persistence or wake-cycle recording raising after a transition (the exit code is 1 and that transition's checkpoints are undone newest-first); `KeyboardInterrupt` during transition persistence or wake recording (the same rollback is performed before finite mode propagates it or continuous mode exits gracefully); malformed durable state or an explicit `--seed` that differs from the persisted seed (`ValueError`, with no cycle started); a negative `--ticks` or `--interval` (argparse usage error, exit 2); an unwritable docs path (`OSError` propagates); unparseable `MARROW_TICKS`/`MARROW_SEED` in the environment (ValueError from `config.settings`).
+
+**Model:** settings come from `config.settings()` and the flags override them; defaults are the module constants, so a bare `main([])` runs `config.DEFAULT_TICKS` ticks in the default roots. `--continuous` runs without a tick limit unless `--ticks N` is supplied; the default pause between transitions is one second and `--interval` changes it. The first run starts from `State` with `config.DEFAULT_DRIVES`, `memory_ref = "mem:<seed>"`, an empty self-model and queue, and the last durable episode tick. Each requested tick is advanced by `body/lifecycle.py`: work spends budget in checkpointed mutating steps; when insufficient budget remains, a checkpointed sleep pass consolidates episodic claims, replenishes budget, recovers energy, and updates self-model and narrative before work resumes. After each lifecycle transition, the full successor state is atomically saved as `$MARROW_DATA/state.json`. A later run restores all six `State` fields from that record, including drives, queue, self-model, tick, and seed; the persisted seed is authoritative when `--seed` is omitted. The state file is replaced via a staging file, fsync, and `os.replace`. Ticks run sequentially; the first failure stops the run. Ctrl-C ends continuous mode after the current transition is durable.
+
+Each successful tick closes its wake cycle: `self/journal.py` gets one entry for that tick and `self/narrative.py` one first-person line, both built from the episode the tick just logged. That is what makes `docs/STATE.md` carry real narration rather than an empty section, and it keeps the "one journal entry per wake cycle" invariant true at the only place a cycle ends.
+
+Docs are written atomically (staging file, fsync, `os.replace`), so a crash mid-write cannot leave a half document where a complete one used to be. The document itself still comes from `self/docs.py`; this module only supplies the file.
+
+**Invariant:** One process, one flat run. Every returned successful tick has its complete successor state durably stored before `main` returns; restart restores that exact state rather than reconstructing only the tick number. If persisting state or closing the wake cycle fails or is interrupted, all file actions and log entries from that tick are undone. `main` writes at most the requested document, prints one summary, and touches no environment variables or external communication channel.

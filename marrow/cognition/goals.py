@@ -1,0 +1,131 @@
+"""Goal generation and scoring. Contract: contracts/cognition/goals.md"""
+
+from marrow.core.rng import Rng
+
+# A drive at or above this level is treated as an unmet need worth a goal.
+NEED_THRESHOLD = 0.5
+ACTION_OPS = (
+    "read", "write", "append", "delete", "move", "list", "grep", "fetch_url",
+    "search_papers", "fetch_paper", "extract_claims", "assert_belief",
+    "contradict_belief", "run_shell", "run_test", "compose_file", "split_file",
+    "diff", "journal", "ask_user", "rest",
+)
+_NETWORK_ACTIONS = frozenset({"fetch_url", "search_papers", "fetch_paper"})
+_TICK_ACTIONS = tuple(op for op in ACTION_OPS if op not in _NETWORK_ACTIONS and op != "rest")
+
+
+def generate(state):
+    # Contract signature: generate(state) -> candidates
+    """One refreshed candidate per unmet drive, in drive-name order."""
+    action = "rest" if _research_spike(state) else _least_attempted_action(state)
+    skill = state.self_model.get("skills", {}).get(action, {})
+    progress = skill.get("learning_progress", 0.0) if isinstance(skill, dict) else 0.0
+    if isinstance(progress, bool) or not isinstance(progress, (int, float)):
+        progress = 0.0
+    progress = min(1.0, max(-1.0, float(progress)))
+    last_progress = skill.get("last_progress_tick", 0) if isinstance(skill, dict) else 0
+    if isinstance(last_progress, bool) or not isinstance(last_progress, int) or last_progress < 0:
+        last_progress = 0
+    candidates = []
+    ledger = state.self_model.get("goal_ledger", {})
+    ledger_goals = ledger.get("goals", {}) if isinstance(ledger, dict) else {}
+
+    for name in sorted(state.drives):
+        level = state.drives[name]
+        goal_id = f"goal-{name}"
+        record = ledger_goals.get(goal_id, {}) if isinstance(ledger_goals, dict) else {}
+        cooling_down = (
+            isinstance(record, dict) and record.get("status") == "abandoned"
+            and state.tick - record.get("abandoned_tick", state.tick) < 20
+        )
+        if level < NEED_THRESHOLD or cooling_down:
+            continue
+
+        cost = 5.0 if action in _NETWORK_ACTIONS else 1.0
+        candidates.append(
+            {
+                "id": goal_id,
+                "progress": progress,
+                "reversibility": 1.0,
+                "cost": cost,
+                # A goal proposed now has just been looked at, so the queue's
+                # records are complete: demote_stalled and report read this.
+                "last_progress": last_progress,
+                "action": action,
+                "deficit": float(level),
+                "rationale": (
+                    f"drive {name} deficit {level:.2f}; {action} measured "
+                    f"success-rate change {progress:+.3f}; action is checkpoint reversible"
+                ),
+            }
+        )
+    return candidates
+
+
+def score(g, state):
+    # Contract signature: score(g, state) -> float
+    """`progress * reversibility / cost`, exactly, with the inputs validated."""
+    progress, reversibility, cost = _fields(g)
+    return progress * reversibility / cost
+
+
+def queue(candidates, k):
+    # Contract signature: queue(candidates, k) -> queue
+    """The top `k` candidates by score, highest first; ties keep their input order."""
+    if isinstance(k, bool) or not isinstance(k, int) or k <= 0:
+        raise ValueError(f"k must be an int > 0, got {k!r}")
+    if not isinstance(candidates, (list, tuple)):
+        raise ValueError("candidates must be a list of goal records")
+
+    ranked = sorted(
+        candidates,
+        key=lambda g: (score(g, None), _deficit(g)),
+        reverse=True,
+    )
+    return ranked[:k]
+
+
+def _fields(g):
+    if not isinstance(g, dict):
+        raise ValueError("a goal record must be a dict")
+
+    values = []
+    for name in ("progress", "reversibility", "cost"):
+        value = g.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"goal {name} must be a number, got {value!r}")
+        values.append(value)
+
+    progress, reversibility, cost = values
+    if not -1.0 <= progress <= 1.0:
+        raise ValueError(f"goal progress = {progress} outside [-1.0, 1.0]")
+    for name, value in (("reversibility", reversibility),):
+        if not 0.0 <= value <= 1.0:
+            raise ValueError(f"goal {name} = {value} outside [0.0, 1.0]")
+    if cost <= 0.0:
+        raise ValueError(f"goal cost = {cost} must be > 0")
+    return progress, reversibility, cost
+
+
+def _least_attempted_action(state):
+    # Contract signature: _least_attempted_action(state) -> action
+    """Sample a seeded local action; network retrieval stays in lifecycle rest."""
+    if state.drives.get("energy", 0.0) >= 0.75:
+        return "rest"
+    available = list(_TICK_ACTIONS)
+    from marrow.memory import semantic
+    if not semantic.query(["intrinsic", "motivation", "continual", "learning", "open-ended", "active", "inference"], 100):
+        available.remove("assert_belief")
+    return Rng(state.seed + state.tick).choice(available)
+
+
+def _research_spike(state):
+    ticks = state.self_model.get("prediction_error_ticks", [])
+    return sum(1 for tick in ticks if isinstance(tick, int) and 0 <= state.tick - tick <= 5) >= 2
+
+
+def _deficit(goal):
+    value = goal.get("deficit", 0.0) if isinstance(goal, dict) else 0.0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return min(1.0, max(0.0, float(value)))
