@@ -105,13 +105,17 @@ class TestLifecycle(unittest.TestCase):
     def test_advance_charges_before_the_tick_and_returns_its_checkpoint(self):
         from marrow.body import budget, lifecycle
         from marrow.hands import checkpoint
+        from marrow.hands.exec import _CHARGED_OPS
+        from marrow.memory import episodic
 
         with support.temp_dir(), support.isolated_store():
             state = support.make_state()
             result = lifecycle.advance(state)
             self.assertEqual(result["kind"], "tick")
             self.assertEqual(result["state"].tick, state.tick + 1)
-            self.assertEqual(budget.remaining(), support.BUDGET_UNITS - lifecycle.WORK_COST)
+            action_cost = sum(item["op"] in _CHARGED_OPS
+                              for item in episodic.tail(1)[0]["body"]["outcomes"])
+            self.assertEqual(budget.remaining(), support.BUDGET_UNITS - action_cost)
             self.assertEqual(checkpoint.restore(result["checkpoint_id"]).tick, state.tick)
 
     def test_rest_replays_memory_refills_budget_and_changes_state(self):

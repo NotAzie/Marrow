@@ -59,6 +59,18 @@ loop: a human message that is perceived once and answered through the durable
 outbox, and a sleep pass that turns an episode's claim into a sourced fact —
 and then undoes it, facts and episode together, with `hands/rollback.py`.
 
+`behavior/test_patterns.py` runs the same seeded 400-tick trace used for the
+before/after windows and checks entropy, subject growth, repeated pairs,
+measured progress, abandonment, rest, recovery, determinism, and variety.
+Every plan also cites one seeded prior episode id as its memory context, but
+behavior subject counts include only actual action targets and research
+queries/source ids. Goal note paths refine as recorded observations grow and
+wrap within 64 cycle slots. Memory review becomes more likely as recorded
+experience grows; its claim is the exact observation from a prior tick
+episode. `behavior/accelerated_soak.py` samples those checks hourly through
+1,440 lifecycle ticks at 60x simulated time. Both use isolated data and
+sandbox roots.
+
 Do not weaken an assertion to make a body pass. If a body cannot meet an
 assertion, the contract is wrong and changes first.
 

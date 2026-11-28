@@ -18,7 +18,7 @@ BASELINE_ENTROPY = 1.878172
 
 def _trace_signature(episodes):
     return [(episode["t"], episode["body"].get("goal"),
-             [(item["op"], item.get("subject"), item.get("ok"))
+             [(item["op"], item.get("subject"), item.get("context"), item.get("ok"))
               for item in episode["body"].get("outcomes", [])])
             for episode in episodes]
 
@@ -53,7 +53,8 @@ class TestBehaviorPatterns(unittest.TestCase):
             events = [item for entry in cls.episodes[start:start + 50]
                       for item in entry["body"].get("outcomes", [])]
             cls.action_windows.append([item["op"] for item in events])
-            cls.subject_windows.append({item.get("subject", "") for item in events if item.get("subject")})
+            cls.subject_windows.append({item.get("subject") for item in events
+                                        if support.is_behavior_subject(item.get("op"), item.get("subject"))})
         cls.all_actions = [verb for window in cls.action_windows for verb in window]
         cls.all_subjects = {subject for window in cls.subject_windows for subject in window}
         cls.pairs = [(item["op"], item.get("subject", ""))

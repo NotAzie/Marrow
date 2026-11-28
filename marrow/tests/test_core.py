@@ -82,6 +82,19 @@ class TestRng(unittest.TestCase):
 
 
 class TestTick(unittest.TestCase):
+    def test_each_step_logs_its_seeded_memory_subject(self):
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+
+        with support.temp_dir(), support.isolated_store():
+            state = run_tick(support.make_state(seed=37))
+            self.assertEqual(state.self_model["source"], "ep-1")
+            successor = run_tick(state)
+            outcomes = episodic.tail(1)[0]["body"]["outcomes"]
+            self.assertTrue(outcomes)
+            self.assertTrue(all(item.get("context") == "ep-1" for item in outcomes))
+            self.assertEqual(successor.tick, 2)
+
     def test_goal_lifecycle_records_creation_completion_and_abandonment(self):
         from marrow.core.tick import _goal_lifecycle
         from marrow.core.state import State
@@ -106,8 +119,9 @@ class TestTick(unittest.TestCase):
         state = State(drives={"curiosity": 0.8}, memory_ref="mem:measured-progress",
                       self_model={}, goal_queue=[], tick=0, seed=1)
         success = {"op": "read", "ok": True, "predicted": "file read", "observed": "file read"}
-        ledger, _ = _goal_lifecycle(state, [candidate], "goal-curiosity", {"curiosity": 0.8}, success, 1)
+        ledger, events = _goal_lifecycle(state, [candidate], "goal-curiosity", {"curiosity": 0.8}, success, 1)
         self.assertEqual(ledger["goals"]["goal-curiosity"]["learning_progress_peak"], 1.0)
+        self.assertEqual(events[-1], {"goal": "goal-curiosity", "event": "progress", "progress": 1.0})
         state.self_model["goal_ledger"] = ledger
         state.self_model["skills"] = {"read": {"attempts": 1, "correct": 1}}
         ledger, _ = _goal_lifecycle(state, [candidate], "goal-curiosity", {"curiosity": 0.8}, success, 2)
@@ -120,7 +134,7 @@ class TestTick(unittest.TestCase):
         from marrow.tests.support import make_state
         with support.temp_dir(), support.isolated_store():
             state = make_state()
-            with mock.patch("marrow.cognition.goals.Rng.choice", return_value="delete"):
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="delete"):
                 successor = run_tick(state)
             goal = episodic.tail(1)[0]["body"]["goal"]
             progress = successor.self_model["goal_ledger"]["goals"][goal]["learning_progress_peak"]
@@ -217,7 +231,7 @@ class TestTick(unittest.TestCase):
         first = support.make_goal("goal-first", last_progress=0)
         second = support.make_goal("goal-second", last_progress=0)
         state = State(
-            drives={"curiosity": 0.8}, memory_ref="mem:all-stalled",
+            drives={"first": 0.8, "second": 0.8}, memory_ref="mem:all-stalled",
             self_model={"goal_last_selected": {"goal-first": 9, "goal-second": 10}},
             goal_queue=[first, second], tick=10, seed=7,
         )
@@ -232,7 +246,7 @@ class TestTick(unittest.TestCase):
 
         with support.temp_dir(), support.isolated_store():
             state = State(
-                drives={"curiosity": 0.1, "energy": 0.1, "safety": 0.2},
+                drives={"curiosity": 0.1, "energy": 0.1},
                 memory_ref="mem:calm",
                 self_model={},
                 goal_queue=[],
@@ -252,12 +266,12 @@ class TestTick(unittest.TestCase):
 
         def make_learning_state(progress):
             return State(
-                drives={"curiosity": 0.45, "energy": 0.1, "safety": 0.1},
+                drives={"curiosity": 0.45, "energy": 0.1},
                 memory_ref="mem:learning-progress",
                 self_model={"skills": {"write": {"learning_progress": progress}}},
                 goal_queue=[],
                 tick=0,
-                seed=7,
+                seed=14,
             )
 
         with support.temp_dir(), support.isolated_store():

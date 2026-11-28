@@ -109,14 +109,30 @@ def _fields(g):
 
 def _least_attempted_action(state):
     # Contract signature: _least_attempted_action(state) -> action
-    """Sample a seeded local action; network retrieval stays in lifecycle rest."""
+    """Sample a seeded local action; audit weighting follows experience, retrieval stays in rest."""
     if state.drives.get("energy", 0.0) >= 0.75:
         return "rest"
     available = list(_TICK_ACTIONS)
     from marrow.memory import semantic
     if not semantic.query(["intrinsic", "motivation", "continual", "learning", "open-ended", "active", "inference"], 100):
         available.remove("assert_belief")
-    return Rng(state.seed + state.tick).choice(available)
+    if not isinstance(state.self_model.get("source"), str):
+        available.remove("contradict_belief")
+    rng = Rng(state.seed + state.tick)
+    if _audit_weight(state) <= 1.0:
+        return rng.choice(available)
+    weights = [_audit_weight(state) if action == "contradict_belief" else 1.0
+               for action in available]
+    return rng.weighted(available, weights)
+
+
+def _audit_weight(state):
+    # Contract signature: _audit_weight(state) -> float
+    """Increase memory-review sampling with recorded experience, up to a fixed ceiling."""
+    observations = state.self_model.get("observations", 0)
+    if isinstance(observations, bool) or not isinstance(observations, int) or observations < 0:
+        observations = 0
+    return 1.0 + min(3.0, max(0, observations - 50) / 100.0)
 
 
 def _research_spike(state):

@@ -10,10 +10,26 @@ not the other way round.
 
 import json
 import os
+import re
 import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+
+
+def is_behavior_subject(op, subject):
+    """Return whether an event names a typed work target for behavior metrics."""
+    if not isinstance(subject, str) or not subject:
+        return False
+    if op in {"search_papers", "ask_user"}:
+        return True
+    if op == "fetch_url":
+        return subject.startswith(("http://", "https://"))
+    if op == "rest":
+        return subject == "episodic-memory"
+    if op in {"run_shell", "assert_belief", "contradict_belief"}:
+        return False
+    return "/" in subject or bool(re.fullmatch(r"\d{4}\.\d{4,5}v\d+", subject))
 
 # --- reference values fixed by the contracts -------------------------------
 

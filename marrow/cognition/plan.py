@@ -3,6 +3,7 @@
 import re
 
 from marrow.body import budget
+from marrow.core.rng import Rng
 from marrow.hands import sandbox
 
 _SAFE = re.compile(r"[^a-z0-9._-]+")
@@ -38,13 +39,20 @@ def expand(goal, state):
     _check_goal(goal)
 
     name = _SAFE.sub("-", str(goal.get("id") or "goal").lower()).strip("-") or "goal"
-    directory = f"goals/{name}/cycle-{(state.tick + 1) // 8:08d}"
+    rng = Rng(state.seed + state.tick)
+    episode_ids = _episodic_sources(state)
+    subject_ref = rng.choice(episode_ids) if episode_ids else None
+    observations = state.self_model.get("observations", state.tick)
+    refinement = min(7, max(0, int(observations) // 50))
+    cadence = 8 - refinement
+    cycle = ((state.tick + 1) // cadence) % 64
+    directory = f"goals/{name}/cycle-{cycle:02d}"
     note = f"{directory}/note.md"
-
     steps = [
-        {"op": "mkdir", "args": {"path": directory}, "effect": _EFFECTS["mkdir"]},
-        {"op": "write", "args": {"path": note, "text": _note_text(goal)}, "effect": _EFFECTS["write"]},
-        {"op": "read", "args": {"path": note}, "effect": _EFFECTS["read"]},
+        {"op": "mkdir", "args": {"path": directory, "subject_ref": subject_ref}, "effect": _EFFECTS["mkdir"]},
+        {"op": "write", "args": {"path": note, "text": _note_text(goal, subject_ref),
+                                     "subject_ref": subject_ref}, "effect": _EFFECTS["write"]},
+        {"op": "read", "args": {"path": note, "subject_ref": subject_ref}, "effect": _EFFECTS["read"]},
     ]
     action = goal.get("action")
     if action:
@@ -53,11 +61,30 @@ def expand(goal, state):
         topic = ("intrinsic motivation", "continual learning", "open-ended learning", "active inference")[state.tick % 4]
         topic_slug = _SAFE.sub("-", topic).strip("-")
         scratch = f"workbench/{name}/{topic_slug}.md"
-        research = state.self_model.get("research", {}).get("sources", [])
-        source = research[-1] if isinstance(research, list) and research else None
+    research = state.self_model.get("research", {}).get("sources", [])
+    sources = list(dict.fromkeys(source for source in research
+                                 if isinstance(source, str) and source.strip())) if isinstance(research, list) else []
+    source = rng.choice(sources) if sources else None
+    if action:
         if action == "fetch_paper" and source is None:
             raise ValueError("fetch_paper requires a source id in the durable research source ledger")
         sentence = f"Goal {goal.get('id')} investigates {topic} at tick {state.tick}."
+        contradiction_statement = None
+        if action == "contradict_belief":
+            from marrow.memory import episodic
+            source_id = state.self_model.get("source")
+            for episode in reversed(episodic.tail(100)):
+                if episode.get("kind") != "tick":
+                    continue
+                claims = episode.get("body", {}).get("claims", [])
+                claim = next((item.get("statement") for item in claims
+                              if isinstance(item, dict) and isinstance(item.get("statement"), str)
+                              and item.get("statement").strip()), None)
+                if claim:
+                    contradiction_statement = claim
+                    break
+            if contradiction_statement is None:
+                raise ValueError(f"contradict_belief requires a prior tick claim (latest source {source_id!r})")
         belief_facts = []
         if action == "assert_belief":
             from marrow.memory import semantic
@@ -66,7 +93,7 @@ def expand(goal, state):
             )
             if not belief_facts:
                 raise ValueError("assert_belief requires an existing sourced semantic fact")
-        fact = belief_facts[0] if belief_facts else None
+        fact = rng.choice(belief_facts) if belief_facts else None
         args = {
             "read": {"path": note},
             "write": {"path": scratch, "text": sentence},
@@ -80,7 +107,7 @@ def expand(goal, state):
             "fetch_paper": {"id": source, "path": scratch} if source else {},
             "extract_claims": {"path": note},
             "assert_belief": {"statement": fact["statement"], "source": fact["source"], "confidence": fact["confidence"]} if fact else {},
-            "contradict_belief": {"statement": sentence},
+            "contradict_belief": {"statement": contradiction_statement} if contradiction_statement else {"statement": sentence},
             "run_shell": {"command": "ls " + directory},
             "run_test": {"checks": [{"kind": "contains", "path": note, "text": "goal"}]},
             "compose_file": {"path": scratch, "text": sentence},
@@ -90,9 +117,12 @@ def expand(goal, state):
             "ask_user": {"question": f"Would you like to review this research question: {topic}?"},
             "rest": {},
         }[action]
+        args["subject_ref"] = subject_ref
         if action == "delete":
             args["path"] = scratch
-            steps.append({"op": "compose_file", "args": {"path": scratch, "text": sentence}, "effect": _FIXED_EFFECTS["compose_file"]})
+            steps.append({"op": "compose_file", "args": {"path": scratch, "text": sentence,
+                                                               "subject_ref": subject_ref},
+                          "effect": _FIXED_EFFECTS["compose_file"]})
         steps.append({"op": action, "args": args, "effect": _FIXED_EFFECTS[action]})
     return steps
 
@@ -145,14 +175,26 @@ def _check_goal(goal):
             raise ValueError(f"goal {name} must be a number, got {value!r}")
 
 
-def _note_text(goal):
+def _note_text(goal, subject_ref):
+    source = subject_ref or "none"
     return (
         f"goal {goal.get('id') or 'goal'}\n"
         f"progress {goal['progress']}\n"
         f"reversibility {goal['reversibility']}\n"
         f"cost {goal['cost']}\n"
+        f"memory source {source}\n"
         f"rationale {goal.get('rationale') or ''}\n"
     )
+
+
+def _episodic_sources(state):
+    source = state.self_model.get("source")
+    match = re.fullmatch(r"ep-([1-9][0-9]*)", source) if isinstance(source, str) else None
+    if match is None:
+        return []
+    latest = int(match.group(1))
+    first = max(1, latest - 199)
+    return [f"ep-{number}" for number in range(first, latest + 1)]
 
 
 def _cost(op, args):

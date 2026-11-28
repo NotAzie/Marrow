@@ -108,6 +108,7 @@ def run_tick(state):
             {
                 "op": step["op"],
                 "subject": _action_subject(step.get("args", {})),
+                "context": step.get("args", {}).get("subject_ref"),
                 "predicted": trace[index].get("predicted_effect"),
                 "observed": result["observed"].get("effect"),
                 "ok": result["ok"],
@@ -268,9 +269,11 @@ def _goal_lifecycle(state, candidates, selected_goal, levels, action_result, tic
         record = ledger["goals"].get(goal_id)
         if (record is None or record.get("status") == "completed"
                 or (record.get("status") == "abandoned" and tick - record.get("abandoned_tick", tick) >= 20)):
+            lifetime_peak = (record.get("learning_progress_peak", 0.0)
+                             if isinstance(record, dict) else 0.0)
             ledger["goals"][goal_id] = {"status": "active", "created_tick": tick,
                                         "last_progress_tick": tick, "attempts": 0, "stalled": 0,
-                                        "learning_progress_peak": 0.0}
+                                        "learning_progress_peak": lifetime_peak}
             _goal_event(ledger, events, goal_id, "created")
         else:
             record["learning_progress_peak"] = max(
@@ -292,6 +295,7 @@ def _goal_lifecycle(state, candidates, selected_goal, levels, action_result, tic
             if progress > 0:
                 record["stalled"] = 0
                 record["last_progress_tick"] = tick
+                events.append({"goal": selected_goal, "event": "progress", "progress": progress})
             else:
                 record["stalled"] += 1
             if record["stalled"] >= 20:

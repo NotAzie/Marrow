@@ -264,6 +264,16 @@ class TestCheckpoint(unittest.TestCase):
             ids = [checkpoint.save(support.make_state(tick=t)) for t in range(3)]
             self.assertEqual(checkpoint.list(), ids)
 
+    def test_saves_without_eviction_do_not_rescan_every_blob(self):
+        from unittest import mock
+        from marrow.hands import checkpoint
+        with support.isolated_store():
+            checkpoint.save(support.make_state(tick=0))
+            with mock.patch.object(checkpoint, "_collect_blobs", wraps=checkpoint._collect_blobs) as sweep:
+                checkpoint.save(support.make_state(tick=1))
+                checkpoint.save(support.make_state(tick=2))
+            self.assertEqual(sweep.call_count, 0)
+
     def test_unknown_id_is_rejected(self):
         from marrow.hands import checkpoint
         with support.isolated_store():

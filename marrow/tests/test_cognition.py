@@ -6,6 +6,39 @@ from marrow.tests import support
 
 
 class TestGoals(unittest.TestCase):
+    def test_memory_review_weight_grows_with_recorded_experience(self):
+        from marrow.cognition.goals import _audit_weight
+        from marrow.tests.support import make_state
+
+        early = make_state()
+        established = make_state()
+        late = make_state()
+        early.self_model["observations"] = 1
+        established.self_model["observations"] = 50
+        late.self_model["observations"] = 400
+        self.assertEqual(_audit_weight(early), 1.0)
+        self.assertEqual(_audit_weight(established), 1.0)
+        self.assertGreater(_audit_weight(late), _audit_weight(established))
+        self.assertLessEqual(_audit_weight(late), 4.0)
+
+    def test_goal_progress_peak_survives_goal_reactivation(self):
+        from marrow.core.tick import _goal_lifecycle
+        from marrow.tests.support import make_goal, make_state
+
+        goal = make_goal("goal-curiosity", progress=0.0)
+        state = make_state(tick=40)
+        state.self_model["goal_ledger"] = {
+            "goals": {"goal-curiosity": {"status": "completed", "learning_progress_peak": 0.25}},
+            "counts": {"created": 1, "completed": 1},
+        }
+        ledger, events = _goal_lifecycle(
+            state, [goal], None, {"curiosity": 0.8}, None, 41
+        )
+        self.assertEqual(ledger["goals"]["goal-curiosity"]["status"], "active")
+        self.assertEqual(ledger["goals"]["goal-curiosity"]["learning_progress_peak"], 0.25)
+        self.assertEqual(ledger["counts"]["created"], 2)
+        self.assertEqual(events, [{"goal": "goal-curiosity", "event": "created"}])
+
     def test_scheduler_prefers_score_except_when_novelty_deadline_is_due(self):
         from marrow.core.tick import _queue
         from marrow.tests.support import make_goal
@@ -13,7 +46,7 @@ class TestGoals(unittest.TestCase):
 
         stale = make_goal("stale", progress=0.0)
         sharp = make_goal("sharp", progress=1.0)
-        state = State(drives={"curiosity": 0.8}, memory_ref="mem:scheduler",
+        state = State(drives={"stale": 0.8, "sharp": 0.8}, memory_ref="mem:scheduler",
                       self_model={"goal_last_selected": {"stale": 0, "sharp": 19}},
                       goal_queue=[stale, sharp], tick=20, seed=8)
         ranked = _queue(state, [])
@@ -70,10 +103,9 @@ class TestGoals(unittest.TestCase):
                     queue(support.make_goals(), k)
 
     def test_generate_proposes_one_goal_per_unmet_drive(self):
-        from marrow.cognition.goals import ACTION_OPS, generate
-        from marrow.core.rng import Rng
+        from marrow.cognition.goals import generate, _least_attempted_action
         state = support.make_state()  # curiosity 0.6, safety 0.9, energy 0.4
-        action = Rng(state.seed + state.tick).choice([op for op in ACTION_OPS if op not in {"rest", "fetch_url", "search_papers", "fetch_paper"}])
+        action = _least_attempted_action(state)
         state.self_model["skills"] = {action: {"attempts": 3, "learning_progress": 0.25, "last_progress_tick": 6}}
         candidates = generate(state)
         self.assertEqual([g["id"] for g in candidates], ["goal-curiosity", "goal-safety"])
@@ -110,6 +142,76 @@ class TestGoals(unittest.TestCase):
 
 
 class TestPlan(unittest.TestCase):
+    def test_goal_plan_cites_a_seeded_prior_episode_without_changing_its_path(self):
+        from marrow.cognition.plan import expand
+        from marrow.core.state import State
+        from marrow.tests.support import make_goal
+
+        goal = make_goal("goal-curiosity")
+        goal["action"] = "read"
+        sources = set()
+        paths = set()
+        for tick in range(50):
+            state = State(
+                drives={"curiosity": 0.6}, memory_ref="mem:episode-context",
+                self_model={"source": f"ep-{tick + 1}"}, goal_queue=[], tick=tick, seed=91,
+            )
+            steps = expand(goal, state)
+            sources.add(steps[0]["args"].get("subject_ref"))
+            paths.add(steps[0]["args"]["path"])
+        self.assertGreater(len(sources), 1)
+        self.assertLessEqual(len(paths), 8)
+
+    def test_experienced_goal_plan_refines_paths_within_bounded_cycle(self):
+        from marrow.cognition.plan import expand
+        from marrow.core.state import State
+        from marrow.tests.support import make_goal
+
+        goal = make_goal("goal-curiosity")
+        goal["action"] = "read"
+        paths = set()
+        for tick in range(350, 400):
+            state = State(drives={"curiosity": 0.6}, memory_ref="mem:refinement",
+                          self_model={"observations": 350}, goal_queue=[], tick=tick, seed=91)
+            paths.add(expand(goal, state)[0]["args"]["path"])
+        self.assertGreaterEqual(len(paths), 40)
+        self.assertLessEqual(len(paths), 64)
+
+    def test_contradiction_action_reviews_last_logged_tick_claim(self):
+        from marrow.cognition.plan import expand
+        from marrow.memory import episodic
+        from marrow.tests.support import make_goal, make_state
+
+        with support.isolated_store():
+            statement = "At tick 3, the verified action created a durable note."
+            episodic.append({"t": 3, "kind": "tick", "body": {"claims": [{"statement": statement}]}})
+            goal = make_goal("goal-curiosity")
+            goal["action"] = "contradict_belief"
+            state = make_state(tick=4)
+            state.self_model["source"] = "ep-1"
+            self.assertEqual(expand(goal, state)[-1]["args"]["statement"], statement)
+
+    def test_assert_belief_selects_deterministically_from_growing_sourced_knowledge(self):
+        from marrow.cognition.plan import expand
+        from marrow.memory import semantic
+        from marrow.tests.support import make_goal, make_state
+
+        with support.temp_dir(), support.isolated_store():
+            statements = [
+                f"Intrinsic motivation supports continual learning method {index}."
+                for index in range(20)
+            ]
+            for index, statement in enumerate(statements):
+                semantic.write({"statement": statement, "confidence": 0.8}, f"paper:source-{index}")
+            goal = make_goal("goal-curiosity")
+            goal["action"] = "assert_belief"
+            choices = {
+                expand(goal, make_state(tick=tick, seed=17))[3]["args"]["statement"]
+                for tick in range(20)
+            }
+            self.assertGreater(len(choices), 1)
+            self.assertTrue(choices.issubset(set(statements)))
+
     def test_assert_belief_uses_existing_sourced_claim_verbatim(self):
         from marrow.cognition.plan import expand
         from marrow.memory import semantic

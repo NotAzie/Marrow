@@ -316,3 +316,50 @@ ledger retained the failed oversized id and the successfully read on-topic id.
 Started isolated 86,400-second run v8 at 18:57 UTC in
 `/tmp/marrow-24h-v8-data` and `/tmp/marrow-24h-v8-sandbox`; final report target
 `/tmp/marrow-24h-v8-report.json`. No full-day result is claimed.
+
+## 2026-11-28 21:10 UTC — Behavior hardening and local Git history
+
+The fixed-seed 400-tick behavior suite now passes all ten gates in 31.7
+seconds. The initial full suite exposed stale assumptions about goal drives,
+seeded action selection, safety homeostasis, and mutation charges; the tests
+now use inputs that match those contracts, and the full suite passes 280 tests
+with no failures. Goal reactivation retains measured lifetime progress,
+experience increases seeded memory-audit action weight, and that action checks
+a real prior tick claim. Checkpoint blob references are maintained
+incrementally; all 15 checkpoint tests pass. A local Git repository was
+initialized with commit `fa027d7`; GitHub CLI reports no authenticated account,
+so no remote repository could be created or pushed yet. A fresh 1,440-tick
+accelerated run is underway; its result is pending.
+
+## 2026-11-29 03:22 IST — Corrected behavior measurement and accelerated soak
+
+A post-hardening audit initially counted episode context ids as action subjects.
+That definition was invalid: memory links are not files, paths, queries, or
+paper ids. Excluding them made subject growth fail (57 subjects in window 1,
+53 in window 8). Added an acceptance test before changing planning; it failed
+at 8 paths for an experienced goal. Goal note path cadence now refines with
+recorded experience and wraps at 64 slots. The corrected 400-tick audit records
+21 verbs, mean action entropy 2.960593 bits, window subject counts 51 through
+98, 365 distinct typed subjects, and a longest repeated pair run of 5.
+Its ledger recorded 94 created, 81 completed, and 12 abandoned goals; there
+were 10 lifecycle rest transitions. Raw counts are in `BEHAVIOR.md`.
+
+The initial 1,440-tick accelerated soak passed all ten checks before the
+subject classifier was tightened again; that result is not used as final
+evidence. The full suite passes 283 tests and compileall passes. Started a
+fresh 5,400-second soak at 2026-11-29 03:22 IST
+with isolated roots `/tmp/marrow-90m-final-data` and
+`/tmp/marrow-90m-final-sandbox`; report target is
+`/tmp/marrow-90m-final-report.json`. This entry does not claim the wall-clock
+soak has passed.
+
+## 2026-11-29 03:35 IST — Typed subject gates and accelerated rerun
+
+A second audit review found that generic outcome subjects also included claim
+text and shell command strings. Centralized the test classifier: only actual
+filesystem targets, paper ids, source URLs, and research or user queries count
+as subjects. The seeded 400-tick test still passes; window counts are 51 and 98
+for windows 1 and 8, with a 10/10 gate report. Reran the accelerated 24-hour
+harness after this correction: 1,440 ticks, 37 lifecycle rests, all ten checks
+pass. The 90-minute wall-clock run remains active. Full-suite verification is
+running against the shared classifier.

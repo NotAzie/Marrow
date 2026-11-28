@@ -19,19 +19,30 @@ _APPEND_ONLY_LOGS = frozenset({"episodic.jsonl", "journal.jsonl", "narrative.jso
 # is stored once per distinct version, so the newest snapshot is never evicted
 # while its own bytes are still reachable.
 MAX_CHECKPOINTS = 20
+_BLOB_REF_ROOT = None
+_BLOB_REF_COUNTS = {}
+_CHECKPOINT_BLOBS = {}
 
 
 def save(state):
     """Snapshot `state`, the data root and the sandbox root; return the id."""
+    cache_ready = _ensure_blob_refs()
     directory = _checkpoint_dir()
     directory.mkdir(parents=True, exist_ok=True)
     checkpoint_id = _next_id()
+    roots = _manifest()
     payload = {
         "id": checkpoint_id,
         "state": _state_fields(state),
-        "roots": _manifest(),
+        "roots": roots,
     }
-    _write_atomic(_path(checkpoint_id), payload)
+    try:
+        _write_atomic(_path(checkpoint_id), payload)
+    except BaseException:
+        _collect_blobs()
+        raise
+    if cache_ready:
+        _remember_checkpoint(checkpoint_id, roots)
     _prune()
     return checkpoint_id
 
@@ -99,9 +110,24 @@ def _next_id():
 def _prune():
     """Evict the oldest snapshots beyond MAX_CHECKPOINTS, then reclaim blobs."""
     ids = _ids()
-    for stale in ids[:-MAX_CHECKPOINTS]:
+    stale_ids = ids[:-MAX_CHECKPOINTS]
+    if not stale_ids:
+        return
+    if not _ensure_blob_refs():
+        for stale in stale_ids:
+            _consume(stale)
+        _collect_blobs()
+        return
+    for stale in stale_ids:
         _consume(stale)
-    _collect_blobs()
+        for digest in _CHECKPOINT_BLOBS.pop(stale, ()):
+            remaining = _BLOB_REF_COUNTS[digest] - 1
+            if remaining:
+                _BLOB_REF_COUNTS[digest] = remaining
+            else:
+                _BLOB_REF_COUNTS.pop(digest)
+                _blob_path(digest).unlink(missing_ok=True)
+    _fsync_dir(_blob_dir())
 
 
 def _state_fields(state):
@@ -226,18 +252,41 @@ def _collect_blobs():
     A corrupt checkpoint makes this a no-op: keeping an unreferenced blob costs
     disk, deleting a referenced one would cost data.
     """
+    global _BLOB_REF_ROOT, _BLOB_REF_COUNTS, _CHECKPOINT_BLOBS
     referenced = set()
+    checkpoint_blobs = {}
     for checkpoint_id in _ids():
         try:
             record = _load(checkpoint_id)
         except ValueError:
             return
+        checkpoint_blobs[checkpoint_id] = []
         for files in record["roots"].values():
             for blob in files.values():
                 if "sha256" in blob:
                     referenced.add(blob["sha256"])
+                    checkpoint_blobs[checkpoint_id].append(blob["sha256"])
 
     directory = _blob_dir()
+    if not directory.is_dir():
+        _BLOB_REF_ROOT = _ref_root_key()
+        _BLOB_REF_COUNTS = {}
+        _CHECKPOINT_BLOBS = checkpoint_blobs
+        return
+    _delete_unreferenced_blobs(directory, referenced)
+    _BLOB_REF_ROOT = _ref_root_key()
+    _CHECKPOINT_BLOBS = checkpoint_blobs
+    _BLOB_REF_COUNTS = {}
+    for digests in checkpoint_blobs.values():
+        for digest in digests:
+            _BLOB_REF_COUNTS[digest] = _BLOB_REF_COUNTS.get(digest, 0) + 1
+
+
+def _ref_root_key():
+    return tuple(str(root.resolve()) for _, root in _roots())
+
+
+def _delete_unreferenced_blobs(directory, referenced):
     if not directory.is_dir():
         return
     removed = False
@@ -247,6 +296,40 @@ def _collect_blobs():
             removed = True
     if removed:
         _fsync_dir(directory)
+
+
+def _ensure_blob_refs():
+    """Build a reference index once for the current roots; false on corruption."""
+    global _BLOB_REF_ROOT, _BLOB_REF_COUNTS, _CHECKPOINT_BLOBS
+    key = _ref_root_key()
+    if _BLOB_REF_ROOT == key:
+        return True
+    counts = {}
+    checkpoints = {}
+    for checkpoint_id in _ids():
+        try:
+            record = _load(checkpoint_id)
+        except ValueError:
+            return False
+        digests = []
+        for files in record["roots"].values():
+            digests.extend(blob["sha256"] for blob in files.values() if "sha256" in blob)
+        checkpoints[checkpoint_id] = digests
+        for digest in digests:
+            counts[digest] = counts.get(digest, 0) + 1
+    _BLOB_REF_ROOT = key
+    _BLOB_REF_COUNTS = counts
+    _CHECKPOINT_BLOBS = checkpoints
+    _delete_unreferenced_blobs(_blob_dir(), set(counts))
+    return True
+
+
+def _remember_checkpoint(checkpoint_id, roots):
+    digests = [blob["sha256"] for files in roots.values()
+               for blob in files.values() if "sha256" in blob]
+    _CHECKPOINT_BLOBS[checkpoint_id] = digests
+    for digest in digests:
+        _BLOB_REF_COUNTS[digest] = _BLOB_REF_COUNTS.get(digest, 0) + 1
 
 
 def _revert(checkpoint_id):

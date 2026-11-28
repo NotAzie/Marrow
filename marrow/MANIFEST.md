@@ -19,6 +19,7 @@ marrow/
 ├── BUILD_LOG.md         append-only record of what landed and why
 ├── DECISIONS.md         choices, rejected alternatives, reasons
 ├── FAILURES.md          every fault, its cause, the change that prevents it
+├── BEHAVIOR.md          seeded before/after behavior measurements
 ├── __init__.py
 ├── config.py            settings
 ├── main.py              main
@@ -172,10 +173,10 @@ Never reordered.
   version under `checkpoints/blobs/<sha256>` and referenced by `{sha256, size}`;
   the append-only episodic, journal, and narrative logs store byte offsets only.
   `hands/checkpoint.py` keeps at most `MAX_CHECKPOINTS` (20) manifests by
-  evicting the oldest on each `save`, and a blob sweep reclaims whatever no
-  manifest references. Unchanged files cost nothing per snapshot, and an
-  evicted id raises `KeyError` in `restore` and `rollback.undo` rather than
-  reverting half a history.
+  evicting the oldest on each `save`; an indexed blob reference count reclaims
+  bytes on eviction and a full sweep runs after root changes and rollback.
+  Unchanged files cost nothing per snapshot, and an evicted id raises `KeyError`
+  in `restore` and `rollback.undo` rather than reverting half a history.
 
 ## Implementation status
 

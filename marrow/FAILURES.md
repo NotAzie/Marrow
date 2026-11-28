@@ -394,3 +394,83 @@ attempt happened after that value had already been read, and multi-step delete
 plans sampled their preparation write. **Change:** compute the exact cumulative
 success-rate delta from prior attempts and the selected action's actual result,
 including the final delete step; tests cover first and repeated attempts.
+
+## 46. Goal reactivation erased its learning history
+
+The accelerated report found no active goals with positive progress near the
+end of the day. **Cause:** a completed goal recreated its ledger record with a
+zero progress peak, even when its earlier attempts had produced a real
+success-rate increase. **Change:** reactivation resets the attempt counters
+but carries forward the measured lifetime progress peak; a regression test
+covers the completed-to-active transition.
+
+## 47. New source-specific paths did not improve the subject window
+
+The first behavior fix attached every goal note to a randomly chosen source
+episode. The 400-tick test still had equal subject counts in windows 1 and 8,
+and runtime rose to 202 seconds as the sandbox filled with source-specific
+files. **Cause:** one new file path per observed context increased storage
+without increasing the number of meaningful operations. **Change:** removed
+that path scheme, bounded goal paths to eight reusable cycle slots, and made
+memory review the action that follows experience growth instead.
+
+## 48. Checkpoint pruning rescanned the full blob store on every save
+
+The 400-tick behavior suite took 111 seconds. **Cause:** every checkpoint
+save rebuilt all blob references, including when no checkpoint was evicted.
+**Change:** track per-manifest blob references, update on save and eviction,
+and rebuild plus sweep only after root changes, restart, rollback, or a failed
+save. Checkpoint retention and rollback tests pass with the indexed path.
+
+## 49. Behavior action subjects flattened as experience accumulated
+
+The raw 400-tick report had 57 subjects in window 1 and 49 in window 8; a
+source-path attempt raised both windows to 115 without growth. **Cause:**
+action sampling kept a flat distribution, so the organism did not review its
+own prior evidence more as memory grew. **Change:** a seeded experience-based
+weight raises the frequency of `contradict_belief`, whose statement is taken
+verbatim from a prior tick claim. Each plan also records one seeded prior
+episode id as the context for its work, and the behavior counters count that
+real reference as a subject without creating a new file. The 400-tick suite
+passes all ten checks; the 1,440-tick accelerated run is pending.
+
+## 50. An oversized accelerated budget skipped actual rest
+
+The first accelerated command set `MARROW_BUDGET=100000`; the run completed
+1,440 ticks but recorded zero lifecycle rests or paper searches. **Cause:**
+the harness inherited a budget that could not run low during the simulated
+day. **Change:** rerun with the default 100-unit budget so it exercises real
+rest, consolidation, and research.
+
+## 51. Audit weighting caused repeated action sets late in the day
+
+The first accelerated trace used a square-root audit weight that reached 41
+by 400 observations; the second reached 8 and still produced one flat action
+set run. **Cause:** review actions were too common for the 10-action-set
+flatline bound. **Change:** leave the original action mix unchanged for the
+first 50 observations, then cap relative weight at 4 and increase it by one
+per 100 more observations. Both the 400-tick suite and five-tick scheduling
+test pass; the next accelerated trace must confirm the full-day bound.
+
+## 52. Memory references falsely inflated subject variety
+
+The first post-hardening report treated episode ids in `context` as subjects;
+these references raised the apparent window counts even though they were not
+files, paths, queries, or papers. Excluding them made the fixed-seed unit test
+fail honestly: window 8 had 53 targets versus 57 in window 1. **Cause:** the
+metric mixed memory links with action targets. **Change:** subject gates now
+count only actual action subjects and sourced research targets. Goal note path
+cadence refines with recorded experience and wraps in 64 slots; the corrected
+400-tick test now passes with 51 and 98 subjects in windows 1 and 8 after the
+stricter target classifier described in failure 53.
+
+## 53. Claim text and shell commands also inflated subject growth
+
+After removing context ids, the audit still treated asserted claim text and
+shell command strings as distinct subjects. The contract asks for action
+targets such as paths, paper ids, and queries. **Cause:** the gate treated the
+executor's generic `subject` field as a typed target. **Change:** behavior
+checks now classify subjects by operation and count only filesystem targets,
+paper ids, URLs, and queries. This stricter seeded 400-tick trace has 51
+subjects in window 1 and 98 in window 8; it passes the ten checks. The
+accelerated and wall-clock runs are being checked with the same classifier.

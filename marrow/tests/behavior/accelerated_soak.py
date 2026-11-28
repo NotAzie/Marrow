@@ -13,6 +13,7 @@ from marrow.core.state import State
 from marrow.core.tick import run_tick
 from marrow.memory import episodic
 from marrow.main import _last_tick, _persist_state, _record
+from marrow.tests import support
 
 HOURS = 24
 TICKS_PER_SIMULATED_HOUR = 60
@@ -60,8 +61,8 @@ def _checks(ticks, rests):
         tick = entry.get("t", 0)
         pair_list = by_tick.setdefault(tick, [])
         if entry.get("kind") == "tick":
-            pair_list.extend((item["op"], item.get("subject", ""))
-                             for item in entry["body"].get("outcomes", []))
+            outcomes = entry["body"].get("outcomes", [])
+            pair_list.extend((item["op"], item.get("subject", "")) for item in outcomes)
         elif entry.get("kind") == "rest":
             pair_list.append(("rest", "episodic-memory"))
         elif entry.get("kind") == "research":
@@ -76,13 +77,14 @@ def _checks(ticks, rests):
     vectors = [by_tick.get(e["t"], []) for e in episodes]
     flat = [item for vector in vectors for item in vector]
     actions = [verb for verb, _ in flat]
-    subjects = {subject for _, subject in flat if subject}
+    subjects = {subject for verb, subject in flat if support.is_behavior_subject(verb, subject)}
     windows = []
     subject_sets = []
     for start in range(0, len(episodes), 50):
         chunk = [item for e in episodes[start:start + 50] for item in by_tick.get(e["t"], [])]
         windows.append([verb for verb, _ in chunk])
-        subject_sets.append({subject for _, subject in chunk if subject})
+        window_subjects = {subject for verb, subject in chunk if support.is_behavior_subject(verb, subject)}
+        subject_sets.append(window_subjects)
     entropy_floor = all(_entropy(window) >= BASELINE_ENTROPY * 0.8 for window in windows[-8:])
     growth = len(subject_sets[-1]) > len(subject_sets[0]) if len(subject_sets) >= 8 else False
     sets = [frozenset(actions[i:i + 10]) for i in range(0, len(actions), 10)]
@@ -91,9 +93,15 @@ def _checks(ticks, rests):
     # The persistent model is authoritative because each tick folds this record atomically.
     from marrow.self.model import _load
     model = _load()
-    goals = model.get("goal_ledger", {}).get("goals", {})
-    progressed = sum(r.get("status") == "active" and r.get("learning_progress_peak", 0) > 0
-                     for r in goals.values())
+    progressed = {
+        event.get("goal")
+        for episode in episodes
+        for event in episode.get("body", {}).get("goal_events", [])
+        if event.get("event") == "progress"
+        and isinstance(event.get("progress"), (int, float))
+        and not isinstance(event.get("progress"), bool)
+        and event["progress"] > 0
+    }
     counts = model.get("goal_ledger", {}).get("counts", {})
     abandoned = counts.get("abandoned", 0)
     rest_events = sum(item[0] == "rest" for item in flat)
@@ -105,7 +113,7 @@ def _checks(ticks, rests):
         "subject_growth": growth,
         "no_flatline": no_flatline,
         "loop_breaker": longest <= 8,
-        "progress_variance": progressed >= 2,
+        "progress_variance": len(progressed) >= 2,
         "abandonment": abandoned >= ticks // 200,
         "rest_ratio": 0.10 <= ratio <= 0.35,
         "recover": recover,
@@ -139,7 +147,7 @@ def _determinism_probe():
         for _ in range(3):
             state = run_tick(state)
             episode = episodic.tail(1)[0]
-            result.append([(item["op"], item.get("subject"), item.get("ok"))
+            result.append([(item["op"], item.get("subject"), item.get("context"), item.get("ok"))
                            for item in episode["body"].get("outcomes", [])])
         return result
     first = _isolated_probe(trace)

@@ -1,4 +1,7 @@
 .venv/
+.directory
+marrow/data/
+marrow/workspace/
 __pycache__/
 *.py[cod]
 .coverage
