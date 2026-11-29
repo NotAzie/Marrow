@@ -449,3 +449,15 @@ interrupted at 56 minutes; it produced no completion report and is excluded.
 Started a fresh uninterrupted 5,400-second soak (v3) at tick 0 with isolated
 roots `/tmp/marrow-90m-final3-data` and `/tmp/marrow-90m-final3-sandbox`,
 report target `/tmp/marrow-90m-final3-report.json`.
+
+## 2026-11-29 — Final wall-clock verification
+
+The uninterrupted v3 wall-clock soak completed in 5,400.22 seconds: 5,609 work
+ticks, 1,086 actual rests (19.36%), 225 recorded research attempts, zero
+watchdog/invariant failure, zero degraded health samples, and 18,083,988 data
+bytes. The final ten behavior checks all pass against its persisted trace:
+entropy floor, fixed subject growth, no flatline, loop breaker, progress
+variance, abandonment, actual rest ratio, recovery, determinism, and variety.
+Together with the 1,440-tick accelerated run and the 400-tick before/after
+audit, the requested behavior verification is complete. The project venv suite
+passes 287 tests, compileall passes, and the local source history is committed.

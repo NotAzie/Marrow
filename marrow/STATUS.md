@@ -3,11 +3,11 @@
 Rewritten 2026-11-29 (Asia/Kolkata). All 35 implementation modules are DONE.
 The full suite passes 287 tests; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
-rest transitions); after hour 7, all hourly gates passed. A fresh 90-minute
-wall-clock run v3 is active from tick 0 in fresh isolated roots. Earlier v2
-ended at 56 minutes because the turn was interrupted, so it is excluded. The
-post-change fixed-seed 400-tick audit completed in 150.82 seconds with 74
-rests (18.5%); its ten behavior gates pass.
+rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
+completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
+samples, no failure, and 10/10 behavior checks. The post-change fixed-seed
+400-tick audit completed in 150.82 seconds with 74 rests (18.5%); its ten
+behavior gates pass.
 
 | Layer | Modules | Status | Tests |
 | --- | --- | --- | --- |
@@ -35,8 +35,9 @@ Latest verification:
 - [x] Accelerated 24-hour run: 1,440 ticks, 276 lifecycle rests; all ten final
       gates pass. Hourly sample 1–6 mark subject growth not measurable yet;
       samples 7–24 pass all ten. Report `/tmp/marrow-accelerated11-report.json`.
-- [ ] Wall-clock 90-minute run and ten final behavior checks: running; report
-      target `/tmp/marrow-90m-final3-report.json`.
+- [x] Wall-clock run: 5,609 ticks in 90 minutes, 1,086 rests (19.36%), zero
+      degraded samples, no failure, all ten behavior checks pass. Report
+      `/tmp/marrow-90m-final3-report.json`.
 - [x] Post-change 400-tick audit: 21 verbs, mean entropy 3.063935 bits,
       window subject counts 52–122, 74 rests (18.5%), 10/10 gates; raw counts
       in `BEHAVIOR.md`.
