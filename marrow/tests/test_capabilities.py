@@ -53,6 +53,13 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertIn("exact state/action", entry["limit"])
         self.assertIn("unseen transitions", entry["limit"])
 
+    def test_task_verification_is_emerging_and_limits_its_claim(self):
+        from marrow.self.capabilities import scorecard
+
+        entry = next(row for row in scorecard() if row["name"] == "Task-specific verification")
+        self.assertEqual(entry["status"], "Emerging")
+        self.assertIn("externally grounded task specifications", entry["limit"])
+
 
 if __name__ == "__main__":
     unittest.main()

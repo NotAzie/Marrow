@@ -2,6 +2,8 @@
 
 import json
 
+from marrow.hands import sandbox
+
 
 class Verdict:
     """Verdict(pass, reason). The field named `pass` in the contract is
@@ -17,6 +19,7 @@ class Verdict:
 
 
 def check(artifact, criteria):
+    # Contract signature: check(artifact, criteria) -> Verdict(pass, reason)
     """Judge `artifact` against `criteria`; a failure is a Verdict, never an exception."""
     checks = _criteria(criteria)
     failures = []
@@ -54,8 +57,25 @@ def _criteria(criteria):
             raise ValueError(f"criterion kind must be a non-empty string, got {kind!r}")
         if not isinstance(name, str) or not name.strip():
             raise ValueError(f"criterion name must be a non-empty string, got {name!r}")
-        checks.append((name, kind, _KINDS.get(kind)))
+        if kind == "file_equals":
+            expected = criterion.get("expected")
+            if not isinstance(expected, str):
+                raise ValueError("file_equals criterion expected must be a string")
+            evaluate = lambda artifact, expected=expected: _file_equals(artifact, expected)
+        else:
+            evaluate = _KINDS.get(kind)
+        checks.append((name, kind, evaluate))
     return checks
+
+
+def _file_equals(path, expected):
+    """Independently compare a confined file's UTF-8 contents with the criterion."""
+    if not isinstance(path, str):
+        return False
+    target = sandbox.confine(path)
+    if not target.is_file():
+        return False
+    return target.read_text(encoding="utf-8") == expected
 
 
 def _exists(artifact):

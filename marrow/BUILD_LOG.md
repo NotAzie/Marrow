@@ -507,3 +507,14 @@ empirical transition table, not a general or multi-step world model. A follow-
 up acceptance test forced snapshot refusal; the tick now records an explicit
 inaccessible-path marker and continues to the executor's own refusal result.
 The full suite after that edge-case fix passes 301 tests in 703 seconds.
+
+## 2026-11-29 — Independent task-file predicate
+
+Added a verifier predicate that re-reads a named artifact through the sandbox
+and compares exact UTF-8 contents with an explicit acceptance string. Red
+tests first showed that an unknown predicate rejected both matching and
+mismatching files; the implemented predicate now accepts only matching
+contents and refuses paths outside the sandbox. The verifier remains isolated
+from planner state and reasoning. This is an evidence-checking primitive, not
+completion of P0: autonomous goals still lack externally grounded task specs,
+and a true predicate cannot prove that its task definition is meaningful.
