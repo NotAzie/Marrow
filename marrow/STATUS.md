@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-29 (Asia/Kolkata). All 37 implementation modules are DONE.
-The full suite passes 325 tests in 906.626 seconds; compileall and `git diff --check` pass.
+The full suite passes 328 tests in 943.013 seconds; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -29,6 +29,8 @@ generalize or simulate multi-step futures.
 
 Latest verification:
 
+- [x] Full suite after source-grounded claim-span verification: 328 tests pass in 943.013 seconds; compileall and `git diff --check` pass.
+- [x] Final `extract_claims` outputs are checked against unchanged PDF/text source bytes; every reported span must resolve exactly to its statement; tampered source triggers zero-residue rollback.
 - [x] Full suite after independent filesystem observation verification: 325 tests pass in 906.626 seconds; compileall and `git diff --check` pass.
 - [x] Successful final `read`, `list`, `grep`, and `diff` outputs are re-executed against current sandbox state; stale `grep` causes zero-residue rollback.
 - [x] Full suite after independent delete/move/mkdir outcome checks: 323 tests pass in 827.628 seconds; compileall and `git diff --check` pass.

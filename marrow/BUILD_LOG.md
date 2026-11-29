@@ -620,6 +620,17 @@ predicate was unknown and stale grep could commit. The new tests verify all
 four observation forms and prove a post-grep file change rolls the tick back
 without residue. Core and cognition suites pass 107 tests; the full suite
 passes 325 tests in 906.626 seconds. Compileall and `git diff --check` pass.
+
+## 2026-11-29 — Verify extracted claims against source spans
+
+Added a `source_claims` predicate for final `extract_claims` actions. The tick
+captures the source's SHA-256 before execution. The verifier independently
+checks that source bytes remain unchanged, decodes text or PDF pages, and
+requires each returned claim's integer span to resolve exactly to its
+statement. Text and PDF fixtures pass; fabricated spans and source changes
+fail, with tick rollback leaving no residue. This validates provenance and
+span integrity, not whether the claims are true or complete. The full suite
+passes 328 tests in 943.013 seconds; compileall and `git diff --check` pass.
 The first post-change scorecard check also caught a required evidence phrase
 that had been paraphrased; the catalog now preserves `file splits against
 pre-action source bytes` exactly.

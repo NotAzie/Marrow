@@ -1,7 +1,9 @@
 """Independent verdicts. Contract: contracts/cognition/verify.md"""
 
 import difflib
+import hashlib
 import json
+import re
 
 from marrow.hands import sandbox
 
@@ -120,6 +122,15 @@ def _criteria(criteria):
                 operands = (left, right)
             evaluate = lambda artifact, operation=op, values=operands: (
                 _filesystem_observation(artifact, operation, values)
+            )
+        elif kind == "source_claims":
+            path = criterion.get("path")
+            digest = criterion.get("sha256")
+            if (not isinstance(path, str) or not path.strip()
+                    or not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None):
+                raise ValueError("source_claims requires a non-empty path and lowercase SHA-256 digest")
+            evaluate = lambda artifact, target=path, expected=digest: (
+                _source_claims(artifact, target, expected)
             )
         elif kind == "file_split":
             source = criterion.get("source")
@@ -309,6 +320,48 @@ def _filesystem_observation(artifact, op, operands):
             left_lines, right_lines, fromfile=left_name, tofile=right_name, lineterm=""
         ))
         return matches[0].get("effect") == "files compared" and matches[0].get("diff") == expected_diff
+    except (OSError, UnicodeError, TypeError, ValueError):
+        return False
+
+
+# Contract signature: _source_claims(artifact, path, source_sha256) -> bool
+def _source_claims(artifact, path, source_sha256):
+    """Check extraction report provenance against unchanged confined source bytes."""
+    if not isinstance(artifact, dict) or not isinstance(artifact.get("observed"), list):
+        return False
+    try:
+        target = sandbox.confine(path)
+        matches = [item for item in artifact["observed"]
+                   if isinstance(item, dict) and item.get("op") == "extract_claims"
+                   and isinstance(item.get("path"), str)
+                   and sandbox.confine(item["path"]) == target]
+        if len(matches) != 1 or matches[0].get("effect") != "claims extracted":
+            return False
+        payload = target.read_bytes()
+        if hashlib.sha256(payload).hexdigest() != source_sha256:
+            return False
+        if payload.startswith(b"%PDF"):
+            from marrow.research.extract import text as extract_pdf_text
+            document = extract_pdf_text(payload)
+        else:
+            document = payload.decode("utf-8")
+        claims = matches[0].get("claims")
+        if not isinstance(claims, list):
+            return False
+        for claim in claims:
+            if not isinstance(claim, dict):
+                return False
+            statement = claim.get("statement")
+            span = claim.get("span")
+            if (not isinstance(statement, str) or not isinstance(span, list) or len(span) != 2
+                    or any(isinstance(index, bool) or not isinstance(index, int) for index in span)):
+                return False
+            start, end = span
+            if start < 0 or end <= start or end > len(document) or document[start:end] != statement:
+                return False
+            if claim.get("source") is not None:
+                return False
+        return True
     except (OSError, UnicodeError, TypeError, ValueError):
         return False
 

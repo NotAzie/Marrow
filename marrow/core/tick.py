@@ -1,5 +1,6 @@
 """The tick loop. Contract: contracts/core/tick.md"""
 
+import hashlib
 import math
 import copy
 import os
@@ -93,6 +94,7 @@ def run_tick(state):
         pre_action_sources = {}
         pre_action_file_bytes = {}
         pre_action_move_bytes = {}
+        pre_action_digests = {}
         for index, step in enumerate(steps):
             if step.get("op") == "split_file":
                 try:
@@ -112,6 +114,12 @@ def run_tick(state):
                     pre_action_move_bytes[index] = move_source.read_bytes()
                 except (OSError, TypeError, ValueError):
                     pre_action_move_bytes[index] = None
+            if step.get("op") == "extract_claims":
+                try:
+                    source_path = sandbox.confine(step.get("args", {}).get("path"))
+                    pre_action_digests[index] = hashlib.sha256(source_path.read_bytes()).hexdigest()
+                except (OSError, TypeError, ValueError):
+                    pre_action_digests[index] = None
             try:
                 before_world = world_model.capture(step)
             except PermissionError:
@@ -234,6 +242,13 @@ def run_tick(state):
                     "name": f"{step['op']} observation matches current sandbox",
                     "op": step["op"],
                     **observation,
+                })
+            if index == len(steps) - 1 and step.get("op") == "extract_claims" and results[index]["ok"]:
+                criteria.append({
+                    "kind": "source_claims",
+                    "name": "extracted claims remain grounded in source",
+                    "path": step.get("args", {}).get("path"),
+                    "sha256": pre_action_digests.get(index),
                 })
         verdict = verify.check(artifact, criteria)                    # 7 verify
 
