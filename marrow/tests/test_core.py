@@ -150,6 +150,38 @@ class TestTick(unittest.TestCase):
             self.assertEqual(episodic.tail(1)[0]["body"]["outcomes"][-1]["op"], "delete")
             self.assertEqual(progress, 1.0)
 
+    def test_split_file_action_is_checked_against_pre_action_source_bytes(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+
+        with support.temp_dir(), support.isolated_store():
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="split_file"):
+                run_tick(support.make_state(seed=31))
+            verdict = episodic.tail(1)[0]["body"]["verdict"]
+        self.assertIn("split preserves ordered source lines", verdict)
+
+    def test_split_file_verification_failure_rolls_back_the_tick(self):
+        from pathlib import Path
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.hands import exec as hands_exec
+
+        with support.temp_dir() as root, support.isolated_store():
+            original = hands_exec.run
+
+            def corrupt_after_split(step, state):
+                result = original(step, state)
+                if step["op"] == "split_file" and result["ok"]:
+                    Path(result["observed"]["files"][0]).write_text("tampered", encoding="utf-8")
+                return result
+
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="split_file"), \
+                 mock.patch("marrow.core.tick.hands_exec.run", side_effect=corrupt_after_split):
+                with self.assertRaisesRegex(RuntimeError, "split preserves ordered source lines"):
+                    run_tick(support.make_state(seed=31))
+            self.assertEqual(list(root.iterdir()), [], "failed split verification must roll back all tick files")
+
     def test_goal_creation_events_are_durable_and_counted(self):
         from marrow.core.tick import run_tick
         from marrow.memory import episodic

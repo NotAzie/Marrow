@@ -1,4 +1,4 @@
-# Marrow at tick 90
+# Marrow at tick 100
 
 Generated from the organism's state; nothing here is hand-written.
 
@@ -7,45 +7,45 @@ Generated from the organism's state; nothing here is hand-written.
 | drive | level |
 | --- | --- |
 | curiosity | 1.00 |
-| energy | 1.00 |
+| energy | 0.80 |
 | research | 0.00 |
 | safety | 0.55 |
 
 ## Goals
 
-- `goal-curiosity` — drive curiosity deficit 1.00; grep measured success-rate change +0.000; action is checkpoint reversible (progress 0.00, reversibility 1.00, cost 1.00, last progress at tick 9)
-- `goal-energy` — drive energy deficit 1.00; grep measured success-rate change +0.000; action is checkpoint reversible (progress 0.00, reversibility 1.00, cost 1.00, last progress at tick 9)
-- `goal-safety` — drive safety deficit 0.55; grep measured success-rate change +0.000; action is checkpoint reversible (progress 0.00, reversibility 1.00, cost 1.00, last progress at tick 9)
+- `goal-curiosity` — drive curiosity deficit 1.00; run_test measured success-rate change +0.000; action is checkpoint reversible (progress 0.00, reversibility 1.00, cost 1.00, last progress at tick 0)
+- `goal-energy` — drive energy deficit 0.80; run_test measured success-rate change +0.000; action is checkpoint reversible (progress 0.00, reversibility 1.00, cost 1.00, last progress at tick 0)
+- `goal-safety` — drive safety deficit 0.55; run_test measured success-rate change +0.000; action is checkpoint reversible (progress 0.00, reversibility 1.00, cost 1.00, last progress at tick 0)
 
 ## Self-model
 
 ```json
 {
   "goal_last_selected": {
-    "goal-curiosity": 90,
-    "goal-energy": 82,
+    "goal-curiosity": 100,
+    "goal-energy": 92,
     "goal-research": 35,
-    "goal-safety": 89
+    "goal-safety": 98
   },
   "goal_ledger": {
     "counts": {
       "abandoned": 1,
-      "completed": 15,
-      "created": 19
+      "completed": 17,
+      "created": 21
     },
     "goals": {
       "goal-curiosity": {
-        "attempts": 7,
+        "attempts": 15,
         "created_tick": 83,
         "last_progress_tick": 83,
         "learning_progress_peak": 1.0,
-        "stalled": 7,
+        "stalled": 15,
         "status": "active"
       },
       "goal-energy": {
         "attempts": 0,
-        "created_tick": 86,
-        "last_progress_tick": 86,
+        "created_tick": 98,
+        "last_progress_tick": 98,
         "learning_progress_peak": 1.0,
         "stalled": 0,
         "status": "active"
@@ -59,56 +59,56 @@ Generated from the organism's state; nothing here is hand-written.
         "status": "completed"
       },
       "goal-safety": {
-        "attempts": 18,
+        "attempts": 19,
         "created_tick": 1,
         "last_progress_tick": 18,
         "learning_progress_peak": 1.0,
-        "stalled": 12,
+        "stalled": 13,
         "status": "active"
       }
     }
   },
   "kinds": {
-    "rest": 18,
-    "tick": 90
+    "rest": 20,
+    "tick": 100
   },
   "last": {
     "rest": {
-      "episode": "ep-107",
+      "episode": "ep-121",
       "facts_written": 6,
       "kind": "rest",
       "research": null,
-      "tick": 84
+      "tick": 96
     },
     "tick": {
       "committed": true,
-      "episode": "ep-113",
+      "episode": "ep-125",
       "goal": "goal-curiosity",
       "goal_last_selected": {
-        "goal-curiosity": 90,
-        "goal-energy": 82,
+        "goal-curiosity": 100,
+        "goal-energy": 92,
         "goal-research": 35,
-        "goal-safety": 89
+        "goal-safety": 98
       },
       "goal_ledger": {
         "counts": {
           "abandoned": 1,
-          "completed": 15,
-          "created": 19
+          "completed": 17,
+          "created": 21
         },
         "goals": {
           "goal-curiosity": {
-            "attempts": 7,
+            "attempts": 15,
             "created_tick": 83,
             "last_progress_tick": 83,
             "learning_progress_peak": 1.0,
-            "stalled": 7,
+            "stalled": 15,
             "status": "active"
           },
           "goal-energy": {
             "attempts": 0,
-            "created_tick": 86,
-            "last_progress_tick": 86,
+            "created_tick": 98,
+            "last_progress_tick": 98,
             "learning_progress_peak": 1.0,
             "stalled": 0,
             "status": "active"
@@ -122,66 +122,67 @@ Generated from the organism's state; nothing here is hand-written.
             "status": "completed"
           },
           "goal-safety": {
-            "attempts": 18,
+            "attempts": 19,
             "created_tick": 1,
             "last_progress_tick": 18,
             "learning_progress_peak": 1.0,
-            "stalled": 12,
+            "stalled": 13,
             "status": "active"
           }
         }
       },
-      "goal_streak": 1,
+      "goal_streak": 2,
       "kind": "tick",
       "outcomes": [
         {
-          "context": "ep-48",
+          "context": "ep-91",
           "observed": "directory ensured",
           "ok": true,
           "op": "mkdir",
           "predicted": "directory ensured",
-          "subject": "goals/goal-curiosity/cycle-15"
+          "subject": "goals/goal-curiosity/cycle-16"
         },
         {
-          "context": "ep-48",
-          "observed": "file created",
+          "context": "ep-91",
+          "observed": "file updated",
           "ok": true,
           "op": "write",
-          "predicted": "file created",
-          "subject": "goals/goal-curiosity/cycle-15/note.md"
+          "predicted": "file updated",
+          "subject": "goals/goal-curiosity/cycle-16/note.md"
         },
         {
-          "context": "ep-48",
+          "context": "ep-91",
           "observed": "file read",
           "ok": true,
           "op": "read",
           "predicted": "file read",
-          "subject": "goals/goal-curiosity/cycle-15/note.md"
+          "subject": "goals/goal-curiosity/cycle-16/note.md"
         },
         {
-          "context": "ep-48",
-          "observed": "file searched",
+          "context": "ep-91",
+          "observed": "tests passed",
           "ok": true,
-          "op": "grep",
-          "predicted": "file searched",
-          "subject": "goals/goal-curiosity/cycle-15/note.md"
+          "op": "run_test",
+          "predicted": "checks passed",
+          "subject": "organism-state"
         }
       ],
       "research": null,
       "steps": 4,
-      "tick": 90
+      "tick": 100
     }
   },
   "last_kind": "tick",
-  "last_prediction_error_tick": 63,
-  "observations": 108,
+  "last_prediction_error_tick": 100,
+  "observations": 120,
   "prediction_error_ticks": [
     29,
     30,
     41,
-    63
+    63,
+    100
   ],
-  "prediction_errors": 4,
+  "prediction_errors": 5,
   "research": {
     "sources": [
       "2611.22854v1",
@@ -194,16 +195,16 @@ Generated from the organism's state; nothing here is hand-written.
   "skills": {
     "append": {
       "accuracy": 1.0,
-      "attempts": 7,
-      "correct": 7,
+      "attempts": 9,
+      "correct": 9,
       "last_correct": true,
       "last_progress_tick": 23,
       "learning_progress": 0.0
     },
     "ask_user": {
       "accuracy": 1.0,
-      "attempts": 4,
-      "correct": 4,
+      "attempts": 6,
+      "correct": 6,
       "last_correct": true,
       "last_progress_tick": 6,
       "learning_progress": 0.0
@@ -218,48 +219,48 @@ Generated from the organism's state; nothing here is hand-written.
     },
     "compose_file": {
       "accuracy": 1.0,
-      "attempts": 12,
-      "correct": 12,
+      "attempts": 13,
+      "correct": 13,
       "last_correct": true,
       "last_progress_tick": 8,
       "learning_progress": 0.0
     },
     "contradict_belief": {
       "accuracy": 1.0,
-      "attempts": 4,
-      "correct": 4,
+      "attempts": 5,
+      "correct": 5,
       "last_correct": true,
       "last_progress_tick": 7,
       "learning_progress": 0.0
     },
     "delete": {
       "accuracy": 1.0,
-      "attempts": 6,
-      "correct": 6,
+      "attempts": 7,
+      "correct": 7,
       "last_correct": true,
       "last_progress_tick": 8,
       "learning_progress": 0.0
     },
     "diff": {
       "accuracy": 1.0,
-      "attempts": 4,
-      "correct": 4,
+      "attempts": 5,
+      "correct": 5,
       "last_correct": true,
       "last_progress_tick": 11,
       "learning_progress": 0.0
     },
     "extract_claims": {
       "accuracy": 1.0,
-      "attempts": 5,
-      "correct": 5,
+      "attempts": 6,
+      "correct": 6,
       "last_correct": true,
       "last_progress_tick": 2,
       "learning_progress": 0.0
     },
     "grep": {
       "accuracy": 1.0,
-      "attempts": 6,
-      "correct": 6,
+      "attempts": 7,
+      "correct": 7,
       "last_correct": true,
       "last_progress_tick": 9,
       "learning_progress": 0.0
@@ -282,8 +283,8 @@ Generated from the organism's state; nothing here is hand-written.
     },
     "mkdir": {
       "accuracy": 1.0,
-      "attempts": 90,
-      "correct": 90,
+      "attempts": 100,
+      "correct": 100,
       "last_correct": true,
       "last_progress_tick": 1,
       "learning_progress": 0.0
@@ -298,8 +299,8 @@ Generated from the organism's state; nothing here is hand-written.
     },
     "read": {
       "accuracy": 1.0,
-      "attempts": 92,
-      "correct": 92,
+      "attempts": 102,
+      "correct": 102,
       "last_correct": true,
       "last_progress_tick": 1,
       "learning_progress": 0.0
@@ -314,7 +315,7 @@ Generated from the organism's state; nothing here is hand-written.
     },
     "run_test": {
       "accuracy": 0.0,
-      "attempts": 4,
+      "attempts": 5,
       "correct": 0,
       "last_correct": false,
       "learning_progress": 0.0
@@ -329,32 +330,20 @@ Generated from the organism's state; nothing here is hand-written.
     },
     "write": {
       "accuracy": 1.0,
-      "attempts": 100,
-      "correct": 100,
+      "attempts": 110,
+      "correct": 110,
       "last_correct": true,
       "last_progress_tick": 1,
       "learning_progress": 0.0
     }
   },
-  "source": "ep-113",
-  "updated": 90
+  "source": "ep-125",
+  "updated": 100
 }
 ```
 
 ## Narration
 
-- **t=73** (tick): I worked on goal-safety and committed True.
-- **t=74** (tick): I worked on goal-safety and committed True.
-- **t=75** (tick): I worked on goal-energy and committed True.
-- **t=76** (tick): I worked on goal-energy and committed True.
-- **t=77** (tick): I worked on goal-energy and committed True.
-- **t=78** (tick): I worked on goal-energy and committed True.
-- **t=78** (rest): I rested after reviewing 50 episodes; I kept 6 sourced facts and recovered my budget.
-- **t=79** (tick): I worked on goal-safety and committed True.
-- **t=80** (tick): I worked on goal-safety and committed True.
-- **t=81** (tick): I worked on goal-energy and committed True.
-- **t=82** (tick): I worked on goal-energy and committed True.
-- **t=83** (tick): I worked on goal-curiosity and committed True.
 - **t=84** (tick): I worked on goal-curiosity and committed True.
 - **t=84** (rest): I rested after reviewing 50 episodes; I kept 6 sourced facts and recovered my budget.
 - **t=85** (tick): I worked on goal-curiosity and committed True.
@@ -363,6 +352,18 @@ Generated from the organism's state; nothing here is hand-written.
 - **t=88** (tick): I worked on goal-curiosity and committed True.
 - **t=89** (tick): I worked on goal-safety and committed True.
 - **t=90** (tick): I worked on goal-curiosity and committed True.
+- **t=90** (rest): I rested after reviewing 50 episodes; I kept 6 sourced facts and recovered my budget.
+- **t=91** (tick): I worked on goal-curiosity and committed True.
+- **t=92** (tick): I worked on goal-energy and committed True.
+- **t=93** (tick): I worked on goal-curiosity and committed True.
+- **t=94** (tick): I worked on goal-curiosity and committed True.
+- **t=95** (tick): I worked on goal-curiosity and committed True.
+- **t=96** (tick): I worked on goal-curiosity and committed True.
+- **t=96** (rest): I rested after reviewing 50 episodes; I kept 6 sourced facts and recovered my budget.
+- **t=97** (tick): I worked on goal-curiosity and committed True.
+- **t=98** (tick): I worked on goal-safety and committed True.
+- **t=99** (tick): I worked on goal-curiosity and committed True.
+- **t=100** (tick): I worked on goal-curiosity and committed True.
 
 ## Capability evidence
 
@@ -382,7 +383,7 @@ Generated from the checked-in evidence catalog. Status describes tested behavior
 | Functional affect | Emerging | Drive levels bias goal generation and selection, rest, and research; a deterministic affect label summarizes the drive vector (core/drives.py; core/tick.py; tests/test_core.py). | The affect label itself is logged rather than used to select actions; this supports an affect-like control function, but does not establish felt emotion. |
 | Subjective emotion | Unknown | Drive-linked behavior and affect labels are observable, but they cannot establish subjective feeling. | Whether this system has any felt emotion is not established. |
 | Self-correction | Functional | Verifier failures trigger rollback, and contradicted beliefs remain reviewable (tests/test_hands.py; tests/test_research.py). | Correction is limited to tested action and textual-belief cases. |
-| Task-specific verification | Emerging | The verifier checks sandboxed file contents and compares research reports with detached fact-id and counterevidence snapshots without planner context (tests/test_cognition.py; tests/test_lifecycle.py). | It verifies persistence and report consistency, not source authenticity or claim truth; autonomous tick goals still lack externally grounded task specifications. |
+| Task-specific verification | Emerging | The verifier checks sandboxed file contents, independently validates file splits against pre-action source bytes, and compares research reports with detached fact-id and counterevidence snapshots without planner context (tests/test_cognition.py; tests/test_core.py; tests/test_lifecycle.py). | It verifies narrow filesystem semantics and research persistence/report consistency, not task value, source authenticity, or claim truth; most autonomous tick actions still lack externally grounded task specifications. |
 | Empirical world model | Emerging | Tick episodes now store confined before/action/after transitions; dry runs query exact-support outcomes and replay an observed successor (tests/test_world_model.py; tests/test_cognition.py). | No generalization beyond exact state/action keys, no multi-step rollout, and no prediction for unseen transitions. |
 | Persistent identity | Emerging | A self-model, narrative, and journal persist across restarts (tests/test_self.py; tests/test_lifecycle.py). | No long-horizon identity consistency test exists. |
 | Symbol grounding | Emerging | Filesystem actions change sandbox state and later observations read their consequences (tests/test_hands.py; tests/test_senses.py). | Grounding is limited to a small synthetic filesystem environment. |

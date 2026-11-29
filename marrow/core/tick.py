@@ -8,7 +8,7 @@ from marrow.body import budget
 from marrow.cognition import critic, goals, plan, verify, world_model
 from marrow.core import clock, drives
 from marrow.core.state import State
-from marrow.hands import checkpoint, exec as hands_exec, rollback
+from marrow.hands import checkpoint, exec as hands_exec, rollback, sandbox
 from marrow.memory import episodic
 from marrow.self import model
 from marrow.senses import user
@@ -89,7 +89,14 @@ def run_tick(state):
 
         results = []                                                  # 5 act
         world_transitions = []
+        pre_action_sources = {}
         for index, step in enumerate(steps):
+            if step.get("op") == "split_file":
+                try:
+                    source_path = sandbox.confine(step.get("args", {}).get("path"))
+                    pre_action_sources[index] = source_path.read_text(encoding="utf-8")
+                except (OSError, UnicodeError, TypeError, ValueError):
+                    pre_action_sources[index] = None
             try:
                 before_world = world_model.capture(step)
             except PermissionError:
@@ -141,7 +148,19 @@ def run_tick(state):
         }
         _check_timeout(started, "observe")
 
-        verdict = verify.check(artifact, list(_DEFAULT_CRITERIA))     # 7 verify
+        criteria = list(_DEFAULT_CRITERIA)
+        for index, step in enumerate(steps):
+            if step.get("op") == "split_file" and results[index]["ok"]:
+                args = step.get("args", {})
+                criteria.append({
+                    "kind": "file_split",
+                    "name": "split preserves ordered source lines",
+                    "source": args.get("path"),
+                    "directory": args.get("directory"),
+                    "source_before": pre_action_sources.get(index),
+                    "lines_per_file": args.get("lines_per_file", 20),
+                })
+        verdict = verify.check(artifact, criteria)                    # 7 verify
 
         # 8 commit_or_rollback: committing is doing nothing, so the only work
         # here is deciding; the failure path rolls back in the handler below.

@@ -552,3 +552,12 @@ supply detached stored-fact and contradiction snapshots as criteria. The
 verifier compares the artifact against those snapshots and still performs no
 I/O. A regression test fails against the old behavior and passes after the
 change. Claim truth and source authenticity remain outside this check.
+
+## 2026-11-29 — Verification scorecard boundary wording regression
+
+**Error:** The first 312-test full run had one failure in
+`test_task_verification_is_emerging_and_limits_its_claim`.
+**Cause:** The updated scorecard paraphrased the explicitly tested limitation
+about externally grounded task specifications.
+**Prevention:** Restored that phrase verbatim. Focused scorecard, file-split,
+and rollback checks pass; the corrected full suite passes 312 tests.
