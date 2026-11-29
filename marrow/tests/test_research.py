@@ -195,6 +195,8 @@ class TestExplore(unittest.TestCase):
                 report = explore.read("agent tracking", 1, checkpoint_id)
             facts = semantic.query(["agentap", "localization"], 10)
             self.assertEqual(report["beliefs_added"], 1)
+            self.assertEqual(report["claims"][0]["source"], support.SOURCE_ARXIV)
+            self.assertEqual(report["conflict_records"], [])
             self.assertEqual(
                 [fact["statement"] for fact in facts],
                 ["We show that AGENTAP improves point localization accuracy."],
@@ -306,6 +308,7 @@ class TestExplore(unittest.TestCase):
 
             self.assertEqual(report["beliefs_added"], 0)
             self.assertGreater(report["conflicts"], 0)
+            self.assertTrue(report["conflict_records"][0]["sources"])
             self.assertEqual(len(semantic.query(["marrow"], 10)), 1)
 
 

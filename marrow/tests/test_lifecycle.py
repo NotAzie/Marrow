@@ -45,7 +45,9 @@ class TestLifecycle(unittest.TestCase):
         report = {
             "status": "read", "question": '"intrinsic motivation"',
             "source": "2611.13113v1", "claims_seen": 1, "beliefs_added": 1,
-            "conflicts": 0, "error": None, "episode_id": "ep-new",
+            "conflicts": 0,
+            "claims": [{"id": "fact-1", "statement": "A claim.", "source": "2611.13113v1"}],
+            "conflict_records": [], "error": None, "episode_id": "ep-new",
         }
         with support.isolated_store():
             with mock.patch("marrow.research.explore.read", return_value=report) as read:
@@ -95,12 +97,15 @@ class TestLifecycle(unittest.TestCase):
         research_report = {
             "status": "read", "question": "intrinsic motivation learning progress agents",
             "source": "2401.01234", "claims_seen": 2, "beliefs_added": 1,
-            "conflicts": 1, "error": None, "episode_id": "ep-research",
+            "conflicts": 1,
+            "claims": [{"id": "fact-1", "statement": "A claim.", "source": "2401.01234"}],
+            "conflict_records": [{"statement": "Another claim.", "sources": ["user:prior"]}],
+            "error": None, "episode_id": "ep-research",
         }
         with support.isolated_store():
             with mock.patch("marrow.research.explore.read", return_value=research_report) as read:
                 result = lifecycle.rest(state)
-            self.assertEqual(result["research"], research_report)
+            self.assertEqual(result["research"]["task_verification"]["pass"], True)
             self.assertEqual(read.call_args.args[1], state.tick)
             self.assertEqual(read.call_args.args[2], result["checkpoint_id"])
             self.assertIn("research", result["state"].self_model["last"]["rest"])

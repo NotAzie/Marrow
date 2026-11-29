@@ -530,3 +530,13 @@ prediction and therefore raised instead of returning a rejected plan trace.
 sandbox's expected refusal boundary. **Change:** dry-run now reports unknown
 world-model prediction/simulation for paths it cannot inspect while retaining
 the executor's explicit refusal effect; the regression test passes.
+
+## 2026-11-29 — Scorecard limit wording regression
+
+**Error:** The first 306-test full run had one failure in
+`test_task_verification_is_emerging_and_limits_its_claim`.
+**Cause:** The updated capability limit paraphrased away the exact phrase
+`externally grounded task specifications`, which the test uses to enforce an
+explicitly documented boundary.
+**Prevention:** Restored that boundary verbatim. Focused capability, verifier,
+and lifecycle checks pass; the corrected full suite passes 306 tests.

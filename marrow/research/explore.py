@@ -96,6 +96,7 @@ def read(question, tick, checkpoint_id, known_sources=()):
                     accepted.append({
                         "id": belief_id,
                         "statement": claim["statement"],
+                        "source": source,
                         "confidence": CLAIM_CONFIDENCE,
                     })
             status = "read"
@@ -124,6 +125,8 @@ def read(question, tick, checkpoint_id, known_sources=()):
         "question": question,
         "source": source,
         "claims_seen": seen,
+        "claims": accepted,
+        "conflict_records": rejected,
         "beliefs_added": len(accepted),
         "conflicts": len(rejected),
         "error": error,

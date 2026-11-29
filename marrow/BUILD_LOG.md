@@ -518,3 +518,19 @@ contents and refuses paths outside the sandbox. The verifier remains isolated
 from planner state and reasoning. This is an evidence-checking primitive, not
 completion of P0: autonomous goals still lack externally grounded task specs,
 and a true predicate cannot prove that its task definition is meaningful.
+
+## 2026-11-29 — Verify sourced research outcomes
+
+Added a verifier predicate for the bounded research task: a fetched paper
+report only passes when it names a source, has internally consistent counts,
+and records at least one claim either stored with that source and a fact id or
+rejected with cited counterevidence. The lifecycle attaches this verdict to
+its research report and narration distinguishes a read from a verified claim
+outcome. The verifier still receives only artifact and fixed criteria. Tests
+first failed on the unknown predicate, then passed for matched provenance,
+wrong-source rejection, and empty-read rejection. Focused cognition, research,
+and lifecycle suites pass (39 tests). The first full suite found one scorecard
+wording assertion; after restoring the documented limitation, the full suite
+passes 306 tests in 671 seconds. Compileall and `git diff --check` pass. This
+checks provenance structure and claim disposition, not truth; autonomous
+per-tick goals still lack external task specifications.
