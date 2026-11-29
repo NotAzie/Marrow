@@ -182,6 +182,67 @@ class TestTick(unittest.TestCase):
                     run_tick(support.make_state(seed=31))
             self.assertEqual(list(root.iterdir()), [], "failed split verification must roll back all tick files")
 
+    def test_run_test_action_is_checked_against_its_declared_filesystem_checks(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+
+        with support.temp_dir(), support.isolated_store():
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="run_test"):
+                run_tick(support.make_state(seed=23))
+            verdict = episodic.tail(1)[0]["body"]["verdict"]
+        self.assertIn("run_test checks match actual files", verdict)
+
+    def test_verifier_receives_no_plan_steps_or_aliased_run_test_checks(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.cognition import plan, verify
+
+        expanded = {}
+        original_expand = plan.expand
+        original_check = verify.check
+
+        def capture_expand(*args, **kwargs):
+            steps = original_expand(*args, **kwargs)
+            expanded["checks"] = steps[-1]["args"]["checks"]
+            return steps
+
+        def inspect_check(artifact, criteria):
+            self.assertNotIn("steps", artifact)
+            criterion = next(item for item in criteria if item["kind"] == "filesystem_checks")
+            self.assertIsNot(criterion["checks"], expanded["checks"])
+            return original_check(artifact, criteria)
+
+        with support.temp_dir(), support.isolated_store():
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="run_test"), \
+                 mock.patch("marrow.cognition.plan.expand", side_effect=capture_expand), \
+                 mock.patch("marrow.cognition.verify.check", side_effect=inspect_check):
+                run_tick(support.make_state(seed=23))
+
+    def test_run_test_verification_detects_changed_files_and_rolls_back_tick(self):
+        from pathlib import Path
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.hands import exec as hands_exec
+
+        with support.temp_dir() as root, support.isolated_store():
+            original = hands_exec.run
+
+            def corrupt_after_test(step, state):
+                result = original(step, state)
+                if step["op"] == "run_test" and result["ok"]:
+                    from marrow.hands import sandbox
+                    sandbox.confine(step["args"]["checks"][0]["path"]).write_text(
+                        "changed", encoding="utf-8"
+                    )
+                return result
+
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="run_test"), \
+                 mock.patch("marrow.core.tick.hands_exec.run", side_effect=corrupt_after_test):
+                with self.assertRaisesRegex(RuntimeError, "run_test checks match actual files"):
+                    run_tick(support.make_state(seed=23))
+            self.assertEqual(list(root.iterdir()), [], "failed test verification must roll back the tick")
+
     def test_goal_creation_events_are_durable_and_counted(self):
         from marrow.core.tick import run_tick
         from marrow.memory import episodic

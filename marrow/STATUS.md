@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-29 (Asia/Kolkata). All 37 implementation modules are DONE.
-The full suite passes 312 tests in 745 seconds; compileall and `git diff --check` pass.
+The full suite passes 316 tests in 702.592 seconds; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -29,6 +29,9 @@ generalize or simulate multi-step futures.
 
 Latest verification:
 
+- [x] Full suite after independent `run_test` re-execution and verifier-input isolation: 316 tests pass in 702.592 seconds; compileall and `git diff --check` pass.
+- [x] `run_test` criteria are re-executed against actual sandbox files; changed files fail verification and tick rollback leaves no residue.
+- [x] Verifier artifact omits plan steps; `run_test` check DSL is detached from the planner's mutable steps and never includes reasoning.
 - [x] Full suite after tick-level file-split verification: 312 tests pass in 745 seconds.
 - [x] Focused verifier, tick rollback, and conformance checks: 12 tests pass.
 - [x] `split_file` is checked against captured source bytes and independently reread output files; corruption and out-of-sandbox paths fail, and failed task verification rolls back the tick.

@@ -561,3 +561,20 @@ change. Claim truth and source authenticity remain outside this check.
 about externally grounded task specifications.
 **Prevention:** Restored that phrase verbatim. Focused scorecard, file-split,
 and rollback checks pass; the corrected full suite passes 312 tests.
+
+## 2026-11-29 — `run_test` result trusted without an independent filesystem check
+
+**Error:** A tick accepted a `run_test` executor result after the tested file
+was changed before verification; the verifier also received the planner's
+steps through its artifact.
+**Cause:** Tick criteria covered only generic artifact shape and `split_file`,
+while the artifact included the same mutable plan list handed to dry-run.
+**Prevention:** Added a detached `filesystem_checks` predicate that reruns
+the supported check DSL in the sandbox, removed planner steps from the
+artifact, and added corruption/rollback and alias-isolation tests. Full suite
+passes 316 tests.
+
+**Test-only slip:** Removing an import while editing a neighboring rollback
+test made the split-corruption test raise `NameError`. Restored the local
+`Path` import and reran both split rollback acceptance tests successfully;
+this did not affect implementation behavior.

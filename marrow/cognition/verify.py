@@ -76,6 +76,24 @@ def _criteria(criteria):
             evaluate = lambda artifact, src=source, dest=directory, before=source_before, size=lines_per_file: (
                 _file_split(artifact, src, dest, before, size)
             )
+        elif kind == "filesystem_checks":
+            raw_checks = criterion.get("checks")
+            if not isinstance(raw_checks, list) or not raw_checks:
+                raise ValueError("filesystem_checks requires a non-empty checks list")
+            snapshots = []
+            for item in raw_checks:
+                if not isinstance(item, dict) or item.get("kind") not in {"exists", "contains", "equal_files"}:
+                    raise ValueError("filesystem_checks supports exists, contains, and equal_files")
+                check_kind = item["kind"]
+                if check_kind in {"exists", "contains"} and not isinstance(item.get("path"), str):
+                    raise ValueError(f"{check_kind} filesystem check requires path")
+                if check_kind == "contains" and not isinstance(item.get("text"), str):
+                    raise ValueError("contains filesystem check requires text")
+                if check_kind == "equal_files" and any(not isinstance(item.get(key), str) for key in ("left", "right")):
+                    raise ValueError("equal_files filesystem check requires left and right paths")
+                snapshots.append((check_kind, item.get("path"), item.get("text"),
+                                  item.get("left"), item.get("right")))
+            evaluate = lambda artifact, checks=tuple(snapshots): _filesystem_checks(artifact, checks)
         elif kind == "sourced_research":
             stored = criterion.get("stored_claims")
             conflicts = criterion.get("verified_conflicts")
@@ -157,6 +175,39 @@ def _file_split(artifact, source, directory, source_before, lines_per_file):
             return False
         expected_text = "".join(source_lines[index * lines_per_file:(index + 1) * lines_per_file])
         if path.read_text(encoding="utf-8") != expected_text:
+            return False
+    return True
+
+
+# Contract signature: _filesystem_checks(artifact, checks) -> bool
+def _filesystem_checks(artifact, checks):
+    """Re-run the declared run_test predicates against current confined files."""
+    if not isinstance(artifact, dict) or not isinstance(artifact.get("observed"), list):
+        return False
+    matches = [item for item in artifact["observed"]
+               if isinstance(item, dict) and item.get("op") == "run_test"]
+    if len(matches) != 1:
+        return False
+    reported = matches[0]
+    reported_checks = reported.get("checks")
+    if (reported.get("passed") is not True or not isinstance(reported_checks, list)
+            or len(reported_checks) != len(checks)):
+        return False
+    actual = []
+    for kind, path, text, left, right in checks:
+        try:
+            if kind == "exists":
+                passed = sandbox.confine(path).exists()
+            elif kind == "contains":
+                passed = text in sandbox.confine(path).read_text(encoding="utf-8")
+            else:
+                passed = sandbox.confine(left).read_bytes() == sandbox.confine(right).read_bytes()
+        except (OSError, UnicodeError, ValueError, TypeError):
+            passed = False
+        actual.append((kind, passed))
+    for observed, (kind, passed) in zip(reported_checks, actual):
+        if (not isinstance(observed, dict) or observed.get("kind") != kind
+                or observed.get("passed") is not passed or not passed):
             return False
     return True
 
