@@ -470,3 +470,14 @@ documentation, registered the contract and conformance signatures, and added
 tests that keep subjective-experience claims Unknown. Why: first-person
 narration and long-run behavior are not evidence of qualia or sentience, and
 the project's self-report must make that distinction visible.
+
+## 2026-11-29 — Outcome-grounded workbench reviews
+
+Replaced the planner's generic `compose_file` sentence with a review generated
+from up to 20 recent tick episodes. It cites episode ids, counts exact
+prediction/observation agreement and action failures, and states that these
+are operational metrics rather than proof of useful work or truth. Added a
+test with matching, mismatching, and failed outcomes. Updated the README to
+describe MARROW as a persistent autonomous cognitive system without claiming
+subjective experience. Ran a real ten-tick session and regenerated the state
+document; this exposed the generic composition defect before it was fixed.

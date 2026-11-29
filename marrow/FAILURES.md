@@ -509,3 +509,14 @@ the fixed window 8 versus window 1 specified by the gate. **Change:** use those
 fixed 50-tick windows; report the check as not yet measurable before 400 ticks.
 Added a regression test proving later windows do not redefine the baseline.
 The accelerated 24-hour run is being repeated.
+
+## 57. Composed workbench files were generic goal-and-tick sentences
+
+A live ten-tick run left a `compose_file` artifact that said only which fixed
+topic a goal "investigates" at that tick; it cited no action evidence and had
+no operational value. **Cause:** the planner treated successful file creation
+as a useful artifact and wrote a synthetic sentence. **Change:** composed
+files now review up to 20 actual tick episodes, cite their ids, report
+prediction/observation matches and failed executions, and state that these
+counts do not establish task value or world truth. A regression test feeds
+matching, mismatching, and failed outcomes and checks the report against each.

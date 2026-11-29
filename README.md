@@ -1,13 +1,14 @@
 # MARROW
 
-MARROW is a persistent, local-first autonomous agent experiment. It tracks
+MARROW is a persistent, local-first autonomous cognitive system. It tracks
 internal drives, generates goals, acts in a path-confined workspace, records
-outcomes, and can rest and resume from saved state.
+outcomes, and can rest and resume from saved state. Its design treats autonomy,
+memory, self-maintenance, and correction as core system functions.
 
-This project measures observable behavior. It does not claim sentience,
-subjective experience, or consciousness. See the [capability scorecard](marrow/docs/STATE.md)
-for current evidence and limits, and [STATUS](marrow/STATUS.md) for test and
-soak results.
+MARROW is built as a serious systems effort, with capability claims tied to
+observable behavior. It does not claim sentience, subjective experience, or
+consciousness. See the [capability scorecard](marrow/docs/STATE.md) for current
+evidence and limits, and [STATUS](marrow/STATUS.md) for test and soak results.
 
 ## Requirements
 
