@@ -42,6 +42,17 @@ def write(fact, source):
     return fact_id
 
 
+# Contract signature: get(fact_id) -> fact | None
+def get(fact_id):
+    """Return the exact stored fact by id, or None when no such id exists."""
+    if not isinstance(fact_id, str) or not fact_id.strip():
+        raise ValueError("fact_id must be a non-empty string")
+    return next(
+        (_copy(record) for record in _load() if record.get("id") == fact_id),
+        None,
+    )
+
+
 def query(terms, k):
     """Up to `k` facts, best match first: relevance, then confidence, then id."""
     if isinstance(k, bool) or not isinstance(k, int) or k <= 0:

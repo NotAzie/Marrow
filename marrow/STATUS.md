@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-29 (Asia/Kolkata). All 37 implementation modules are DONE.
-The full suite passes 306 tests in 671 seconds; compileall and `git diff --check` pass.
+The full suite passes 308 tests in 690 seconds; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -29,6 +29,9 @@ generalize or simulate multi-step futures.
 
 Latest verification:
 
+- [x] Full suite after detached semantic evidence verification: 308 tests pass in 690 seconds.
+- [x] Focused memory, verifier, research, lifecycle, conformance, and capability checks: 32 tests pass.
+- [x] Regression test demonstrated that an internally consistent fake fact id passed before the storage-evidence cross-check and fails afterward; contradictory-source claims are rechecked against current stored beliefs.
 - [x] Full suite after source-backed research verification: 306 tests pass in 671 seconds; compileall and `git diff --check` pass.
 - [x] Paper research is checked against a fixed source/disposition criterion; verifier checks report provenance/count consistency only and does not establish claim truth.
 - [x] Full suite after task-specific file verification: 304 tests pass in 588 seconds; compileall and `git diff --check` pass.

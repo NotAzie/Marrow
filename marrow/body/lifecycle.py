@@ -7,7 +7,7 @@ from marrow.core.state import State
 from marrow.core.tick import run_tick
 from marrow.hands import checkpoint, rollback
 from marrow.memory import consolidate, episodic, semantic
-from marrow.research import explore
+from marrow.research import beliefs, explore
 from marrow.self import model, narrative
 
 WORK_COST = 2
@@ -61,9 +61,28 @@ def rest(state):
                 question, state.tick, checkpoint_id, known_sources
             )
             research_report = dict(research_report)
+            stored_claims = []
+            for claim in research_report.get("claims", []):
+                fact_id = claim.get("id") if isinstance(claim, dict) else None
+                stored_claims.append(semantic.get(fact_id) if isinstance(fact_id, str) else None)
+            verified_conflicts = []
+            for conflict in research_report.get("conflict_records", []):
+                statement = conflict.get("statement") if isinstance(conflict, dict) else None
+                sources = []
+                if isinstance(statement, str) and statement.strip():
+                    sources = sorted([
+                        fact["source"] for fact in beliefs.contradict({"statement": statement})
+                        if isinstance(fact.get("source"), str) and fact["source"].strip()
+                    ])
+                verified_conflicts.append({"statement": statement, "sources": sources})
             verdict = verify.check(
                 research_report,
-                [{"kind": "sourced_research", "name": "source-backed claim disposition"}],
+                [{
+                    "kind": "sourced_research",
+                    "name": "source-backed claim disposition",
+                    "stored_claims": stored_claims,
+                    "verified_conflicts": verified_conflicts,
+                }],
             )
             research_report["task_verification"] = {
                 "pass": verdict.pass_, "reason": verdict.reason,

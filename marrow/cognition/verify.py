@@ -63,7 +63,33 @@ def _criteria(criteria):
                 raise ValueError("file_equals criterion expected must be a string")
             evaluate = lambda artifact, expected=expected: _file_equals(artifact, expected)
         elif kind == "sourced_research":
-            evaluate = _sourced_research
+            stored = criterion.get("stored_claims")
+            conflicts = criterion.get("verified_conflicts")
+            if not isinstance(stored, list) or not isinstance(conflicts, list):
+                raise ValueError("sourced_research requires stored_claims and verified_conflicts lists")
+            stored_snapshot = []
+            for fact in stored:
+                if fact is None:
+                    stored_snapshot.append(None)
+                    continue
+                if (not isinstance(fact, dict)
+                        or any(not isinstance(fact.get(key), str) or not fact[key].strip()
+                               for key in ("id", "statement", "source"))):
+                    raise ValueError("stored_claims entries must be facts or None")
+                stored_snapshot.append(tuple(fact[key] for key in ("id", "statement", "source")))
+            conflict_snapshot = []
+            for item in conflicts:
+                if (not isinstance(item, dict)
+                        or not isinstance(item.get("statement"), str)
+                        or not item["statement"].strip()
+                        or not isinstance(item.get("sources"), list)
+                        or any(not isinstance(source, str) or not source.strip()
+                               for source in item["sources"])):
+                    raise ValueError("verified_conflicts entries need a statement and source list")
+                conflict_snapshot.append((item["statement"], tuple(sorted(item["sources"]))))
+            evaluate = lambda artifact, stored=tuple(stored_snapshot), checked=tuple(conflict_snapshot): (
+                _sourced_research(artifact, stored, checked)
+            )
         else:
             evaluate = _KINDS.get(kind)
         checks.append((name, kind, evaluate))
@@ -80,9 +106,9 @@ def _file_equals(path, expected):
     return target.read_text(encoding="utf-8") == expected
 
 
-# Contract signature: _sourced_research(report) -> bool
-def _sourced_research(report):
-    """Check that a research report accounts for source-backed claim outcomes."""
+# Contract signature: _sourced_research(report, stored_claims, verified_conflicts) -> bool
+def _sourced_research(report, stored_claims, verified_conflicts):
+    """Compare a research report with detached storage and contradiction evidence."""
     if not isinstance(report, dict) or report.get("status") != "read":
         return False
     source = report.get("source")
@@ -98,25 +124,29 @@ def _sourced_research(report):
             or isinstance(conflict_count, bool) or not isinstance(conflict_count, int)
             or conflict_count != len(conflicts) or added + conflict_count == 0):
         return False
-    if any(
-        not isinstance(claim, dict)
-        or not isinstance(claim.get("id"), str)
-        or not claim["id"].strip()
-        or not isinstance(claim.get("statement"), str)
-        or not claim["statement"].strip()
-        or claim.get("source") != source
-        for claim in claims
-    ):
+    reported_claims = []
+    for claim in claims:
+        if (not isinstance(claim, dict)
+                or not isinstance(claim.get("id"), str)
+                or not claim["id"].strip()
+                or not isinstance(claim.get("statement"), str)
+                or not claim["statement"].strip()
+                or claim.get("source") != source):
+            return False
+        reported_claims.append((claim["id"], claim["statement"], claim["source"]))
+    if tuple(reported_claims) != stored_claims or any(fact is None for fact in stored_claims):
         return False
-    if any(
-        not isinstance(conflict, dict)
-        or not isinstance(conflict.get("statement"), str)
-        or not conflict["statement"].strip()
-        or not isinstance(conflict.get("sources"), list)
-        or not conflict["sources"]
-        or any(not isinstance(item, str) or not item.strip() for item in conflict["sources"])
-        for conflict in conflicts
-    ):
+    reported_conflicts = []
+    for conflict in conflicts:
+        if (not isinstance(conflict, dict)
+                or not isinstance(conflict.get("statement"), str)
+                or not conflict["statement"].strip()
+                or not isinstance(conflict.get("sources"), list)
+                or not conflict["sources"]
+                or any(not isinstance(item, str) or not item.strip() for item in conflict["sources"])):
+            return False
+        reported_conflicts.append((conflict["statement"], tuple(sorted(conflict["sources"]))))
+    if tuple(reported_conflicts) != verified_conflicts:
         return False
     seen = report.get("claims_seen")
     return (

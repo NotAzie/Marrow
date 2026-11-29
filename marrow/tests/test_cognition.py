@@ -459,7 +459,11 @@ class TestVerify(unittest.TestCase):
     def test_sourced_research_criterion_requires_resolved_claim_provenance(self):
         from marrow.cognition import verify
 
-        criteria = [{"kind": "sourced_research", "name": "source-backed claim disposition"}]
+        criteria = [{
+            "kind": "sourced_research", "name": "source-backed claim disposition",
+            "stored_claims": [{"id": "fact-1", "statement": "A sourced claim.", "source": "2401.00001v1"}],
+            "verified_conflicts": [],
+        }]
         good = {
             "status": "read", "source": "2401.00001v1", "claims_seen": 1,
             "beliefs_added": 1, "conflicts": 0,
@@ -477,6 +481,38 @@ class TestVerify(unittest.TestCase):
         self.assertFalse(verdict.pass_)
         self.assertIn("source", verdict.reason)
 
+        conflict_report = {
+            "status": "read", "source": "2401.00001v1", "claims_seen": 1,
+            "beliefs_added": 0, "conflicts": 1, "claims": [],
+            "conflict_records": [{
+                "statement": "A conflicting claim.", "sources": ["paper:prior"]
+            }],
+        }
+        conflict_criteria = [{
+            "kind": "sourced_research", "name": "counterevidence lookup",
+            "stored_claims": [],
+            "verified_conflicts": [{
+                "statement": "A conflicting claim.", "sources": ["user:actual"]
+            }],
+        }]
+        self.assertFalse(verify.check(conflict_report, conflict_criteria).pass_)
+
+    def test_sourced_research_rejects_a_fabricated_fact_id_against_store_snapshot(self):
+        from marrow.cognition import verify
+
+        report = {
+            "status": "read", "source": "2401.00001v1", "claims_seen": 1,
+            "beliefs_added": 1, "conflicts": 0,
+            "claims": [{"id": "fact-999", "statement": "A sourced claim.", "source": "2401.00001v1"}],
+            "conflict_records": [],
+        }
+        criteria = [{
+            "kind": "sourced_research", "name": "persisted fact id",
+            "stored_claims": [{"id": "fact-1", "statement": "A sourced claim.", "source": "2401.00001v1"}],
+            "verified_conflicts": [],
+        }]
+        self.assertFalse(verify.check(report, criteria).pass_)
+
     def test_sourced_research_rejects_an_unproductive_read(self):
         from marrow.cognition import verify
 
@@ -485,7 +521,8 @@ class TestVerify(unittest.TestCase):
             "beliefs_added": 0, "conflicts": 0, "claims": [], "conflict_records": [],
         }
         verdict = verify.check(
-            report, [{"kind": "sourced_research", "name": "resolved evidence"}]
+            report, [{"kind": "sourced_research", "name": "resolved evidence",
+                      "stored_claims": [], "verified_conflicts": []}]
         )
         self.assertFalse(verdict.pass_)
 

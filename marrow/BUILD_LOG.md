@@ -534,3 +534,18 @@ wording assertion; after restoring the documented limitation, the full suite
 passes 306 tests in 671 seconds. Compileall and `git diff --check` pass. This
 checks provenance structure and claim disposition, not truth; autonomous
 per-tick goals still lack external task specifications.
+
+## 2026-11-29 — Cross-check research against stored evidence
+
+A new acceptance test exposed that a report with a fabricated fact id still
+passed while the verifier trusted fields supplied by that same report. Added
+contracted `semantic.get(fact_id)` with copy semantics. Lifecycle now retrieves
+accepted fact snapshots and independently reruns the stored-belief
+contradiction check, passing those detached snapshots as criteria. The verifier
+compares only artifact and criteria and does no I/O. Tests reject fabricated
+fact ids and mismatched counterevidence; existing behavior remains bounded to
+provenance/persistence consistency and does not establish paper authenticity
+or claim truth. Focused memory, cognition, research, lifecycle, conformance,
+and capability checks pass (32 tests). The full suite passes 308 tests in 690
+seconds; compileall and `git diff --check` pass. The autonomous tick still
+does not provide meaningful externally grounded task specifications.

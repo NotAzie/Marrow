@@ -33,7 +33,7 @@ marrow/
 ├── memory/
 │   ├── __init__.py
 │   ├── episodic.py       append, tail, range
-│   ├── semantic.py       write, query, contains, prune
+│   ├── semantic.py       write, get, query, contains, prune
 │   ├── consolidate.py    sleep_pass
 │   └── index.py          build, lookup
 ├── cognition/

@@ -540,3 +540,15 @@ the executor's explicit refusal effect; the regression test passes.
 explicitly documented boundary.
 **Prevention:** Restored that boundary verbatim. Focused capability, verifier,
 and lifecycle checks pass; the corrected full suite passes 306 tests.
+
+## 2026-11-29 — Research verifier accepted a fabricated fact id
+
+**Error:** A sourced-research artifact with an internally consistent but
+nonexistent `fact-999` passed the verifier.
+**Cause:** The predicate checked only report fields and trusted its own
+artifact's claimed fact id; no independent read established persistence.
+**Prevention:** Added exact read-only `semantic.get(fact_id)` and made lifecycle
+supply detached stored-fact and contradiction snapshots as criteria. The
+verifier compares the artifact against those snapshots and still performs no
+I/O. A regression test fails against the old behavior and passes after the
+change. Claim truth and source authenticity remain outside this check.
