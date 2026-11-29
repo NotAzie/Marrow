@@ -375,7 +375,7 @@ Generated from the checked-in evidence catalog. Status describes tested behavior
 | Capability | Status | Evidence | Limit |
 | --- | --- | --- | --- |
 | Persistent memory | Robust | Checkpoint, restart, memory, and 90-minute soak coverage (tests/test_lifecycle.py; STATUS.md). | A soak cannot establish durable identity over months or years. |
-| Self-generated goals | Functional | Seeded goal generation and lifecycle tests (tests/test_cognition.py; tests/test_whole_organism.py). | Goals are selected from a predefined set and drive rules. |
+| Self-generated goals | Functional | Seeded goal generation, lifecycle accounting, and least-attempted feasible action selection from recorded experience (tests/test_cognition.py; tests/test_core.py; tests/test_whole_organism.py). | Goals are selected from predefined drive rules and the fixed action catalog. |
 | Agency | Functional | The tick executes sandboxed, checkpointed actions and observes outcomes (tests/test_hands.py; tests/test_whole_organism.py). | Agency is bounded to the available tools and local sandbox. |
 | Self-modeling | Functional | Recorded outcomes update action accuracy and goal progress (tests/test_self.py; tests/test_cognition.py). | The model is a narrow ledger, not a complete model of internal processes. |
 | Metacognition | Emerging | Prediction mismatches, learning progress, and goal stalls are recorded (tests/test_self.py; tests/test_lifecycle.py). | No broad evaluation of reasoning quality is implemented. |

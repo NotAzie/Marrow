@@ -13,6 +13,31 @@ class TestGoals(unittest.TestCase):
         state.drives["energy"] = 1.0
         self.assertNotEqual(_least_attempted_action(state), "rest")
 
+    def test_action_selector_chooses_only_least_attempted_feasible_actions(self):
+        from marrow.cognition.goals import _TICK_ACTIONS, _least_attempted_action
+
+        state = support.make_state(seed=17, tick=4)
+        state.self_model["skills"] = {
+            op: {"attempts": 5, "correct": 2} for op in _TICK_ACTIONS
+        }
+        state.self_model["skills"]["read"] = {"attempts": 1, "correct": 1}
+        state.self_model["skills"]["write"] = {"attempts": 1, "correct": 0}
+        state.self_model["skills"]["contradict_belief"] = {"attempts": 0, "correct": 0}
+        self.assertIn(_least_attempted_action(state), {"read", "write"})
+
+    def test_action_selector_breaks_exploration_ties_deterministically(self):
+        from marrow.cognition.goals import _TICK_ACTIONS, _least_attempted_action
+
+        state = support.make_state(seed=71, tick=9)
+        state.self_model["skills"] = {
+            op: {"attempts": 4, "correct": 1} for op in _TICK_ACTIONS
+        }
+        state.self_model["skills"]["grep"] = {"attempts": 0, "correct": 0}
+        state.self_model["skills"]["diff"] = {"attempts": 0, "correct": 0}
+        first = _least_attempted_action(state)
+        self.assertEqual(first, _least_attempted_action(state))
+        self.assertIn(first, {"grep", "diff"})
+
     def test_memory_review_weight_grows_with_recorded_experience(self):
         from marrow.cognition.goals import _audit_weight
         from marrow.tests.support import make_state
@@ -110,10 +135,17 @@ class TestGoals(unittest.TestCase):
                     queue(support.make_goals(), k)
 
     def test_generate_proposes_one_goal_per_unmet_drive(self):
+        from marrow.cognition import goals
         from marrow.cognition.goals import generate, _least_attempted_action
         state = support.make_state()  # curiosity 0.6, safety 0.9, energy 0.4
         action = _least_attempted_action(state)
-        state.self_model["skills"] = {action: {"attempts": 3, "learning_progress": 0.25, "last_progress_tick": 6}}
+        state.self_model["skills"] = {
+            op: {"attempts": 4, "correct": 2} for op in goals._TICK_ACTIONS
+        }
+        state.self_model["skills"][action] = {
+            "attempts": 3, "correct": 2, "learning_progress": 0.25,
+            "last_progress_tick": 6,
+        }
         candidates = generate(state)
         self.assertEqual([g["id"] for g in candidates], ["goal-curiosity", "goal-safety"])
         for goal in candidates:

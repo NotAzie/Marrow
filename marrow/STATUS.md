@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-29 (Asia/Kolkata). All 37 implementation modules are DONE.
-The full suite passes 328 tests in 943.013 seconds; compileall and `git diff --check` pass.
+The full suite passes 330 tests in 870.693 seconds; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -29,6 +29,8 @@ generalize or simulate multi-step futures.
 
 Latest verification:
 
+- [x] Full suite after experience-aware action selection: 330 tests pass in 870.693 seconds; compileall and `git diff --check` pass.
+- [x] All 11 seeded behavior gates pass after action selection changed to least-attempted feasible operations; deterministic tie-breaking and action variety are preserved.
 - [x] Full suite after source-grounded claim-span verification: 328 tests pass in 943.013 seconds; compileall and `git diff --check` pass.
 - [x] Final `extract_claims` outputs are checked against unchanged PDF/text source bytes; every reported span must resolve exactly to its statement; tampered source triggers zero-residue rollback.
 - [x] Full suite after independent filesystem observation verification: 325 tests pass in 906.626 seconds; compileall and `git diff --check` pass.

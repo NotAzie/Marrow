@@ -80,6 +80,7 @@ One line each: the choice, the alternative rejected, and why. Append-only.
 - Delete, move, and mkdir each receive post-action filesystem predicates; move must preserve pre-action source bytes — rejected trusting executor status labels, because the actual final paths or contents may have changed before commit.
 - Final read/list/grep/diff actions are independently re-executed against the sandbox before commit — rejected trusting an observation captured earlier in the tick, because the world may change before the plan is accepted.
 - Extracted claim spans must resolve to unchanged local PDF/text source bytes — rejected treating lexical extraction as evidence of truth or relying only on extractor-reported spans, because those fields must remain grounded in the document actually read.
+- Sample only among feasible operations at the minimum recorded attempt count, with seeded tie-breaking and review preference within ties — rejected uniform action sampling, because it ignored durable experience and could repeatedly select well-explored verbs while leaving others untouched.
 
 - The sandbox exposes the complete required action vocabulary through one checkpointed executor and a fixed internal shell command set — rejected arbitrary subprocess execution because shell text can escape the path-confined interface.
 - Goal selection uses measured signed success-rate change times reversibility over cost, deficit tie-break, and an eight-tick novelty deadline — rejected round-robin because it ignores learning yield.
