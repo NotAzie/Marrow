@@ -328,6 +328,27 @@ class TestTick(unittest.TestCase):
                     run_tick(support.make_state(seed=61))
             self.assertEqual(list(root.iterdir()), [], "failed mkdir verification must roll back the tick")
 
+    def test_grep_result_stale_after_execution_rolls_back_tick(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.hands import exec as hands_exec
+        from marrow.hands import sandbox
+
+        with support.temp_dir() as root, support.isolated_store():
+            original = hands_exec.run
+
+            def corrupt_after_grep(step, state):
+                result = original(step, state)
+                if step["op"] == "grep" and result["ok"]:
+                    sandbox.confine(step["args"]["path"]).write_text("changed\n", encoding="utf-8")
+                return result
+
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="grep"), \
+                 mock.patch("marrow.core.tick.hands_exec.run", side_effect=corrupt_after_grep):
+                with self.assertRaisesRegex(RuntimeError, "grep observation matches current sandbox"):
+                    run_tick(support.make_state(seed=67))
+            self.assertEqual(list(root.iterdir()), [], "stale observation must roll back the tick")
+
     def test_run_test_verification_detects_changed_files_and_rolls_back_tick(self):
         from pathlib import Path
         from unittest import mock

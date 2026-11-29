@@ -609,6 +609,17 @@ passed for valid states and rejected recreated files, corrupted moved bytes,
 and removed directories, each with zero-residue rollback. Core, cognition, and
 lifecycle suites pass 113 tests; the full suite passes 323 tests in 827.628
 seconds. Compileall and `git diff --check` pass.
+
+## 2026-11-29 — Re-execute filesystem observations at verification
+
+Added `filesystem_observation` criteria for successful final `read`, `list`,
+`grep`, and `diff` actions. The verifier reruns each observation through
+sandbox-confined paths and checks exact content, entries, matches, or diff
+output against the action report. Acceptance tests first failed because this
+predicate was unknown and stale grep could commit. The new tests verify all
+four observation forms and prove a post-grep file change rolls the tick back
+without residue. Core and cognition suites pass 107 tests; the full suite
+passes 325 tests in 906.626 seconds. Compileall and `git diff --check` pass.
 The first post-change scorecard check also caught a required evidence phrase
 that had been paraphrased; the catalog now preserves `file splits against
 pre-action source bytes` exactly.

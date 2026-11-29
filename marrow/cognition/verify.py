@@ -1,5 +1,6 @@
 """Independent verdicts. Contract: contracts/cognition/verify.md"""
 
+import difflib
 import json
 
 from marrow.hands import sandbox
@@ -95,6 +96,31 @@ def _criteria(criteria):
                 evaluate = lambda artifact, operation=op, src=source, dest=destination, data=expected: (
                     _filesystem_effect(artifact, operation, src, dest, data)
                 )
+        elif kind == "filesystem_observation":
+            op = criterion.get("op")
+            if op not in {"read", "list", "grep", "diff"}:
+                raise ValueError("filesystem_observation op must be read, list, grep, or diff")
+            if op in {"read", "list"}:
+                path = criterion.get("path")
+                if not isinstance(path, str) or not path.strip():
+                    raise ValueError(f"filesystem_observation {op} requires a non-empty path")
+                operands = (path,)
+            elif op == "grep":
+                path = criterion.get("path")
+                pattern = criterion.get("pattern")
+                if not isinstance(path, str) or not path.strip() or not isinstance(pattern, str) or not pattern:
+                    raise ValueError("filesystem_observation grep requires path and non-empty pattern")
+                operands = (path, pattern)
+            else:
+                left = criterion.get("left")
+                right = criterion.get("right")
+                if (not isinstance(left, str) or not left.strip()
+                        or not isinstance(right, str) or not right.strip()):
+                    raise ValueError("filesystem_observation diff requires left and right paths")
+                operands = (left, right)
+            evaluate = lambda artifact, operation=op, values=operands: (
+                _filesystem_observation(artifact, operation, values)
+            )
         elif kind == "file_split":
             source = criterion.get("source")
             directory = criterion.get("directory")
@@ -229,6 +255,61 @@ def _filesystem_effect(artifact, op, path, destination=None, expected=None):
             and destination_path.read_bytes() == expected
         )
     except (OSError, TypeError, ValueError):
+        return False
+
+
+# Contract signature: _filesystem_observation(artifact, op, operands) -> bool
+def _filesystem_observation(artifact, op, operands):
+    """Rerun a sandbox observation and compare its exact reported result."""
+    if not isinstance(artifact, dict) or not isinstance(artifact.get("observed"), list):
+        return False
+    try:
+        path_keys = {"read": "path", "list": "path", "grep": "path"}
+        if op in path_keys:
+            target = sandbox.confine(operands[0])
+            matches = [item for item in artifact["observed"]
+                       if isinstance(item, dict) and item.get("op") == op
+                       and isinstance(item.get("path"), str)
+                       and sandbox.confine(item["path"]) == target]
+            if not matches:
+                return False
+            reported = matches[-1]
+            if op == "read":
+                text = target.read_text(encoding="utf-8")
+                return (target.is_file() and reported.get("effect") == "file read"
+                        and reported.get("text") == text
+                        and reported.get("bytes") == len(text.encode("utf-8")))
+            if op == "list":
+                if not target.is_dir():
+                    return False
+                entries = [
+                    {"name": item.name, "kind": "directory" if item.is_dir() else "file"}
+                    for item in target.iterdir()
+                ]
+                entries.sort(key=lambda item: (item["name"], item["kind"]))
+                return reported.get("effect") == "directory listed" and reported.get("entries") == entries
+            if not target.is_file():
+                return False
+            pattern = operands[1]
+            matches_expected = [
+                {"line": number, "text": line}
+                for number, line in enumerate(target.read_text(encoding="utf-8").splitlines(), 1)
+                if pattern in line
+            ]
+            return reported.get("effect") == "file searched" and reported.get("matches") == matches_expected
+
+        left_name, right_name = operands
+        matches = [item for item in artifact["observed"]
+                   if isinstance(item, dict) and item.get("op") == "diff"]
+        if len(matches) != 1:
+            return False
+        left_lines = sandbox.confine(left_name).read_text(encoding="utf-8").splitlines()
+        right_lines = sandbox.confine(right_name).read_text(encoding="utf-8").splitlines()
+        expected_diff = "\n".join(difflib.unified_diff(
+            left_lines, right_lines, fromfile=left_name, tofile=right_name, lineterm=""
+        ))
+        return matches[0].get("effect") == "files compared" and matches[0].get("diff") == expected_diff
+    except (OSError, UnicodeError, TypeError, ValueError):
         return False
 
 

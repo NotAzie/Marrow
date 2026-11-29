@@ -223,6 +223,18 @@ def run_tick(state):
                     "destination": args.get("destination"),
                     "expected": pre_action_move_bytes.get(index),
                 })
+            if (index == len(steps) - 1
+                    and step.get("op") in {"read", "list", "grep", "diff"}
+                    and results[index]["ok"]):
+                args = step.get("args", {})
+                observation = {key: args.get(key) for key in ("path", "pattern", "left", "right")
+                               if key in args}
+                criteria.append({
+                    "kind": "filesystem_observation",
+                    "name": f"{step['op']} observation matches current sandbox",
+                    "op": step["op"],
+                    **observation,
+                })
         verdict = verify.check(artifact, criteria)                    # 7 verify
 
         # 8 commit_or_rollback: committing is doing nothing, so the only work
