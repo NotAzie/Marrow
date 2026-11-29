@@ -109,19 +109,32 @@ def _fields(g):
 
 def _least_attempted_action(state):
     # Contract signature: _least_attempted_action(state) -> action
-    """Sample a seeded local action; lifecycle rest is handled outside a tick."""
+    """Choose a least-attempted feasible action, using seeded exploration ties."""
     available = list(_TICK_ACTIONS)
     from marrow.memory import semantic
     if not semantic.query(["intrinsic", "motivation", "continual", "learning", "open-ended", "active", "inference"], 100):
         available.remove("assert_belief")
     if not isinstance(state.self_model.get("source"), str):
         available.remove("contradict_belief")
+    skills = state.self_model.get("skills", {})
+    attempts = {action: _action_attempts(skills.get(action)) if isinstance(skills, dict) else 0
+                for action in available}
+    least = min(attempts.values())
+    candidates = [action for action in available if attempts[action] == least]
     rng = Rng(state.seed + state.tick)
-    if _audit_weight(state) <= 1.0:
-        return rng.choice(available)
-    weights = [_audit_weight(state) if action == "contradict_belief" else 1.0
-               for action in available]
-    return rng.weighted(available, weights)
+    audit_weight = _audit_weight(state)
+    weights = [audit_weight if action == "contradict_belief" else 1.0
+               for action in candidates]
+    return rng.weighted(candidates, weights)
+
+
+# Contract signature: _action_attempts(skill) -> attempts
+def _action_attempts(skill):
+    """Read a non-negative recorded operation count, treating invalid data as unseen."""
+    value = skill.get("attempts", 0) if isinstance(skill, dict) else 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
 
 
 def _audit_weight(state):

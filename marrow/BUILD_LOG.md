@@ -631,6 +631,18 @@ statement. Text and PDF fixtures pass; fabricated spans and source changes
 fail, with tick rollback leaving no residue. This validates provenance and
 span integrity, not whether the claims are true or complete. The full suite
 passes 328 tests in 943.013 seconds; compileall and `git diff --check` pass.
+
+## 2026-11-29 — Select under-attempted feasible actions from experience
+
+Replaced uniform action sampling with seeded selection among feasible actions
+having the fewest recorded attempts. This uses durable per-operation
+experience, filters belief actions without evidence, and lets the existing
+memory-review weight break ties without overriding the least-exposed tier.
+Acceptance tests first failed because the old selector chose actions with more
+attempts and ignored feasibility during ties; they now verify least-attempt
+selection and deterministic ties. All 11 behavior gates pass, and the full
+suite passes 330 tests in 870.693 seconds. Compileall and `git diff --check`
+pass. This adds exposure-based action selection, not learned procedural skill.
 The first post-change scorecard check also caught a required evidence phrase
 that had been paraphrased; the catalog now preserves `file splits against
 pre-action source bytes` exactly.
