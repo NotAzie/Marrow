@@ -5,7 +5,7 @@ import os
 
 from marrow.body import watchdog
 from marrow.body import budget
-from marrow.cognition import critic, goals, plan, verify
+from marrow.cognition import critic, goals, plan, verify, world_model
 from marrow.core import clock, drives
 from marrow.core.state import State
 from marrow.hands import checkpoint, exec as hands_exec, rollback
@@ -88,7 +88,12 @@ def run_tick(state):
         _check_timeout(started, "dry_run")
 
         results = []                                                  # 5 act
+        world_transitions = []
         for index, step in enumerate(steps):
+            try:
+                before_world = world_model.capture(step)
+            except PermissionError:
+                before_world = {"capture": "outside_sandbox"}
             result = hands_exec.run(step, state)
             if result["checkpoint_id"] is not None:
                 if result["ok"] or index < 3:
@@ -98,6 +103,21 @@ def run_tick(state):
                     # that action alone is rolled back so unreachable sources
                     # do not prevent the organism from continuing its cycle.
                     rollback.undo(result["checkpoint_id"])
+            try:
+                after_world = world_model.capture(step)
+            except PermissionError:
+                after_world = {"capture": "outside_sandbox"}
+            world_transitions.append(
+                world_model.observe(
+                    before_world,
+                    step,
+                    after_world,
+                    {
+                        "effect": result["observed"].get("effect", "action failed"),
+                        "ok": result["ok"],
+                    },
+                )
+            )
             results.append(result)
         _check_timeout(started, "act")
 
@@ -172,6 +192,7 @@ def run_tick(state):
                     "steps": len(steps),
                     "effects": [result["observed"].get("effect") for result in results],
                     "outcomes": outcomes,
+                    "world_transitions": world_transitions,
                     "committed": committed,
                     "verdict": verdict.reason,
                     "claims": [{

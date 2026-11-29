@@ -491,3 +491,19 @@ separate deterministic affect label is only logged. Added a regression test
 for this distinction so the scorecard does not collapse functional affect
 into either “no emotion-like machinery” or an unsupported claim of felt
 emotion.
+
+## 2026-11-29 — First empirical world-model layer
+
+Added a contracted one-step model over confined filesystem snapshots. Tick
+episodes now store before/action/after transitions; exact state/action matches
+yield observed outcome frequencies, empirical entropy, and replayable
+successors. Dry-run surfaces that evidence and uses a modal effect only after
+three matching examples. Unknown pairs remain unknown. Capture hashes files in
+chunks and stores at most 128 sorted directory names. Added acceptance tests
+before implementation, including live-tick persistence and bounded capture.
+Focused cognition/conformance checks pass, and an isolated 10-tick run records
+41 transitions. No long soak was run for this change. This is a narrow
+empirical transition table, not a general or multi-step world model. A follow-
+up acceptance test forced snapshot refusal; the tick now records an explicit
+inaccessible-path marker and continues to the executor's own refusal result.
+The full suite after that edge-case fix passes 301 tests in 703 seconds.

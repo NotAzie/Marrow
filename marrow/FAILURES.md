@@ -520,3 +520,13 @@ files now review up to 20 actual tick episodes, cite their ids, report
 prediction/observation matches and failed executions, and state that these
 counts do not establish task value or world truth. A regression test feeds
 matching, mismatching, and failed outcomes and checks the report against each.
+
+## 58. World-model capture initially rejected a refusal before dry-run could report it
+
+The path-confinement test correctly raised `PermissionError` for an escape,
+but `plan.dry_run` called capture before recording its existing refusal
+prediction and therefore raised instead of returning a rejected plan trace.
+**Cause:** the model snapshot path had been integrated without handling the
+sandbox's expected refusal boundary. **Change:** dry-run now reports unknown
+world-model prediction/simulation for paths it cannot inspect while retaining
+the executor's explicit refusal effect; the regression test passes.
