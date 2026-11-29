@@ -531,6 +531,28 @@ class TestVerify(unittest.TestCase):
         self.assertTrue(accepted.pass_)
         self.assertFalse(rejected.pass_)
 
+    def test_file_content_criterion_requires_matching_report_and_exact_sandbox_bytes(self):
+        import os
+        from unittest import mock
+        from marrow.cognition.verify import check
+
+        artifact = {"observed": [{"op": "write", "path": "result.txt", "effect": "file created"}]}
+        criteria = [{"kind": "file_content", "name": "write content matches", "op": "write",
+                     "path": "result.txt", "expected": b"approved\n"}]
+        with support.temp_dir() as root:
+            target = root / "result.txt"
+            target.write_text("approved\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}):
+                accepted = check(artifact, criteria)
+                target.write_text("tampered\n", encoding="utf-8")
+                rejected_bytes = check(artifact, criteria)
+                target.write_text("approved\n", encoding="utf-8")
+                rejected_report = check({"observed": [{"op": "append", "path": "result.txt",
+                                                          "effect": "file appended"}]}, criteria)
+        self.assertTrue(accepted.pass_)
+        self.assertFalse(rejected_bytes.pass_)
+        self.assertFalse(rejected_report.pass_)
+
     def test_sourced_research_criterion_requires_resolved_claim_provenance(self):
         from marrow.cognition import verify
 

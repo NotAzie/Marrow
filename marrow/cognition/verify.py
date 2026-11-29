@@ -62,6 +62,17 @@ def _criteria(criteria):
             if not isinstance(expected, str):
                 raise ValueError("file_equals criterion expected must be a string")
             evaluate = lambda artifact, expected=expected: _file_equals(artifact, expected)
+        elif kind == "file_content":
+            op = criterion.get("op")
+            path = criterion.get("path")
+            expected = criterion.get("expected")
+            if op not in {"write", "compose_file", "append"}:
+                raise ValueError("file_content op must be write, compose_file, or append")
+            if not isinstance(path, str) or not path.strip() or not isinstance(expected, bytes):
+                raise ValueError("file_content requires a non-empty path and expected bytes")
+            evaluate = lambda artifact, operation=op, target=path, data=expected: (
+                _file_content(artifact, operation, target, data)
+            )
         elif kind == "file_split":
             source = criterion.get("source")
             directory = criterion.get("directory")
@@ -136,6 +147,33 @@ def _file_equals(path, expected):
     if not target.is_file():
         return False
     return target.read_text(encoding="utf-8") == expected
+
+
+# Contract signature: _file_content(artifact, op, path, expected) -> bool
+def _file_content(artifact, op, path, expected):
+    """Match a reported file operation to exact post-action sandbox bytes."""
+    if not isinstance(artifact, dict) or not isinstance(artifact.get("observed"), list):
+        return False
+    matches = [item for item in artifact["observed"]
+               if isinstance(item, dict) and item.get("op") == op
+               and isinstance(item.get("path"), str)
+               and sandbox.confine(item["path"]) == sandbox.confine(path)]
+    if len(matches) != 1:
+        return False
+    reported = matches[0]
+    try:
+        target = sandbox.confine(path)
+        if sandbox.confine(reported["path"]) != target or not target.is_file():
+            return False
+        if op == "append" and reported.get("effect") != "file appended":
+            return False
+        if op in {"write", "compose_file"} and reported.get("effect") not in {
+            "file created", "file updated", "file unchanged"
+        }:
+            return False
+        return target.read_bytes() == expected
+    except (OSError, TypeError, ValueError):
+        return False
 
 
 # Contract signature: _file_split(artifact, source, directory, source_before, lines_per_file) -> bool

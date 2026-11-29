@@ -578,3 +578,16 @@ passes 316 tests.
 test made the split-corruption test raise `NameError`. Restored the local
 `Path` import and reran both split rollback acceptance tests successfully;
 this did not affect implementation behavior.
+
+## 2026-11-29 — File-content criterion rejected intentional intermediate writes
+
+**Error:** The first full suite after adding content verification had 13
+failures and 8 errors. A file written during plan preparation could be
+intentionally overwritten or deleted by the final action before verification.
+**Cause:** The first implementation attached a final-state predicate to every
+successful write-like step and matched only by operation, so it treated an
+intermediate artifact as the final outcome.
+**Prevention:** Restrict the criterion to the final file-producing plan step
+and match both operation and exact path. Write, append, delete-preparation,
+curiosity, lifecycle, and behavior checks pass; the full suite passes 319 tests
+in 908.313 seconds.

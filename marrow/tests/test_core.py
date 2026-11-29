@@ -219,6 +219,48 @@ class TestTick(unittest.TestCase):
                  mock.patch("marrow.cognition.verify.check", side_effect=inspect_check):
                 run_tick(support.make_state(seed=23))
 
+    def test_changed_write_output_after_execution_rolls_back_tick(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.hands import exec as hands_exec
+        from marrow.hands import sandbox
+
+        with support.temp_dir() as root, support.isolated_store():
+            original = hands_exec.run
+
+            def corrupt_after_write(step, state):
+                result = original(step, state)
+                if step["op"] == "write" and result["ok"] and step["args"]["path"].startswith("workbench/"):
+                    sandbox.confine(step["args"]["path"]).write_text("tampered", encoding="utf-8")
+                return result
+
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="write"), \
+                 mock.patch("marrow.core.tick.hands_exec.run", side_effect=corrupt_after_write):
+                with self.assertRaisesRegex(RuntimeError, "write content matches actual sandbox bytes"):
+                    run_tick(support.make_state(seed=43))
+            self.assertEqual(list(root.iterdir()), [], "failed write verification must roll back the tick")
+
+    def test_changed_append_output_after_execution_rolls_back_tick(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.hands import exec as hands_exec
+        from marrow.hands import sandbox
+
+        with support.temp_dir() as root, support.isolated_store():
+            original = hands_exec.run
+
+            def corrupt_after_append(step, state):
+                result = original(step, state)
+                if step["op"] == "append" and result["ok"]:
+                    sandbox.confine(step["args"]["path"]).write_text("tampered", encoding="utf-8")
+                return result
+
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="append"), \
+                 mock.patch("marrow.core.tick.hands_exec.run", side_effect=corrupt_after_append):
+                with self.assertRaisesRegex(RuntimeError, "append content matches actual sandbox bytes"):
+                    run_tick(support.make_state(seed=47))
+            self.assertEqual(list(root.iterdir()), [], "failed append verification must roll back the tick")
+
     def test_run_test_verification_detects_changed_files_and_rolls_back_tick(self):
         from pathlib import Path
         from unittest import mock
