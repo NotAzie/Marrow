@@ -91,6 +91,7 @@ def run_tick(state):
         results = []                                                  # 5 act
         world_transitions = []
         pre_action_sources = {}
+        pre_action_file_bytes = {}
         for index, step in enumerate(steps):
             if step.get("op") == "split_file":
                 try:
@@ -98,6 +99,12 @@ def run_tick(state):
                     pre_action_sources[index] = source_path.read_text(encoding="utf-8")
                 except (OSError, UnicodeError, TypeError, ValueError):
                     pre_action_sources[index] = None
+            if step.get("op") == "append":
+                try:
+                    append_path = sandbox.confine(step.get("args", {}).get("path"))
+                    pre_action_file_bytes[index] = append_path.read_bytes() if append_path.is_file() else b""
+                except (OSError, TypeError, ValueError):
+                    pre_action_file_bytes[index] = None
             try:
                 before_world = world_model.capture(step)
             except PermissionError:
@@ -167,6 +174,24 @@ def run_tick(state):
                     "name": "run_test checks match actual files",
                     "checks": checks,
                 })
+            elif (index == len(steps) - 1
+                  and step.get("op") in {"write", "compose_file", "append"}
+                  and results[index]["ok"]):
+                args = step.get("args", {})
+                text = args.get("text")
+                if isinstance(text, str):
+                    expected = text.encode("utf-8")
+                    if step["op"] == "append":
+                        before = pre_action_file_bytes.get(index)
+                        expected = None if before is None else before + expected
+                    if expected is not None:
+                        criteria.append({
+                            "kind": "file_content",
+                            "name": f"{step['op']} content matches actual sandbox bytes",
+                            "op": step["op"],
+                            "path": args.get("path"),
+                            "expected": expected,
+                        })
         verdict = verify.check(artifact, criteria)                    # 7 verify
 
         # 8 commit_or_rollback: committing is doing nothing, so the only work

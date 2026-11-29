@@ -584,3 +584,16 @@ failed because the verifier did not support the criterion, tick did not pass
 it, and a changed file committed. They now pass and prove rollback has zero
 workspace residue. The full suite passes 316 tests in 702.592 seconds;
 compileall and `git diff --check` pass. Capability and state docs regenerated.
+
+## 2026-11-29 — Verify final file-producing action bytes
+
+Added `file_content` criteria for the final `write`, `compose_file`, or
+`append` action in a tick. Expected bytes are detached from the action request;
+append additionally includes the exact pre-action bytes. The verifier checks
+the matching reported op and path, then independently rereads the sandbox
+file. Acceptance tests first exposed three gaps: no predicate support, no tick
+criterion, and no rollback when output changed after execution. An initial
+full run also exposed that applying the predicate to preparatory writes breaks
+plans whose later action changes or deletes that file. Criteria now cover only
+the final file-producing action and match its exact path. The full suite passes
+319 tests in 908.313 seconds; compileall and `git diff --check` pass.
