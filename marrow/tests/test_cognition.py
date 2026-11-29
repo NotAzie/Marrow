@@ -456,6 +456,57 @@ class TestVerify(unittest.TestCase):
         self.assertFalse(verdict.pass_)
         self.assertIn("PermissionError", verdict.reason)
 
+    def test_file_split_task_criterion_checks_every_output_against_the_source(self):
+        import os
+        from unittest import mock
+        from marrow.cognition.verify import check
+
+        source_text = "one\ntwo\nthree\nfour\nfive\n"
+        artifact = {
+            "observed": [{"op": "split_file", "path": "input.txt",
+                          "files": ["parts/part-0001.txt", "parts/part-0002.txt",
+                                    "parts/part-0003.txt"]}],
+        }
+        criterion = [{
+            "kind": "file_split", "name": "split preserves ordered source lines",
+            "source": "input.txt", "directory": "parts", "source_before": source_text,
+            "lines_per_file": 2,
+        }]
+        with support.temp_dir() as root:
+            (root / "input.txt").write_text(source_text, encoding="utf-8")
+            (root / "parts").mkdir()
+            (root / "parts" / "part-0001.txt").write_text("one\ntwo\n", encoding="utf-8")
+            (root / "parts" / "part-0002.txt").write_text("three\nfour\n", encoding="utf-8")
+            (root / "parts" / "part-0003.txt").write_text("five\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}):
+                accepted = check(artifact, criterion)
+                (root / "parts" / "part-0002.txt").write_text("corrupt\n", encoding="utf-8")
+                rejected = check(artifact, criterion)
+                (root / "parts" / "part-0002.txt").write_text("three\nfour\n", encoding="utf-8")
+                (root / "parts" / "extra.txt").write_text("unaccounted\n", encoding="utf-8")
+                rejected_extra = check(artifact, criterion)
+        self.assertTrue(accepted.pass_)
+        self.assertFalse(rejected.pass_)
+        self.assertFalse(rejected_extra.pass_)
+
+    def test_file_split_criterion_rejects_paths_outside_the_sandbox(self):
+        import os
+        from unittest import mock
+        from marrow.cognition.verify import check
+
+        with support.temp_dir() as root, support.temp_dir() as outside:
+            source = outside / "input.txt"
+            source.write_text("line\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}):
+                verdict = check(
+                    {"observed": [{"op": "split_file", "path": str(source), "files": []}]},
+                    [{"kind": "file_split", "name": "confined split",
+                      "source": str(source), "directory": "parts",
+                      "source_before": "line\n", "lines_per_file": 1}],
+                )
+        self.assertFalse(verdict.pass_)
+        self.assertIn("PermissionError", verdict.reason)
+
     def test_sourced_research_criterion_requires_resolved_claim_provenance(self):
         from marrow.cognition import verify
 

@@ -62,6 +62,20 @@ def _criteria(criteria):
             if not isinstance(expected, str):
                 raise ValueError("file_equals criterion expected must be a string")
             evaluate = lambda artifact, expected=expected: _file_equals(artifact, expected)
+        elif kind == "file_split":
+            source = criterion.get("source")
+            directory = criterion.get("directory")
+            source_before = criterion.get("source_before")
+            lines_per_file = criterion.get("lines_per_file")
+            if (not isinstance(source, str) or not source.strip()
+                    or not isinstance(directory, str) or not directory.strip()
+                    or not isinstance(source_before, str)
+                    or isinstance(lines_per_file, bool)
+                    or not isinstance(lines_per_file, int) or lines_per_file < 1):
+                raise ValueError("file_split requires source, directory, source_before, and lines_per_file >= 1")
+            evaluate = lambda artifact, src=source, dest=directory, before=source_before, size=lines_per_file: (
+                _file_split(artifact, src, dest, before, size)
+            )
         elif kind == "sourced_research":
             stored = criterion.get("stored_claims")
             conflicts = criterion.get("verified_conflicts")
@@ -104,6 +118,47 @@ def _file_equals(path, expected):
     if not target.is_file():
         return False
     return target.read_text(encoding="utf-8") == expected
+
+
+# Contract signature: _file_split(artifact, source, directory, source_before, lines_per_file) -> bool
+def _file_split(artifact, source, directory, source_before, lines_per_file):
+    """Verify a split result against source bytes captured before the action."""
+    if not isinstance(artifact, dict) or not isinstance(artifact.get("observed"), list):
+        return False
+    source_path = sandbox.confine(source)
+    output_dir = sandbox.confine(directory)
+    if not source_path.is_file() or not output_dir.is_dir():
+        return False
+    if source_path.read_text(encoding="utf-8") != source_before:
+        return False
+
+    source_lines = source_before.splitlines(keepends=True)
+    expected_names = [f"part-{index // lines_per_file + 1:04d}.txt"
+                      for index in range(0, len(source_lines), lines_per_file)]
+    expected_paths = [sandbox.confine(str(output_dir / name)) for name in expected_names]
+    matches = [item for item in artifact["observed"]
+               if isinstance(item, dict) and item.get("op") == "split_file"]
+    if len(matches) != 1:
+        return False
+    result = matches[0]
+    if sandbox.confine(result.get("path")) != source_path:
+        return False
+    reported = result.get("files")
+    if not isinstance(reported, list):
+        return False
+    reported_paths = [sandbox.confine(path) for path in reported]
+    if reported_paths != expected_paths:
+        return False
+    entries = sorted(output_dir.iterdir(), key=lambda path: path.name)
+    if [entry.name for entry in entries] != expected_names:
+        return False
+    for index, path in enumerate(expected_paths):
+        if not path.is_file():
+            return False
+        expected_text = "".join(source_lines[index * lines_per_file:(index + 1) * lines_per_file])
+        if path.read_text(encoding="utf-8") != expected_text:
+            return False
+    return True
 
 
 # Contract signature: _sourced_research(report, stored_claims, verified_conflicts) -> bool

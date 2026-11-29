@@ -549,3 +549,26 @@ or claim truth. Focused memory, cognition, research, lifecycle, conformance,
 and capability checks pass (32 tests). The full suite passes 308 tests in 690
 seconds; compileall and `git diff --check` pass. The autonomous tick still
 does not provide meaningful externally grounded task specifications.
+
+## 2026-11-29 — Verify filesystem task semantics in the tick
+
+Added a task-specific verifier for `split_file`: it compares the pre-action
+source text with every output part, checks order and partition boundaries,
+rejects extra/missing files, confirms the source stayed unchanged, and confines
+all paths to the sandbox. `core/tick.py` captures source bytes immediately
+before a successful split action and supplies only the operation result plus
+criteria to the verifier. A failed criterion triggers the existing whole-tick
+rollback. Acceptance tests first failed because the tick used only generic
+artifact criteria; they now pass for correct output, reject corruption and
+sandbox escape, and prove a corrupt result leaves no tick files behind. This
+closes verification for one deterministic operation, not general task meaning.
+Focused verification, rollback, and conformance checks pass. The first full
+run had one scorecard wording assertion failure; after restoring the exact
+stated limit, the full suite passes 312 tests in 745 seconds. Compileall and
+`git diff --check` pass. Most tick actions still lack external task contracts.
+
+The first full run for this change completed with 311/312 tests passing; its
+only failure was the scorecard boundary phrase asserted by
+`test_task_verification_is_emerging_and_limits_its_claim`. The wording is
+restored and focused scorecard, verifier, and rollback tests pass. The full
+rerun passes 312 tests in 745 seconds.

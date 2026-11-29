@@ -58,6 +58,7 @@ class TestCapabilityScorecard(unittest.TestCase):
 
         entry = next(row for row in scorecard() if row["name"] == "Task-specific verification")
         self.assertEqual(entry["status"], "Emerging")
+        self.assertIn("file splits against pre-action source bytes", entry["evidence"])
         self.assertIn("fact-id and counterevidence snapshots", entry["evidence"])
         self.assertIn("externally grounded task specifications", entry["limit"])
 
