@@ -58,5 +58,5 @@ The behavior and soak procedures are documented in [MARROW's manifest](marrow/MA
 ## Project status
 
 The current implementation and recorded verification results are in
-[STATUS.md](marrow/STATUS.md). This repository has no license file yet; no
-license is granted by this README.
+[STATUS.md](marrow/STATUS.md). This repository is distributed under the MIT
+License; see [LICENSE](LICENSE).
