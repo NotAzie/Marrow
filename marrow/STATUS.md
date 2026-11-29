@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-29 (Asia/Kolkata). All 36 implementation modules are DONE.
-The full suite passes 291 tests; compileall and `git diff --check` pass.
+The full suite passes 292 tests; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -27,9 +27,9 @@ but no new long soak yet.
 
 Latest verification:
 
-- [x] Full suite after outcome-grounded composition change: 291 tests pass.
+- [x] Full suite after outcome-grounded composition and functional-affect scorecard changes: 292 tests pass.
 - [x] Live seed-7 session resumed through tick 50; generated workbench reviews cite observed episode ids, exact prediction/observation counts, failures, and metric limits. This validates artifact generation, not usefulness or external-world understanding.
-- [x] Evidence-linked scorecard covers 26 cognitive capabilities with explicit evidence and limits; qualia, phenomenal consciousness, and sentience remain `Unknown`.
+- [x] Evidence-linked scorecard covers 28 cognitive capabilities with explicit evidence and limits; functional affect is `Emerging`, while subjective emotion, qualia, phenomenal consciousness, and sentience remain `Unknown`.
 - [x] Generated `docs/STATE.md` includes the capability evidence table.
 - [x] Full suite after scorecard integration: 290 tests pass.
 - [x] Full tree imports clean; compileall passes. Stdlib-only except lazy

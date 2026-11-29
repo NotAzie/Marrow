@@ -481,3 +481,13 @@ test with matching, mismatching, and failed outcomes. Updated the README to
 describe MARROW as a persistent autonomous cognitive system without claiming
 subjective experience. Ran a real ten-tick session and regenerated the state
 document; this exposed the generic composition defect before it was fixed.
+
+## 2026-11-29 — Separate functional affect from felt emotion
+
+Expanded the capability scorecard to classify drive-linked action bias as
+Emerging functional affect and subjective emotion as Unknown. The drive vector
+feeds goal generation, goal selection, rest, and research triggers; the
+separate deterministic affect label is only logged. Added a regression test
+for this distinction so the scorecard does not collapse functional affect
+into either “no emotion-like machinery” or an unsupported claim of felt
+emotion.

@@ -69,6 +69,7 @@ One line each: the choice, the alternative rejected, and why. Append-only.
 ## Hardening — 2026-11-28
 
 - Cognitive capability claims are recorded in an evidence-linked scorecard with explicit limits; consciousness-related claims remain Unknown — rejected declaring internal experience from first-person language or successful behavior because neither establishes subjective experience.
+- Drive-linked action bias is classified as emerging functional affect, while subjective emotion remains Unknown — rejected both reducing affect to its label and claiming felt emotion from control-state dynamics alone.
 
 - The sandbox exposes the complete required action vocabulary through one checkpointed executor and a fixed internal shell command set — rejected arbitrary subprocess execution because shell text can escape the path-confined interface.
 - Goal selection uses measured signed success-rate change times reversibility over cost, deficit tie-break, and an eight-tick novelty deadline — rejected round-robin because it ignores learning yield.
