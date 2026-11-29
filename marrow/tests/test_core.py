@@ -261,6 +261,73 @@ class TestTick(unittest.TestCase):
                     run_tick(support.make_state(seed=47))
             self.assertEqual(list(root.iterdir()), [], "failed append verification must roll back the tick")
 
+    def test_deleted_path_recreated_before_verification_rolls_back_tick(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.hands import exec as hands_exec
+        from marrow.hands import sandbox
+
+        with support.temp_dir() as root, support.isolated_store():
+            original = hands_exec.run
+
+            def recreate_after_delete(step, state):
+                result = original(step, state)
+                if step["op"] == "delete" and result["ok"]:
+                    sandbox.confine(step["args"]["path"]).write_text("residual", encoding="utf-8")
+                return result
+
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="delete"), \
+                 mock.patch("marrow.core.tick.hands_exec.run", side_effect=recreate_after_delete):
+                with self.assertRaisesRegex(RuntimeError, "delete outcome matches actual sandbox state"):
+                    run_tick(support.make_state(seed=53))
+            self.assertEqual(list(root.iterdir()), [], "failed delete verification must roll back the tick")
+
+    def test_moved_file_corrupted_before_verification_rolls_back_tick(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.hands import exec as hands_exec
+        from marrow.hands import sandbox
+
+        with support.temp_dir() as root, support.isolated_store():
+            original = hands_exec.run
+
+            def corrupt_after_move(step, state):
+                result = original(step, state)
+                if step["op"] == "move" and result["ok"]:
+                    sandbox.confine(step["args"]["destination"]).write_bytes(b"corrupted")
+                return result
+
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="move"), \
+                 mock.patch("marrow.core.tick.hands_exec.run", side_effect=corrupt_after_move):
+                with self.assertRaisesRegex(RuntimeError, "move outcome matches actual sandbox state"):
+                    run_tick(support.make_state(seed=59))
+            self.assertEqual(list(root.iterdir()), [], "failed move verification must roll back the tick")
+
+    def test_created_directory_removed_before_verification_rolls_back_tick(self):
+        import shutil
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.hands import exec as hands_exec
+        from marrow.hands import sandbox
+
+        with support.temp_dir() as root, support.isolated_store():
+            original = hands_exec.run
+            calls = {"count": 0, "directory": None}
+
+            def remove_after_mkdir(step, state):
+                result = original(step, state)
+                calls["count"] += 1
+                if step["op"] == "mkdir" and result["ok"]:
+                    calls["directory"] = step["args"]["path"]
+                if calls["count"] == 4 and calls["directory"]:
+                    shutil.rmtree(sandbox.confine(calls["directory"]))
+                return result
+
+            with mock.patch("marrow.core.tick.hands_exec.run", side_effect=remove_after_mkdir):
+                with self.assertRaisesRegex(RuntimeError, "mkdir outcome matches actual sandbox state"):
+                    run_tick(support.make_state(seed=61))
+            self.assertEqual(list(root.iterdir()), [], "failed mkdir verification must roll back the tick")
+
     def test_run_test_verification_detects_changed_files_and_rolls_back_tick(self):
         from pathlib import Path
         from unittest import mock

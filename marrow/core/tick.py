@@ -92,6 +92,7 @@ def run_tick(state):
         world_transitions = []
         pre_action_sources = {}
         pre_action_file_bytes = {}
+        pre_action_move_bytes = {}
         for index, step in enumerate(steps):
             if step.get("op") == "split_file":
                 try:
@@ -105,6 +106,12 @@ def run_tick(state):
                     pre_action_file_bytes[index] = append_path.read_bytes() if append_path.is_file() else b""
                 except (OSError, TypeError, ValueError):
                     pre_action_file_bytes[index] = None
+            if step.get("op") == "move":
+                try:
+                    move_source = sandbox.confine(step.get("args", {}).get("source"))
+                    pre_action_move_bytes[index] = move_source.read_bytes()
+                except (OSError, TypeError, ValueError):
+                    pre_action_move_bytes[index] = None
             try:
                 before_world = world_model.capture(step)
             except PermissionError:
@@ -192,6 +199,30 @@ def run_tick(state):
                             "path": args.get("path"),
                             "expected": expected,
                         })
+            if step.get("op") == "mkdir" and results[index]["ok"]:
+                criteria.append({
+                    "kind": "filesystem_effect",
+                    "name": "mkdir outcome matches actual sandbox state",
+                    "op": "mkdir",
+                    "path": step.get("args", {}).get("path"),
+                })
+            elif index == len(steps) - 1 and step.get("op") == "delete" and results[index]["ok"]:
+                criteria.append({
+                    "kind": "filesystem_effect",
+                    "name": "delete outcome matches actual sandbox state",
+                    "op": "delete",
+                    "path": step.get("args", {}).get("path"),
+                })
+            elif index == len(steps) - 1 and step.get("op") == "move" and results[index]["ok"]:
+                args = step.get("args", {})
+                criteria.append({
+                    "kind": "filesystem_effect",
+                    "name": "move outcome matches actual sandbox state",
+                    "op": "move",
+                    "source": args.get("source"),
+                    "destination": args.get("destination"),
+                    "expected": pre_action_move_bytes.get(index),
+                })
         verdict = verify.check(artifact, criteria)                    # 7 verify
 
         # 8 commit_or_rollback: committing is doing nothing, so the only work

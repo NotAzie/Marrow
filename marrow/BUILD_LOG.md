@@ -597,3 +597,18 @@ full run also exposed that applying the predicate to preparatory writes breaks
 plans whose later action changes or deletes that file. Criteria now cover only
 the final file-producing action and match its exact path. The full suite passes
 319 tests in 908.313 seconds; compileall and `git diff --check` pass.
+
+## 2026-11-29 — Verify deletion, move, and directory outcomes
+
+Added `filesystem_effect` criteria. Delete must leave its reported path absent;
+move must leave the source absent and destination bytes equal to the detached
+pre-action source snapshot; mkdir must leave its reported directory present.
+The tick supplies these criteria for successful planned operations. Acceptance
+tests first failed because no such predicate or tick criteria existed, then
+passed for valid states and rejected recreated files, corrupted moved bytes,
+and removed directories, each with zero-residue rollback. Core, cognition, and
+lifecycle suites pass 113 tests; the full suite passes 323 tests in 827.628
+seconds. Compileall and `git diff --check` pass.
+The first post-change scorecard check also caught a required evidence phrase
+that had been paraphrased; the catalog now preserves `file splits against
+pre-action source bytes` exactly.

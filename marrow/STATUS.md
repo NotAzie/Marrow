@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-29 (Asia/Kolkata). All 37 implementation modules are DONE.
-The full suite passes 319 tests in 908.313 seconds; compileall and `git diff --check` pass.
+The full suite passes 323 tests in 827.628 seconds; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -29,6 +29,8 @@ generalize or simulate multi-step futures.
 
 Latest verification:
 
+- [x] Full suite after independent delete/move/mkdir outcome checks: 323 tests pass in 827.628 seconds; compileall and `git diff --check` pass.
+- [x] Delete, move, and mkdir results are rechecked against the final sandbox; recreated deleted files, altered move destinations, and removed directories trigger zero-residue tick rollback.
 - [x] Full suite after final-action file-content verification: 319 tests pass in 908.313 seconds; compileall and `git diff --check` pass.
 - [x] Final `write`, `compose_file`, and `append` operations are independently checked against expected bytes; mutation after execution triggers tick rollback with zero workspace residue.
 - [x] Full suite after independent `run_test` re-execution and verifier-input isolation: 316 tests pass in 702.592 seconds; compileall and `git diff --check` pass.
