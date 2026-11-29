@@ -48,6 +48,19 @@ class TestEpisodic(unittest.TestCase):
 
 
 class TestSemantic(unittest.TestCase):
+    def test_get_returns_the_exact_persisted_fact_and_none_for_unknown_id(self):
+        from marrow.memory import semantic
+        with support.isolated_store():
+            fact_id = semantic.write(
+                support.make_fact("A source-linked fact."), support.SOURCE_ARXIV
+            )
+            self.assertEqual(semantic.get(fact_id)["source"], support.SOURCE_ARXIV)
+            self.assertEqual(semantic.get(fact_id)["statement"], "A source-linked fact.")
+            self.assertIsNone(semantic.get("fact-missing"))
+            for bad_id in (None, "", 1):
+                with self.subTest(fact_id=bad_id), self.assertRaises(ValueError):
+                    semantic.get(bad_id)
+
     def test_contains_checks_exact_statements(self):
         from marrow.memory import semantic
         with support.isolated_store():

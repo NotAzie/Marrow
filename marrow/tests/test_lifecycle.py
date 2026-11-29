@@ -49,7 +49,11 @@ class TestLifecycle(unittest.TestCase):
             "claims": [{"id": "fact-1", "statement": "A claim.", "source": "2611.13113v1"}],
             "conflict_records": [], "error": None, "episode_id": "ep-new",
         }
+        from marrow.memory import semantic
         with support.isolated_store():
+            report["claims"][0]["id"] = semantic.write(
+                {"statement": "A claim.", "confidence": 0.5}, "2611.13113v1"
+            )
             with mock.patch("marrow.research.explore.read", return_value=report) as read:
                 lifecycle.rest(state)
             self.assertIn("2611.22854v1", read.call_args.args[3])
@@ -85,6 +89,7 @@ class TestLifecycle(unittest.TestCase):
         from unittest import mock
         from marrow.body import lifecycle
         from marrow.core.state import State
+        from marrow.memory import semantic
 
         state = State(
             drives={"curiosity": 0.1, "research": 0.8, "energy": 0.4, "safety": 0.2},
@@ -99,10 +104,19 @@ class TestLifecycle(unittest.TestCase):
             "source": "2401.01234", "claims_seen": 2, "beliefs_added": 1,
             "conflicts": 1,
             "claims": [{"id": "fact-1", "statement": "A claim.", "source": "2401.01234"}],
-            "conflict_records": [{"statement": "Another claim.", "sources": ["user:prior"]}],
+            "conflict_records": [{
+                "statement": "Marrow is a conformance fixture.", "sources": ["user:prior"]
+            }],
             "error": None, "episode_id": "ep-research",
         }
         with support.isolated_store():
+            research_report["claims"][0]["id"] = semantic.write(
+                {"statement": "A claim.", "confidence": 0.5}, "2401.01234"
+            )
+            semantic.write(
+                {"statement": "Marrow is not a conformance fixture.", "confidence": 0.7},
+                "user:prior",
+            )
             with mock.patch("marrow.research.explore.read", return_value=research_report) as read:
                 result = lifecycle.rest(state)
             self.assertEqual(result["research"]["task_verification"]["pass"], True)
