@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-29 (Asia/Kolkata). All 37 implementation modules are DONE.
-The full suite passes 301 tests; compileall and `git diff --check` pass.
+The full suite passes 304 tests; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -29,6 +29,9 @@ generalize or simulate multi-step futures.
 
 Latest verification:
 
+- [x] Full suite after task-specific file verification: 304 tests pass in 588 seconds; compileall and `git diff --check` pass.
+- [x] Verifier independently rereads sandboxed file artifacts and checks exact UTF-8 acceptance content; mismatch and sandbox escape tests pass.
+- [ ] P0 remains incomplete: autonomous goals do not yet carry externally grounded task specifications, and the tick does not yet use task-specific criteria.
 - [x] Full suite after empirical world-model integration and refused-capture handling: 301 tests pass in 703 seconds; compileall and `git diff --check` pass.
 - [x] Isolated live seed-7 run completed 10 ticks and recorded 41 before/action/after filesystem transitions in episodic memory.
 - [x] World-model acceptance tests pass: unknown transitions stay unknown, exact-support distributions expose sample counts and entropy, and simulation replays only observed successors.

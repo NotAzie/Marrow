@@ -414,6 +414,48 @@ class TestPlan(unittest.TestCase):
 
 
 class TestVerify(unittest.TestCase):
+    def test_task_file_criterion_checks_actual_contents_not_artifact_shape(self):
+        import os
+        from unittest import mock
+
+        from marrow.cognition.verify import check
+
+        criteria = [{
+            "kind": "file_equals",
+            "name": "task output matches its acceptance text",
+            "expected": "independently accepted result\n",
+        }]
+        with support.temp_dir() as root:
+            target = root / "result.txt"
+            target.write_text("wrong but present\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}):
+                rejected = check("result.txt", criteria)
+                target.write_text("independently accepted result\n", encoding="utf-8")
+                accepted = check("result.txt", criteria)
+
+        self.assertFalse(rejected.pass_)
+        self.assertIn("task output matches its acceptance text", rejected.reason)
+        self.assertTrue(accepted.pass_)
+
+    def test_task_file_criterion_refuses_paths_outside_the_sandbox(self):
+        import os
+        from unittest import mock
+
+        from marrow.cognition.verify import check
+
+        with support.temp_dir() as root, support.temp_dir() as outside:
+            secret = outside / "result.txt"
+            secret.write_text("accepted", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}):
+                verdict = check(str(secret), [{
+                    "kind": "file_equals",
+                    "name": "confined task output",
+                    "expected": "accepted",
+                }])
+
+        self.assertFalse(verdict.pass_)
+        self.assertIn("PermissionError", verdict.reason)
+
     def test_passing_artifact_yields_pass_with_reason(self):
         from marrow.cognition.verify import check
         verdict = check(support.make_artifact(), support.make_criteria())
@@ -443,7 +485,8 @@ class TestVerify(unittest.TestCase):
     def test_malformed_criteria_are_rejected(self):
         from marrow.cognition.verify import check
         for criteria in (None, "exists", [], ["exists"], [{"name": "x"}], [{"kind": "exists"}],
-                         [{"kind": "exists", "name": ""}]):
+                         [{"kind": "exists", "name": ""}],
+                         [{"kind": "file_equals", "name": "file", "expected": 1}]):
             with self.subTest(criteria=criteria):
                 with self.assertRaises(ValueError):
                     check(support.make_artifact(), criteria)
