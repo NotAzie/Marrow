@@ -591,3 +591,22 @@ intermediate artifact as the final outcome.
 and match both operation and exact path. Write, append, delete-preparation,
 curiosity, lifecycle, and behavior checks pass; the full suite passes 319 tests
 in 908.313 seconds.
+
+## 2026-11-29 — Filesystem mutation status trusted without checking final state
+
+**Error:** Successful `delete`, `move`, or `mkdir` results could be invalidated
+before verification without preventing tick commit.
+**Cause:** No independent operation-specific post-state predicate existed.
+**Prevention:** Added detached `filesystem_effect` criteria that check path
+absence, directory existence, and byte-preserving moves. Corruption tests
+verify rollback residue is zero; the full suite passes 323 tests.
+
+**Test-only slip:** The first mkdir fault injection removed its directory
+before later preparation steps ran, so those steps recreated it before the
+verifier. Moved the injected removal to after the three preparation operations;
+the test then exercised the intended post-action boundary.
+
+**Scorecard wording regression:** The capability test requires the exact
+phrase `file splits against pre-action source bytes`; the expanded evidence
+line initially paraphrased it. Restored that phrase verbatim and reran the
+focused capability check successfully.

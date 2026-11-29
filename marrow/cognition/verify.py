@@ -73,6 +73,28 @@ def _criteria(criteria):
             evaluate = lambda artifact, operation=op, target=path, data=expected: (
                 _file_content(artifact, operation, target, data)
             )
+        elif kind == "filesystem_effect":
+            op = criterion.get("op")
+            if op not in {"delete", "move", "mkdir"}:
+                raise ValueError("filesystem_effect op must be delete, move, or mkdir")
+            if op in {"delete", "mkdir"}:
+                path = criterion.get("path")
+                if not isinstance(path, str) or not path.strip():
+                    raise ValueError(f"filesystem_effect {op} requires a non-empty path")
+                evaluate = lambda artifact, operation=op, target=path: (
+                    _filesystem_effect(artifact, operation, target)
+                )
+            else:
+                source = criterion.get("source")
+                destination = criterion.get("destination")
+                expected = criterion.get("expected")
+                if (not isinstance(source, str) or not source.strip()
+                        or not isinstance(destination, str) or not destination.strip()
+                        or not isinstance(expected, bytes)):
+                    raise ValueError("filesystem_effect move requires source, destination, and expected bytes")
+                evaluate = lambda artifact, operation=op, src=source, dest=destination, data=expected: (
+                    _filesystem_effect(artifact, operation, src, dest, data)
+                )
         elif kind == "file_split":
             source = criterion.get("source")
             directory = criterion.get("directory")
@@ -154,17 +176,15 @@ def _file_content(artifact, op, path, expected):
     """Match a reported file operation to exact post-action sandbox bytes."""
     if not isinstance(artifact, dict) or not isinstance(artifact.get("observed"), list):
         return False
-    matches = [item for item in artifact["observed"]
-               if isinstance(item, dict) and item.get("op") == op
-               and isinstance(item.get("path"), str)
-               and sandbox.confine(item["path"]) == sandbox.confine(path)]
-    if len(matches) != 1:
-        return False
-    reported = matches[0]
     try:
         target = sandbox.confine(path)
-        if sandbox.confine(reported["path"]) != target or not target.is_file():
+        matches = [item for item in artifact["observed"]
+                   if isinstance(item, dict) and item.get("op") == op
+                   and isinstance(item.get("path"), str)
+                   and sandbox.confine(item["path"]) == target]
+        if len(matches) != 1 or not target.is_file():
             return False
+        reported = matches[0]
         if op == "append" and reported.get("effect") != "file appended":
             return False
         if op in {"write", "compose_file"} and reported.get("effect") not in {
@@ -172,6 +192,42 @@ def _file_content(artifact, op, path, expected):
         }:
             return False
         return target.read_bytes() == expected
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+# Contract signature: _filesystem_effect(artifact, op, path, destination=None, expected=None) -> bool
+def _filesystem_effect(artifact, op, path, destination=None, expected=None):
+    """Check final directory, deletion, or byte-preserving move state."""
+    if not isinstance(artifact, dict) or not isinstance(artifact.get("observed"), list):
+        return False
+    try:
+        target = sandbox.confine(path)
+        if op in {"delete", "mkdir"}:
+            matches = [item for item in artifact["observed"]
+                       if isinstance(item, dict) and item.get("op") == op
+                       and isinstance(item.get("path"), str)
+                       and sandbox.confine(item["path"]) == target]
+            if len(matches) != 1:
+                return False
+            if op == "delete":
+                return matches[0].get("effect") == "file deleted" and not target.exists()
+            return matches[0].get("effect") == "directory ensured" and target.is_dir()
+
+        destination_path = sandbox.confine(destination)
+        matches = [item for item in artifact["observed"]
+                   if isinstance(item, dict) and item.get("op") == "move"
+                   and isinstance(item.get("source"), str)
+                   and isinstance(item.get("destination"), str)
+                   and sandbox.confine(item["source"]) == target
+                   and sandbox.confine(item["destination"]) == destination_path]
+        return (
+            len(matches) == 1
+            and matches[0].get("effect") == "file moved"
+            and not target.exists()
+            and destination_path.is_file()
+            and destination_path.read_bytes() == expected
+        )
     except (OSError, TypeError, ValueError):
         return False
 

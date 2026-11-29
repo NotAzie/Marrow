@@ -553,6 +553,44 @@ class TestVerify(unittest.TestCase):
         self.assertFalse(rejected_bytes.pass_)
         self.assertFalse(rejected_report.pass_)
 
+    def test_filesystem_effects_recheck_delete_move_and_directory_state(self):
+        import os
+        from unittest import mock
+        from marrow.cognition.verify import check
+
+        cases = (
+            (
+                {"kind": "filesystem_effect", "name": "delete persisted", "op": "delete",
+                 "path": "removed.txt"},
+                {"observed": [{"op": "delete", "path": "removed.txt", "effect": "file deleted"}]},
+            ),
+            (
+                {"kind": "filesystem_effect", "name": "move preserved bytes", "op": "move",
+                 "source": "source.txt", "destination": "destination.txt", "expected": b"original"},
+                {"observed": [{"op": "move", "source": "source.txt", "destination": "destination.txt",
+                               "effect": "file moved"}]},
+            ),
+            (
+                {"kind": "filesystem_effect", "name": "directory exists", "op": "mkdir", "path": "created"},
+                {"observed": [{"op": "mkdir", "path": "created", "effect": "directory ensured"}]},
+            ),
+        )
+        with support.temp_dir() as root:
+            (root / "removed.txt").write_text("temporary", encoding="utf-8")
+            (root / "destination.txt").write_bytes(b"original")
+            (root / "source.txt").write_bytes(b"original")
+            (root / "removed.txt").unlink()
+            (root / "source.txt").unlink()
+            (root / "created").mkdir()
+            with mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}):
+                accepted = [check(artifact, [criterion]) for criterion, artifact in cases]
+                (root / "removed.txt").write_text("residual", encoding="utf-8")
+                (root / "destination.txt").write_bytes(b"corrupted")
+                (root / "created").rmdir()
+                rejected = [check(artifact, [criterion]) for criterion, artifact in cases]
+        self.assertTrue(all(verdict.pass_ for verdict in accepted))
+        self.assertTrue(all(not verdict.pass_ for verdict in rejected))
+
     def test_sourced_research_criterion_requires_resolved_claim_provenance(self):
         from marrow.cognition import verify
 
