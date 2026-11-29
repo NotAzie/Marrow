@@ -20,6 +20,13 @@ TICKS_PER_SIMULATED_HOUR = 60
 BASELINE_ENTROPY = 1.878172
 
 
+def _subject_growth(subject_sets, ticks):
+    """Apply the fixed window-8 versus window-1 gate once 400 ticks exist."""
+    if ticks < 400 or len(subject_sets) < 8:
+        return None
+    return len(subject_sets[7]) > len(subject_sets[0])
+
+
 def run(report_path):
     os.environ["MARROW_DT_MULTIPLIER"] = "60"
     watchdog.arm()
@@ -86,7 +93,9 @@ def _checks(ticks, rests):
         window_subjects = {subject for verb, subject in chunk if support.is_behavior_subject(verb, subject)}
         subject_sets.append(window_subjects)
     entropy_floor = all(_entropy(window) >= BASELINE_ENTROPY * 0.8 for window in windows[-8:])
-    growth = len(subject_sets[-1]) > len(subject_sets[0]) if len(subject_sets) >= 8 else False
+    # This gate is defined on fixed windows 8 and 1. Newer windows are useful
+    # for variety, but must not silently redefine the baseline comparison.
+    growth = _subject_growth(subject_sets, ticks)
     sets = [frozenset(actions[i:i + 10]) for i in range(0, len(actions), 10)]
     no_flatline = not any(sets[i] == sets[i + 1] == sets[i + 2] for i in range(len(sets) - 2))
     longest = _longest_run(flat)
@@ -104,8 +113,7 @@ def _checks(ticks, rests):
     }
     counts = model.get("goal_ledger", {}).get("counts", {})
     abandoned = counts.get("abandoned", 0)
-    rest_events = sum(item[0] == "rest" for item in flat)
-    ratio = rest_events / ticks if ticks else 0
+    ratio = rests / ticks if ticks else 0
     deterministic = _determinism_probe()
     recover = _recover_probe()
     return {

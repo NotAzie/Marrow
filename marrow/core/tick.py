@@ -99,8 +99,6 @@ def run_tick(state):
                     # do not prevent the organism from continuing its cycle.
                     rollback.undo(result["checkpoint_id"])
             results.append(result)
-        if any(step["op"] == "rest" and results[index]["ok"] for index, step in enumerate(steps)) and "energy" in levels:
-            levels["energy"] = 0.1
         _check_timeout(started, "act")
 
         observed = [result["observed"] for result in results]         # 6 observe

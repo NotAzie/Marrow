@@ -30,15 +30,22 @@ class TestAWholeLife(unittest.TestCase):
 
     def test_five_ticks_leave_a_consistent_world(self):
         from marrow.comms.report import digest
-        from marrow.core.tick import run_tick
+        from marrow.body import lifecycle, watchdog
         from marrow.hands import checkpoint
         from marrow.memory import episodic
         from marrow.self import docs, journal, model, narrative
 
         with support.temp_dir() as sandbox, support.isolated_store():
             state = support.make_state(tick=0)
-            for _ in range(TICKS):
-                state = run_tick(state)
+            watchdog.arm()
+            work_ticks = rests = 0
+            while work_ticks < TICKS:
+                transition = lifecycle.advance(state)
+                state = transition["state"]
+                if transition["kind"] == "rest":
+                    rests += 1
+                    continue
+                work_ticks += 1
                 episode = episodic.tail(1)[0]
                 journal.write({"tick": episode["t"], "summary": f"{episode['body']['steps']} steps"})
                 narrative.append({"t": episode["t"], "kind": "tick",
@@ -61,8 +68,8 @@ class TestAWholeLife(unittest.TestCase):
             self.assertEqual([name for name in written if name.endswith(".tmp")], [])
 
             # The self-model store and the state agree, and describe is first person.
-            self.assertEqual(state.self_model["observations"], TICKS)
-            self.assertEqual(state.self_model["kinds"], {"tick": TICKS})
+            self.assertEqual(state.self_model["observations"], TICKS + rests)
+            self.assertEqual(state.self_model["kinds"], {"tick": TICKS, "rest": rests} if rests else {"tick": TICKS})
             self.assertEqual(state.self_model["source"], episodes[-1]["id"])
             self.assertTrue(model.describe().startswith("I have recorded"))
             self.assertIn(f"up to tick {TICKS}", model.describe())
@@ -76,7 +83,7 @@ class TestAWholeLife(unittest.TestCase):
 
             # The two renderers report the same life from the same state.
             document = docs.render(state)
-            self.assertEqual(document.count("- **t="), TICKS)
+            self.assertEqual(document.count("- **t="), TICKS + rests)
             self.assertIn(f"# Marrow at tick {TICKS}", document)
             summary = digest(state)
             self.assertIn(f"tick {TICKS}", summary)

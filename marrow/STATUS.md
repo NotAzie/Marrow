@@ -1,10 +1,11 @@
 # STATUS
 
 Rewritten 2026-11-29 (Asia/Kolkata). All 35 implementation modules are DONE.
-The full suite passes 283 tests after the shared subject-classifier refactor.
-The required 90-minute wall-clock soak is IN PROGRESS in isolated
-`/tmp/marrow-90m-final-data` and
-`/tmp/marrow-90m-final-sandbox` roots.
+The full suite passes 287 tests; compileall and `git diff --check` pass.
+Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
+rest transitions); after hour 7, all hourly gates passed. A fresh 90-minute
+wall-clock run is active. The post-change fixed-seed 400-tick audit completed
+in 150.82 seconds with 74 rests (18.5%); its ten behavior gates pass.
 
 | Layer | Modules | Status | Tests |
 | --- | --- | --- | --- |
@@ -23,17 +24,20 @@ Latest verification:
 
 - [x] Full tree imports clean; compileall passes. Stdlib-only except lazy
       `pypdf` extraction.
-- [x] Full suite: 283 tests pass; no failures.
+- [x] Full suite: 287 tests pass.
 - [x] Verifier isolation: artifact and criteria only, demonstrated by good/bad
       artifacts under identical criteria.
 - [x] Rollback residue tests pass, including persistence failure.
 - [x] Seeded deterministic trace test passes.
 - [x] Watchdog budget, timeout, and repeated-action tests pass.
-- [x] Accelerated 24-hour run: 1,440 ticks, 37 lifecycle rests, all 10 checks
-      pass with typed-subject classification; report
-      `/tmp/marrow-accelerated8-report.json`.
+- [x] Accelerated 24-hour run: 1,440 ticks, 276 lifecycle rests; all ten final
+      gates pass. Hourly sample 1–6 mark subject growth not measurable yet;
+      samples 7–24 pass all ten. Report `/tmp/marrow-accelerated11-report.json`.
 - [ ] Wall-clock 90-minute run and ten final behavior checks: running; report
-      target `/tmp/marrow-90m-final-report.json`.
+      target `/tmp/marrow-90m-final2-report.json`.
+- [x] Post-change 400-tick audit: 21 verbs, mean entropy 3.063935 bits,
+      window subject counts 52–122, 74 rests (18.5%), 10/10 gates; raw counts
+      in `BEHAVIOR.md`.
 - [x] `main.py` starts and ticks; restart restores committed state.
 
 The fixed-seed post-hardening 400-tick audit and preserved before-change

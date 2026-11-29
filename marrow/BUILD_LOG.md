@@ -363,3 +363,83 @@ for windows 1 and 8, with a 10/10 gate report. Reran the accelerated 24-hour
 harness after this correction: 1,440 ticks, 37 lifecycle rests, all ten checks
 pass. The 90-minute wall-clock run remains active. Full-suite verification is
 running against the shared classifier.
+
+## 2026-11-29 03:38 IST — Local workflow checkpoint
+
+Committed the behavior audit, corrected target classifier, planner refinement,
+regression coverage, and updated status as `be3dda1` (`Harden MARROW behavior
+and memory review`). The full 283-test suite and compile check are green. No
+GitHub remote is configured, and `gh auth status` reports no authenticated
+account; the changes are committed locally while the authorized wall-clock
+soak runs.
+
+## 2026-11-29 11:14 IST — Count lifecycle rests and remove fake recovery
+
+Audit of the rest gate found it counted a planned `rest` verb inside a work
+cycle, while the ledger showed only 10 real rest transitions per 400 ticks
+(2.5%). Added a red lifecycle acceptance test; it failed at 2%. Added fatigue
+and research-drive checks at the lifecycle boundary, which now run checkpointed
+rest, recover the energy deficit, and clear the handled research drive. Removed
+the tick's fake energy reset and stopped goal generation from selecting `rest`
+as a substitute for lifecycle rest. The new 100-tick acceptance test passes;
+the seeded 400-work-tick lifecycle behavior suite passes all ten checks, with
+74 actual rests (18.5%). Stopped the preceding 90-minute run after about 28
+minutes because its rest result was invalid; it is excluded. A fresh
+1,440-tick accelerated run is underway at `/tmp/marrow-accelerated9-data`;
+the final wall-clock soak must start from fresh roots after it and the full
+suite pass.
+
+## 2026-11-29 12:00 IST — Lifecycle integration regression repaired
+
+The first full suite after introducing actual lifecycle rest found that the
+older whole-organism test called `run_tick` directly and assumed a planned rest
+could recover energy during a tick. Updated that integration test to drive
+`lifecycle.advance`, count both tick and rest observations, and preserve its
+journal, narrative, sandbox, checkpoint, and generated-doc assertions. The
+focused test passes. Full suite: 286 tests pass; `compileall` and `git diff
+--check` pass. Accelerated lifecycle run remains in progress.
+
+## 2026-11-29 12:18 IST — Research trigger narrowed to prediction-error drive
+
+The first accelerated lifecycle run showed that curiosity alone initiated a
+paper search at nearly every rest, causing repeated PDF parsing and excessive
+cost. Updated the lifecycle contract and implementation so only the explicit
+research drive raised by repeated prediction errors triggers retrieval; high
+curiosity still raises goal pressure but does not itself fetch papers. Updated
+the research acceptance test to exercise the research drive. A new full-suite
+run and accelerated 24-hour run are in progress; the earlier attempt was
+interrupted and is excluded.
+
+## 2026-11-29 12:35 IST — Fixed hourly subject-growth comparison
+
+Reviewing the accelerated report showed that the subject-growth gate used the
+latest window at each hour rather than the required fixed window 8 versus
+window 1. Final checks happened to pass, but several intermediate samples were
+false for the wrong comparison. The check now uses fixed 50-tick windows and
+reports `null` until 400 ticks make that comparison measurable. A regression
+assertion verifies that later windows cannot change the baseline result. The
+fixed helper checks pass; accelerated run 11 is active. No prior accelerated
+report is counted after this correction.
+
+## 2026-11-29 13:20 IST — Accelerated run with fixed hourly gate
+
+The fresh accelerated 24-hour run completed 1,440 work ticks and 276 actual
+lifecycle rests. All ten final gates pass. The first six hourly samples mark
+subject growth as not yet measurable; from hour 7 onward all ten hourly checks
+pass. The comparison is fixed to windows 8 and 1. Started a fresh wall-clock
+5,400-second run with isolated roots `/tmp/marrow-90m-final2-data` and
+`/tmp/marrow-90m-final2-sandbox`; report target is
+`/tmp/marrow-90m-final2-report.json`. A separate post-change 400-tick audit
+and full 287-test suite are also running. No wall-clock result is claimed yet.
+
+The separate post-change 400-tick lifecycle audit completed in 150.82 seconds:
+400 work ticks, 74 rests (18.5%), 13 research records, 21 verbs, 3.063935-bit
+mean entropy, 52–122 typed subjects per window, and longest pair run 5. Goal
+ledger: 87 created, 74 completed, 10 abandoned. Its 10 behavior checks pass.
+Raw counts and window vectors replace the earlier interim post-hardening
+section in `BEHAVIOR.md`.
+
+Full suite after all lifecycle and hourly-gate changes: 287 tests pass. The
+project venv compile check and `git diff --check` pass. The 90-minute wall-clock
+run remains in progress; latest status belongs to the final report, not this
+bounded audit.

@@ -6,13 +6,39 @@ from marrow.tests import support
 
 
 class TestLifecycle(unittest.TestCase):
+    def test_real_rest_transitions_stay_between_ten_and_thirty_five_percent(self):
+        from marrow.body import lifecycle, watchdog
+        from marrow.core.state import State
+
+        state = State(
+            drives={"energy": 0.4, "safety": 0.55},
+            memory_ref="mem:rest-rate",
+            self_model={},
+            goal_queue=[],
+            tick=0,
+            seed=41,
+        )
+        ticks = rests = 0
+        with support.temp_dir(), support.isolated_store():
+            watchdog.arm()
+            while ticks < 100:
+                transition = lifecycle.advance(state)
+                state = transition["state"]
+                if transition["kind"] == "rest":
+                    rests += 1
+                else:
+                    ticks += 1
+            ratio = rests / ticks
+        self.assertGreaterEqual(ratio, 0.10)
+        self.assertLessEqual(ratio, 0.35)
+
     def test_rest_uses_persisted_source_ledger_after_episode_window(self):
         from unittest import mock
         from marrow.body import lifecycle
         from marrow.core.state import State
 
         state = State(
-            drives={"curiosity": 0.8}, memory_ref="mem:source-ledger",
+            drives={"research": 0.8}, memory_ref="mem:source-ledger",
             self_model={"research": {"sources": ["2611.22854v1"]}},
             goal_queue=[], tick=1, seed=7,
         )
@@ -33,7 +59,7 @@ class TestLifecycle(unittest.TestCase):
         from marrow.memory import episodic
 
         state = State(
-            drives={"curiosity": 0.8}, memory_ref="mem:failed-source",
+            drives={"research": 0.8}, memory_ref="mem:failed-source",
             self_model={}, goal_queue=[], tick=1, seed=7,
         )
         with support.isolated_store():
@@ -53,13 +79,13 @@ class TestLifecycle(unittest.TestCase):
                 lifecycle.rest(state)
             self.assertIn("2611.22854v1", read.call_args.args[3])
 
-    def test_rest_uses_stalled_curiosity_for_a_checkpointed_research_pass(self):
+    def test_rest_uses_prediction_error_research_drive_for_checkpointed_reading(self):
         from unittest import mock
         from marrow.body import lifecycle
         from marrow.core.state import State
 
         state = State(
-            drives={"curiosity": 0.8, "energy": 0.4, "safety": 0.2},
+            drives={"curiosity": 0.1, "research": 0.8, "energy": 0.4, "safety": 0.2},
             memory_ref="mem:rest-research",
             self_model={"skills": {"write": {"learning_progress": 0.0}}},
             goal_queue=[],

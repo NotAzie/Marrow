@@ -17,7 +17,7 @@ _TICK_ACTIONS = tuple(op for op in ACTION_OPS if op not in _NETWORK_ACTIONS and 
 def generate(state):
     # Contract signature: generate(state) -> candidates
     """One refreshed candidate per unmet drive, in drive-name order."""
-    action = "rest" if _research_spike(state) else _least_attempted_action(state)
+    action = _least_attempted_action(state)
     skill = state.self_model.get("skills", {}).get(action, {})
     progress = skill.get("learning_progress", 0.0) if isinstance(skill, dict) else 0.0
     if isinstance(progress, bool) or not isinstance(progress, (int, float)):
@@ -109,9 +109,7 @@ def _fields(g):
 
 def _least_attempted_action(state):
     # Contract signature: _least_attempted_action(state) -> action
-    """Sample a seeded local action; audit weighting follows experience, retrieval stays in rest."""
-    if state.drives.get("energy", 0.0) >= 0.75:
-        return "rest"
+    """Sample a seeded local action; lifecycle rest is handled outside a tick."""
     available = list(_TICK_ACTIONS)
     from marrow.memory import semantic
     if not semantic.query(["intrinsic", "motivation", "continual", "learning", "open-ended", "active", "inference"], 100):

@@ -10,13 +10,17 @@ from marrow.research import explore
 from marrow.self import model, narrative
 
 WORK_COST = 2
-REST_DRIVE_RECOVERY = 0.2
+REST_ENERGY_THRESHOLD = 1.0
+REST_DRIVE_RECOVERY = 0.8
 RESEARCH_THRESHOLD = 0.7
 
 
 def advance(state):
+    # Contract signature: advance(state) -> report
     """Charge one checkpointed work cycle, or return a rest transition."""
-    if budget.remaining() < WORK_COST:
+    if (budget.remaining() < WORK_COST
+            or state.drives.get("energy", 0.0) >= REST_ENERGY_THRESHOLD
+            or state.drives.get("research", 0.0) >= RESEARCH_THRESHOLD):
         return rest(state)
 
     checkpoint_id = checkpoint.save(state)
@@ -35,7 +39,7 @@ def rest(state):
     try:
         balance = budget.replenish()
         research_report = None
-        if (max(state.drives.get("curiosity", 0.0), state.drives.get("research", 0.0)) >= RESEARCH_THRESHOLD
+        if (state.drives.get("research", 0.0) >= RESEARCH_THRESHOLD
                 and budget.remaining() >= explore.RESEARCH_COST):
             history = episodic.tail(explore.HISTORY_LIMIT)
             ledger = state.self_model.get("research", {})
@@ -63,6 +67,8 @@ def rest(state):
             levels = drives.satisfy(
                 levels, "energy", min(REST_DRIVE_RECOVERY, levels["energy"])
             )
+        if "research" in levels:
+            levels["research"] = 0.0
 
         episode_id = episodic.append(
             {

@@ -14,7 +14,7 @@
 
 1. **perceive** — save a whole-tick checkpoint before calling `senses/user.py` `pending()`, because consuming an inbox message writes its read flag. The checkpoint makes that perception mutation reversible if any later stage fails.
 2. **appraise** — decay time-based drives over the configured `MARROW_DT_MULTIPLIER`, add the fixed energy cost of a work cycle, and keep the safety deficit at a 0.55 homeostatic floor. Scale curiosity homeostasis by elapsed simulated time and signed learning progress; raw surprise is never the reward. Raise a research drive only after two successful-operation prediction mismatches in the last five ticks. Failed operations and passive clock changes do not count as prediction errors.
-3. **plan** — refresh goals, merge with the queue, then rank by signed success-rate change times reversibility over cost, using deficit as a tie-breaker. Winner-take-most is overridden only when a goal reaches its eight-tick novelty deadline. Goal notes rotate through eight-tick paths to bound storage and repeated subjects.
+3. **plan** — refresh goals, merge with the queue, then rank by signed success-rate change times reversibility over cost, using deficit as a tie-breaker. Winner-take-most is overridden only when a goal reaches its eight-tick novelty deadline. Goal note path cadence refines with recorded observations, from one slot per eight ticks to one per tick, and wraps within 64 slots.
 4. **dry_run** — `cognition/plan.py` `dry_run`, which changes nothing.
 5. **act** — each step through `hands/exec.py`, collecting every checkpoint id it returns.
 6. **observe** — the observed outcomes plus what was perceived, as one artifact.

@@ -59,9 +59,10 @@ loop: a human message that is perceived once and answered through the durable
 outbox, and a sleep pass that turns an episode's claim into a sourced fact —
 and then undoes it, facts and episode together, with `hands/rollback.py`.
 
-`behavior/test_patterns.py` runs the same seeded 400-tick trace used for the
-before/after windows and checks entropy, subject growth, repeated pairs,
-measured progress, abandonment, rest, recovery, determinism, and variety.
+`behavior/test_patterns.py` runs a seeded 400-work-tick lifecycle trace used
+for the before/after windows and checks entropy, typed subject growth, repeated
+pairs, measured progress, abandonment, actual rest transitions, recovery,
+determinism, and variety.
 Every plan also cites one seeded prior episode id as its memory context, but
 behavior subject counts include only actual action targets and research
 queries/source ids. Goal note paths refine as recorded observations grow and

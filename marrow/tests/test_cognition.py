@@ -6,6 +6,13 @@ from marrow.tests import support
 
 
 class TestGoals(unittest.TestCase):
+    def test_tired_goal_selector_does_not_substitute_an_action_for_real_rest(self):
+        from marrow.cognition.goals import _least_attempted_action
+
+        state = support.make_state()
+        state.drives["energy"] = 1.0
+        self.assertNotEqual(_least_attempted_action(state), "rest")
+
     def test_memory_review_weight_grows_with_recorded_experience(self):
         from marrow.cognition.goals import _audit_weight
         from marrow.tests.support import make_state

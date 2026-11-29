@@ -474,3 +474,38 @@ checks now classify subjects by operation and count only filesystem targets,
 paper ids, URLs, and queries. This stricter seeded 400-tick trace has 51
 subjects in window 1 and 98 in window 8; it passes the ten checks. The
 accelerated and wall-clock runs are being checked with the same classifier.
+
+## 54. A planned `rest` operation was counted as lifecycle rest
+
+The first strict accelerated run reported a passing rest ratio because the
+gate counted a no-op `rest` operation selected inside a work tick. Lifecycle
+records showed only 10 actual rests in 400 ticks (2.5%). **Cause:** the test
+used the executor verb as a proxy for a rest transition, and the tick treated
+that operation as energy recovery. **Change:** the gate now uses lifecycle
+`rest` transitions; fatigue and research-drive thresholds trigger a real
+checkpointed rest, which restores energy and clears a handled research drive.
+The acceptance test first failed at 2%; the lifecycle suite now passes the
+10–35% bound with 16–19% actual rest transitions. The earlier 90-minute run
+was stopped after about 28 minutes and is not counted. A fresh accelerated
+and wall-clock run is required for this implementation.
+
+## 55. High curiosity triggered a paper search at every rest
+
+The first accelerated lifecycle run reached only about 930 of 1,440 ticks in
+28 minutes and spent much of that time fetching PDFs. **Cause:** rest treated
+curiosity >= 0.7 as a paper-search trigger, even though the tick contract raises
+the distinct research drive only after repeated prediction errors. **Change:**
+lifecycle rest performs network retrieval only when that explicit research
+drive is active; curiosity remains a drive for goal choice. The interrupted
+run is excluded, and a new accelerated run must establish updated timing and
+behavior.
+
+## 56. Hourly subject growth compared a moving window
+
+The prior accelerated report's final checks passed, but hourly samples marked
+subject growth false at later hours because the check compared window 1 with
+the newest window at every sample. **Cause:** the implementation did not keep
+the fixed window 8 versus window 1 specified by the gate. **Change:** use those
+fixed 50-tick windows; report the check as not yet measurable before 400 ticks.
+Added a regression test proving later windows do not redefine the baseline.
+The accelerated 24-hour run is being repeated.

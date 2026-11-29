@@ -7,7 +7,7 @@ import unittest
 
 from marrow.core.state import State
 from marrow.core.tick import run_tick
-from marrow.body import watchdog
+from marrow.body import lifecycle, watchdog
 from marrow.memory import episodic
 from marrow.tests import support
 
@@ -38,27 +38,42 @@ class TestBehaviorPatterns(unittest.TestCase):
         cls.data = cls._store.__enter__()
         cls._budget_before = os.environ.get("MARROW_BUDGET")
         os.environ["MARROW_BUDGET"] = "100000"
-        state = State(drives={"curiosity": 0.6, "safety": 0.9, "energy": 0.4},
+        state = State(drives={"safety": 0.9, "energy": 0.4},
                       memory_ref=f"mem:{SEED}", self_model={}, goal_queue=[], tick=0, seed=SEED)
         cls.states = []
         cls.episodes = []
-        for _ in range(TICKS):
-            state = run_tick(state)
+        cls.activity_by_tick = collections.defaultdict(list)
+        cls.rest_transitions = 0
+        cls.lifecycle_trace = []
+        ticks = 0
+        while ticks < TICKS:
+            transition = lifecycle.advance(state)
+            state = transition["state"]
+            if transition["kind"] == "rest":
+                cls.rest_transitions += 1
+                cls.activity_by_tick[state.tick].append(("rest", "episodic-memory"))
+                cls.lifecycle_trace.append(("rest", state.tick))
+                continue
+            ticks += 1
             cls.states.append(state)
-            cls.episodes.append(episodic.tail(1)[0])
+            episode = episodic.tail(1)[0]
+            cls.episodes.append(episode)
+            cls.lifecycle_trace.append(("tick", episode["t"], _trace_signature([episode])[0]))
+            for outcome in episode["body"].get("outcomes", []):
+                cls.activity_by_tick[episode["t"]].append((outcome["op"], outcome.get("subject", "")))
         cls.trace = _trace_signature(cls.episodes)
         cls.action_windows = []
         cls.subject_windows = []
         for start in range(0, TICKS, 50):
-            events = [item for entry in cls.episodes[start:start + 50]
-                      for item in entry["body"].get("outcomes", [])]
-            cls.action_windows.append([item["op"] for item in events])
-            cls.subject_windows.append({item.get("subject") for item in events
-                                        if support.is_behavior_subject(item.get("op"), item.get("subject"))})
+            window = [item for tick in range(start + 1, start + 51)
+                      for item in cls.activity_by_tick[tick]]
+            cls.action_windows.append([verb for verb, _ in window])
+            cls.subject_windows.append({subject for verb, subject in window
+                                        if support.is_behavior_subject(verb, subject)})
         cls.all_actions = [verb for window in cls.action_windows for verb in window]
         cls.all_subjects = {subject for window in cls.subject_windows for subject in window}
-        cls.pairs = [(item["op"], item.get("subject", ""))
-                     for entry in cls.episodes for item in entry["body"].get("outcomes", [])]
+        cls.pairs = [pair for tick in range(1, TICKS + 1)
+                     for pair in cls.activity_by_tick[tick]]
 
     @classmethod
     def tearDownClass(cls):
@@ -76,10 +91,22 @@ class TestBehaviorPatterns(unittest.TestCase):
     def test_subject_growth(self):
         self.assertGreater(len(self.subject_windows[7]), len(self.subject_windows[0]))
 
+    def test_hourly_subject_growth_keeps_fixed_baseline_windows(self):
+        from marrow.tests.behavior.accelerated_soak import _subject_growth
+
+        windows = [{"early"}, {"b"}, {"c"}, {"d"}, {"e"}, {"f"}, {"g"}, {"a", "h"}]
+        self.assertIsNone(_subject_growth(windows, 300))
+        self.assertTrue(_subject_growth(windows, 400))
+        later_windows = windows + [{"later"}] * 10
+        self.assertTrue(_subject_growth(later_windows, 900))
+
     def test_no_flatline(self):
         sets = []
         for start in range(0, TICKS, 10):
-            sets.append(frozenset(self.all_actions_for(self.episodes[start:start + 10])))
+            sets.append(frozenset(
+                verb for tick in range(start + 1, start + 11)
+                for verb, _ in self.activity_by_tick[tick]
+            ))
         self.assertFalse(any(sets[i] == sets[i + 1] == sets[i + 2] for i in range(len(sets) - 2)))
 
     def test_loop_breaker(self):
@@ -107,9 +134,7 @@ class TestBehaviorPatterns(unittest.TestCase):
         self.assertGreaterEqual(count, 1)
 
     def test_rest_ratio(self):
-        rests = sum(item["op"] == "rest" for episode in self.episodes
-                    for item in episode["body"].get("outcomes", []))
-        ratio = rests / TICKS
+        ratio = self.rest_transitions / TICKS
         self.assertGreaterEqual(ratio, 0.10)
         self.assertLessEqual(ratio, 0.35)
 
@@ -126,15 +151,24 @@ class TestBehaviorPatterns(unittest.TestCase):
             before = os.environ["MARROW_BUDGET"]
             os.environ["MARROW_BUDGET"] = "100000"
             try:
-                state = State(drives={"curiosity": 0.6, "safety": 0.9, "energy": 0.4},
+                state = State(drives={"safety": 0.9, "energy": 0.4},
                               memory_ref=f"mem:{SEED}", self_model={}, goal_queue=[], tick=0, seed=SEED)
                 episodes = []
-                for _ in range(TICKS):
-                    state = run_tick(state)
-                    episodes.append(episodic.tail(1)[0])
+                trace = []
+                ticks = 0
+                while ticks < TICKS:
+                    transition = lifecycle.advance(state)
+                    state = transition["state"]
+                    if transition["kind"] == "rest":
+                        trace.append(("rest", state.tick))
+                    else:
+                        ticks += 1
+                        episode = episodic.tail(1)[0]
+                        episodes.append(episode)
+                        trace.append(("tick", episode["t"], _trace_signature([episode])[0]))
             finally:
                 os.environ["MARROW_BUDGET"] = before
-        self.assertEqual(self.trace, _trace_signature(episodes))
+        self.assertEqual(self.lifecycle_trace, trace)
 
     def test_variety(self):
         self.assertGreaterEqual(len(set(self.all_actions)), 6)

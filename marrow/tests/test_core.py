@@ -82,6 +82,15 @@ class TestRng(unittest.TestCase):
 
 
 class TestTick(unittest.TestCase):
+    def test_tick_does_not_mark_a_planned_rest_as_energy_recovery(self):
+        from marrow.core.tick import run_tick
+
+        state = support.make_state(seed=41)
+        state.drives["energy"] = 1.0
+        with support.temp_dir(), support.isolated_store():
+            successor = run_tick(state)
+        self.assertGreater(successor.drives["energy"], 0.75)
+
     def test_each_step_logs_its_seeded_memory_subject(self):
         from marrow.core.tick import run_tick
         from marrow.memory import episodic
