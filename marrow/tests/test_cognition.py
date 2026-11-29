@@ -591,6 +591,43 @@ class TestVerify(unittest.TestCase):
         self.assertTrue(all(verdict.pass_ for verdict in accepted))
         self.assertTrue(all(not verdict.pass_ for verdict in rejected))
 
+    def test_filesystem_observations_are_reexecuted_against_current_sandbox(self):
+        import difflib
+        import os
+        from unittest import mock
+        from marrow.cognition.verify import check
+
+        checks = [
+            {"kind": "filesystem_observation", "name": "read is current", "op": "read", "path": "a.txt"},
+            {"kind": "filesystem_observation", "name": "list is current", "op": "list", "path": "."},
+            {"kind": "filesystem_observation", "name": "grep is current", "op": "grep", "path": "a.txt", "pattern": "a"},
+            {"kind": "filesystem_observation", "name": "diff is current", "op": "diff", "left": "a.txt", "right": "b.txt"},
+        ]
+        diff = "\n".join(difflib.unified_diff(
+            ["alpha", "beta"], ["alpha"], fromfile="a.txt", tofile="b.txt", lineterm=""
+        ))
+        artifact = {"observed": [
+            {"op": "read", "path": "a.txt", "effect": "file read", "text": "alpha\nbeta\n", "bytes": 11},
+            {"op": "list", "path": ".", "effect": "directory listed", "entries": [
+                {"name": "a.txt", "kind": "file"}, {"name": "b.txt", "kind": "file"},
+                {"name": "sub", "kind": "directory"},
+            ]},
+            {"op": "grep", "path": "a.txt", "effect": "file searched", "matches": [
+                {"line": 1, "text": "alpha"}, {"line": 2, "text": "beta"},
+            ]},
+            {"op": "diff", "effect": "files compared", "diff": diff},
+        ]}
+        with support.temp_dir() as root:
+            (root / "a.txt").write_text("alpha\nbeta\n", encoding="utf-8")
+            (root / "b.txt").write_text("alpha\n", encoding="utf-8")
+            (root / "sub").mkdir()
+            with mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}):
+                accepted = check(artifact, checks)
+                (root / "a.txt").write_text("changed\n", encoding="utf-8")
+                rejected = check(artifact, checks)
+        self.assertTrue(accepted.pass_)
+        self.assertFalse(rejected.pass_)
+
     def test_sourced_research_criterion_requires_resolved_claim_provenance(self):
         from marrow.cognition import verify
 
