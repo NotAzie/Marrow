@@ -34,6 +34,17 @@ class TestCapabilityScorecard(unittest.TestCase):
             self.assertEqual(entries[name]["status"], "Unknown")
             self.assertIn("not established", entries[name]["limit"].lower())
 
+    def test_scorecard_distinguishes_functional_affect_from_felt_emotion(self):
+        from marrow.self.capabilities import scorecard
+
+        entries = {entry["name"]: entry for entry in scorecard()}
+        self.assertEqual(entries["Functional affect"]["status"], "Emerging")
+        self.assertIn("goal", entries["Functional affect"]["evidence"].lower())
+        self.assertIn("does not establish felt emotion",
+                      entries["Functional affect"]["limit"].lower())
+        self.assertEqual(entries["Subjective emotion"]["status"], "Unknown")
+        self.assertIn("not established", entries["Subjective emotion"]["limit"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()
