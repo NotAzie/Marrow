@@ -443,3 +443,9 @@ Full suite after all lifecycle and hourly-gate changes: 287 tests pass. The
 project venv compile check and `git diff --check` pass. The 90-minute wall-clock
 run remains in progress; latest status belongs to the final report, not this
 bounded audit.
+
+The first final wall-clock attempt (v2) ended when the execution turn was
+interrupted at 56 minutes; it produced no completion report and is excluded.
+Started a fresh uninterrupted 5,400-second soak (v3) at tick 0 with isolated
+roots `/tmp/marrow-90m-final3-data` and `/tmp/marrow-90m-final3-sandbox`,
+report target `/tmp/marrow-90m-final3-report.json`.
