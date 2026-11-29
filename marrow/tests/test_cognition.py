@@ -456,6 +456,39 @@ class TestVerify(unittest.TestCase):
         self.assertFalse(verdict.pass_)
         self.assertIn("PermissionError", verdict.reason)
 
+    def test_sourced_research_criterion_requires_resolved_claim_provenance(self):
+        from marrow.cognition import verify
+
+        criteria = [{"kind": "sourced_research", "name": "source-backed claim disposition"}]
+        good = {
+            "status": "read", "source": "2401.00001v1", "claims_seen": 1,
+            "beliefs_added": 1, "conflicts": 0,
+            "claims": [{"id": "fact-1", "statement": "A sourced claim.", "source": "2401.00001v1"}],
+            "conflict_records": [],
+        }
+        bad = {
+            "status": "read", "source": "2401.00001v1", "claims_seen": 1,
+            "beliefs_added": 1, "conflicts": 0,
+            "claims": [{"id": "fact-1", "statement": "A fabricated claim.", "source": "elsewhere"}],
+            "conflict_records": [],
+        }
+        self.assertTrue(verify.check(good, criteria).pass_)
+        verdict = verify.check(bad, criteria)
+        self.assertFalse(verdict.pass_)
+        self.assertIn("source", verdict.reason)
+
+    def test_sourced_research_rejects_an_unproductive_read(self):
+        from marrow.cognition import verify
+
+        report = {
+            "status": "read", "source": "2401.00001v1", "claims_seen": 0,
+            "beliefs_added": 0, "conflicts": 0, "claims": [], "conflict_records": [],
+        }
+        verdict = verify.check(
+            report, [{"kind": "sourced_research", "name": "resolved evidence"}]
+        )
+        self.assertFalse(verdict.pass_)
+
     def test_passing_artifact_yields_pass_with_reason(self):
         from marrow.cognition.verify import check
         verdict = check(support.make_artifact(), support.make_criteria())

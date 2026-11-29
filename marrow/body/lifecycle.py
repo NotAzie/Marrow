@@ -2,6 +2,7 @@
 
 from marrow.body import budget
 from marrow.core import drives
+from marrow.cognition import verify
 from marrow.core.state import State
 from marrow.core.tick import run_tick
 from marrow.hands import checkpoint, rollback
@@ -59,6 +60,14 @@ def rest(state):
             research_report = explore.read(
                 question, state.tick, checkpoint_id, known_sources
             )
+            research_report = dict(research_report)
+            verdict = verify.check(
+                research_report,
+                [{"kind": "sourced_research", "name": "source-backed claim disposition"}],
+            )
+            research_report["task_verification"] = {
+                "pass": verdict.pass_, "reason": verdict.reason,
+            }
 
         sleep_report = consolidate.sleep_pass(episodic, semantic)
 
@@ -129,10 +138,15 @@ def _research_narrative(report):
     if report is None:
         return ""
     question = report["question"]
-    if report["status"] == "read":
+    if report.get("task_verification", {}).get("pass") is True:
         return (
             f" I read arXiv {report['source']} about {question} and kept "
             f"{report['beliefs_added']} sourced claims after checking them for conflicts."
+        )
+    if report["status"] == "read":
+        return (
+            f" I read arXiv {report['source']} about {question}, but its claim outcome "
+            "did not pass the source-backed research check."
         )
     if report["status"] == "failed":
         return f" I tried to research {question}, but the read failed: {report['error']}."
