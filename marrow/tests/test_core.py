@@ -349,6 +349,29 @@ class TestTick(unittest.TestCase):
                     run_tick(support.make_state(seed=67))
             self.assertEqual(list(root.iterdir()), [], "stale observation must roll back the tick")
 
+    def test_extracted_claim_loses_source_grounding_and_rolls_back_tick(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.hands import exec as hands_exec
+        from marrow.hands import sandbox
+
+        with support.temp_dir() as root, support.isolated_store():
+            original = hands_exec.run
+
+            def change_source_after_extraction(step, state):
+                result = original(step, state)
+                if step["op"] == "extract_claims" and result["ok"]:
+                    sandbox.confine(step["args"]["path"]).write_text(
+                        "A different claim replaces the source.", encoding="utf-8"
+                    )
+                return result
+
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="extract_claims"), \
+                 mock.patch("marrow.core.tick.hands_exec.run", side_effect=change_source_after_extraction):
+                with self.assertRaisesRegex(RuntimeError, "extracted claims remain grounded in source"):
+                    run_tick(support.make_state(seed=71))
+            self.assertEqual(list(root.iterdir()), [], "source grounding failure must roll back the tick")
+
     def test_run_test_verification_detects_changed_files_and_rolls_back_tick(self):
         from pathlib import Path
         from unittest import mock

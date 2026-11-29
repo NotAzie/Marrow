@@ -628,6 +628,56 @@ class TestVerify(unittest.TestCase):
         self.assertTrue(accepted.pass_)
         self.assertFalse(rejected.pass_)
 
+    def test_extracted_claims_must_slice_back_to_unchanged_source_bytes(self):
+        import hashlib
+        import os
+        from unittest import mock
+        from marrow.cognition.verify import check
+
+        source = "A grounded claim states the observation."
+        claim = {"statement": source, "span": [0, len(source)], "source": None}
+        criterion = [{"kind": "source_claims", "name": "claim span is source-grounded",
+                      "path": "paper.txt", "sha256": hashlib.sha256(source.encode()).hexdigest()}]
+        artifact = {"observed": [{"op": "extract_claims", "path": "paper.txt",
+                                  "effect": "claims extracted", "claims": [claim]}]}
+        with support.temp_dir() as root:
+            path = root / "paper.txt"
+            path.write_text(source, encoding="utf-8")
+            with mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}):
+                accepted = check(artifact, criterion)
+                bad_claim = {"observed": [{"op": "extract_claims", "path": "paper.txt",
+                                           "effect": "claims extracted", "claims": [
+                                               {**claim, "statement": "fabricated claim"}
+                                           ]}]}
+                rejected_claim = check(bad_claim, criterion)
+                path.write_text(source + " Changed.", encoding="utf-8")
+                rejected_source = check(artifact, criterion)
+        self.assertTrue(accepted.pass_)
+        self.assertFalse(rejected_claim.pass_)
+        self.assertFalse(rejected_source.pass_)
+
+    def test_pdf_extraction_spans_are_checked_against_extracted_page_text(self):
+        import hashlib
+        import os
+        from unittest import mock
+        from marrow.cognition.verify import check
+        from marrow.research import extract
+        from marrow.tests import support
+
+        payload = support.minimal_pdf_bytes()
+        document = extract.text(payload)
+        artifact = {"observed": [{
+            "op": "extract_claims", "path": "source.pdf", "effect": "claims extracted",
+            "claims": extract.claims(document),
+        }]}
+        criterion = [{"kind": "source_claims", "name": "PDF claims are source-grounded",
+                      "path": "source.pdf", "sha256": hashlib.sha256(payload).hexdigest()}]
+        with support.temp_dir() as root:
+            (root / "source.pdf").write_bytes(payload)
+            with mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}):
+                verdict = check(artifact, criterion)
+        self.assertTrue(verdict.pass_, verdict.reason)
+
     def test_sourced_research_criterion_requires_resolved_claim_provenance(self):
         from marrow.cognition import verify
 
