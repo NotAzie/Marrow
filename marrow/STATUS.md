@@ -1,7 +1,7 @@
 # STATUS
 
-Rewritten 2026-11-29 (Asia/Kolkata). All 35 implementation modules are DONE.
-The full suite passes 287 tests; compileall and `git diff --check` pass.
+Rewritten 2026-11-29 (Asia/Kolkata). All 36 implementation modules are DONE.
+The full suite passes 290 tests; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -17,13 +17,16 @@ behavior gates pass.
 | senses | `fs`, `web`, `papers`, `user` | DONE | `test_senses`, `test_research` |
 | hands | `sandbox`, `checkpoint`, `rollback`, `exec` | DONE | `test_hands`, `test_lifecycle` |
 | body | `budget`, `health`, `watchdog`, `lifecycle` | DONE | `test_body`, `test_lifecycle`, `test_whole_organism` |
-| self | `model`, `narrative`, `journal`, `docs` | DONE | `test_self`, `test_whole_organism` |
+| self | `model`, `narrative`, `journal`, `docs`, `capabilities` | DONE | `test_self`, `test_capabilities`, `test_whole_organism` |
 | research | `extract`, `beliefs`, `explore` | DONE | `test_research`, `test_lifecycle` |
 | comms | `report` | DONE | `test_comms` |
 | entry | `config.py`, `main.py` | DONE | `test_entry` |
 
 Latest verification:
 
+- [x] Evidence-linked scorecard covers 26 cognitive capabilities with explicit evidence and limits; qualia, phenomenal consciousness, and sentience remain `Unknown`.
+- [x] Generated `docs/STATE.md` includes the capability evidence table.
+- [x] Full suite after scorecard integration: 290 tests pass.
 - [x] Full tree imports clean; compileall passes. Stdlib-only except lazy
       `pypdf` extraction.
 - [x] Full suite: 287 tests pass.

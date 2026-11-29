@@ -1,0 +1,85 @@
+"""Evidence-linked capability scorecard. Contract: contracts/self/capabilities.md"""
+
+import argparse
+from pathlib import Path
+
+
+# Contract signature: scorecard() -> list[dict]
+_ENTRIES = (
+    ("Persistent memory", "Robust", "Checkpoint, restart, memory, and 90-minute soak coverage (tests/test_lifecycle.py; STATUS.md).", "A soak cannot establish durable identity over months or years."),
+    ("Self-generated goals", "Functional", "Seeded goal generation and lifecycle tests (tests/test_cognition.py; tests/test_whole_organism.py).", "Goals are selected from a predefined set and drive rules."),
+    ("Agency", "Functional", "The tick executes sandboxed, checkpointed actions and observes outcomes (tests/test_hands.py; tests/test_whole_organism.py).", "Agency is bounded to the available tools and local sandbox."),
+    ("Self-modeling", "Functional", "Recorded outcomes update action accuracy and goal progress (tests/test_self.py; tests/test_cognition.py).", "The model is a narrow ledger, not a complete model of internal processes."),
+    ("Metacognition", "Emerging", "Prediction mismatches, learning progress, and goal stalls are recorded (tests/test_self.py; tests/test_lifecycle.py).", "No broad evaluation of reasoning quality is implemented."),
+    ("Confidence calibration", "Absent", "Belief confidence is stored, but no calibration or reliability update rule is implemented (research/beliefs.py).", "Stored confidence is not calibrated confidence."),
+    ("Uncertainty estimation", "Emerging", "Beliefs accept confidence values and source ids (tests/test_research.py).", "No validated uncertainty estimator or calibration curve exists."),
+    ("Curiosity", "Functional", "Research drives open sourced-paper exploration and noisy-TV filtering (tests/test_research.py; tests/test_lifecycle.py).", "Research topics and retrieval strategy remain constrained."),
+    ("Intrinsic motivation", "Functional", "Drive deficits generate and rank goals (tests/test_cognition.py; tests/behavior/test_patterns.py).", "Drives and their interpretation are hand-designed."),
+    ("Self-correction", "Functional", "Verifier failures trigger rollback, and contradicted beliefs remain reviewable (tests/test_hands.py; tests/test_research.py).", "Correction is limited to tested action and textual-belief cases."),
+    ("Persistent identity", "Emerging", "A self-model, narrative, and journal persist across restarts (tests/test_self.py; tests/test_lifecycle.py).", "No long-horizon identity consistency test exists."),
+    ("Symbol grounding", "Emerging", "Filesystem actions change sandbox state and later observations read their consequences (tests/test_hands.py; tests/test_senses.py).", "Grounding is limited to a small synthetic filesystem environment."),
+    ("Procedural learning", "Absent", "No learned policy or reusable action procedure is persisted by the implementation.", "Per-operation success tracking does not itself improve execution skill."),
+    ("Causal reasoning", "Absent", "No causal model or intervention-based learner is implemented.", "Action and outcome logging alone does not establish causal reasoning."),
+    ("Counterfactual reasoning", "Absent", "No counterfactual simulator or tested counterfactual prediction path is implemented.", "Rollback is recovery, not counterfactual reasoning."),
+    ("Abductive reasoning", "Unknown", "Research exploration proposes questions and extracts claims (tests/test_research.py).", "No behavioral test distinguishes novel explanation generation from retrieval."),
+    ("Creativity", "Unknown", "File composition and splitting are available actions (tests/behavior/test_patterns.py).", "Action variety does not show useful novelty or creativity."),
+    ("Theory of mind", "Unknown", "Not demonstrated; no behavioral test or agent model exists.", "No conclusions about social understanding are supported."),
+    ("Empathy", "Unknown", "Not demonstrated; no behavioral test measures prediction of another agent's experience.", "No conclusions about lived experience are supported."),
+    ("Moral judgment", "Unknown", "Not demonstrated; no behavioral test evaluates competing values or moral tradeoffs.", "No conclusions about moral understanding are supported."),
+    ("Adaptive values", "Absent", "Drive weights and value rules are fixed by implementation; no tested experience-based revision exists.", "A change in drive level is not value formation."),
+    ("Self-maintenance", "Functional", "Budget, health, watchdog, rest, checkpoint, and recovery paths have tests and soak evidence (tests/test_body.py; tests/test_lifecycle.py; STATUS.md).", "Maintenance is bounded to configured process and filesystem safeguards."),
+    ("Open-ended lifelong learning", "Unknown", "A 90-minute soak demonstrates continued operation, not lifelong learning (STATUS.md).", "No evidence supports open-ended learning across changing real environments."),
+    ("Qualia", "Unknown", "Not established; no behavioral test can verify subjective experience.", "The existence of subjective experience is not established."),
+    ("Phenomenal consciousness", "Unknown", "Not established; no behavioral test can verify subjective experience.", "The existence of phenomenal consciousness is not established."),
+    ("Sentience", "Unknown", "Not established; no behavioral test can verify subjective experience.", "The existence of sentience is not established."),
+)
+_STATUSES = frozenset(("Absent", "Emerging", "Functional", "Robust", "Unknown"))
+
+
+# Contract signature: scorecard() -> list[dict]
+def scorecard():
+    """Return fresh entries so callers cannot mutate the catalog."""
+    rows = []
+    names = set()
+    for name, status, evidence, limit in _ENTRIES:
+        if status not in _STATUSES or name in names or not all(
+            isinstance(value, str) and value.strip()
+            for value in (name, evidence, limit)
+        ):
+            raise ValueError("invalid capability scorecard catalog entry")
+        names.add(name)
+        rows.append({"name": name, "status": status, "evidence": evidence, "limit": limit})
+    return rows
+
+
+# Contract signature: render() -> str
+def render():
+    """Render a deterministic Markdown report from the evidence catalog."""
+    lines = [
+        "# MARROW capability scorecard",
+        "",
+        "Generated from the checked-in evidence catalog. Status describes tested behavior, not consciousness.",
+        "",
+        "| Capability | Status | Evidence | Limit |",
+        "| --- | --- | --- | --- |",
+    ]
+    for row in scorecard():
+        cells = (row["name"], row["status"], row["evidence"], row["limit"])
+        lines.append("| " + " | ".join(cell.replace("|", "\\|").replace("\n", " ") for cell in cells) + " |")
+    lines.extend(("", "Unknown is an acceptable result. Qualia, phenomenal consciousness, and sentience are not established.", ""))
+    return "\n".join(lines)
+
+
+# Contract signature: main(argv=None) -> int
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Generate MARROW's evidence-linked capability scorecard.")
+    parser.add_argument("path", nargs="?", default="docs/CAPABILITIES.md")
+    args = parser.parse_args(argv)
+    path = Path(args.path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render(), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -461,3 +461,12 @@ variance, abandonment, actual rest ratio, recovery, determinism, and variety.
 Together with the 1,440-tick accelerated run and the 400-tick before/after
 audit, the requested behavior verification is complete. The project venv suite
 passes 287 tests, compileall passes, and the local source history is committed.
+
+## 2026-11-29 — Evidence-linked cognitive scorecard
+
+Added `self/capabilities.py` with an explicit status, behavioral evidence, and
+limit for 26 cognitive capabilities. Wired the scorecard into generated state
+documentation, registered the contract and conformance signatures, and added
+tests that keep subjective-experience claims Unknown. Why: first-person
+narration and long-run behavior are not evidence of qualia or sentience, and
+the project's self-report must make that distinction visible.

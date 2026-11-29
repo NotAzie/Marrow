@@ -46,6 +46,7 @@ MODULES = (
     "self/narrative.py",
     "self/journal.py",
     "self/docs.py",
+    "self/capabilities.py",
     "research/extract.py",
     "research/beliefs.py",
     "research/explore.py",
@@ -90,6 +91,9 @@ SIGNATURES = {
     "self/narrative.py": {"append": ("event",), "read_recent": ()},
     "self/journal.py": {"write": ("entry",)},
     "self/docs.py": {"render": ("state",)},
+    "self/capabilities.py": {
+        "scorecard": (), "render": (), "main": ("argv",),
+    },
     "research/extract.py": {"text": ("pdf_bytes",), "claims": ("text",)},
     "research/beliefs.py": {"assert_": ("claim", "source", "confidence"), "contradict": ("claim",)},
     "research/explore.py": {"next_question": (), "read": ("question", "tick", "checkpoint_id", "known_sources")},

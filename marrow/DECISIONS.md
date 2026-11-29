@@ -68,6 +68,8 @@ One line each: the choice, the alternative rejected, and why. Append-only.
 
 ## Hardening — 2026-11-28
 
+- Cognitive capability claims are recorded in an evidence-linked scorecard with explicit limits; consciousness-related claims remain Unknown — rejected declaring internal experience from first-person language or successful behavior because neither establishes subjective experience.
+
 - The sandbox exposes the complete required action vocabulary through one checkpointed executor and a fixed internal shell command set — rejected arbitrary subprocess execution because shell text can escape the path-confined interface.
 - Goal selection uses measured signed success-rate change times reversibility over cost, deficit tie-break, and an eight-tick novelty deadline — rejected round-robin because it ignores learning yield.
 - Network search and retrieval run in lifecycle rest, while per-tick action sampling is seeded and local — rejected live network calls inside `run_tick` because remote responses break seeded trace replay and can exceed the tick watchdog.

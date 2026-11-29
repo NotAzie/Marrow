@@ -4,10 +4,12 @@ import json
 import math
 
 from marrow.self import narrative
+from marrow.self.capabilities import render as render_capabilities
 
 REQUIRED_FIELDS = ("drives", "memory_ref", "self_model", "goal_queue", "tick", "seed")
 
 
+# Contract signature: render(state) -> md
 def render(state):
     """Render the whole document from `state`; writes nothing."""
     fields = _fields(state)
@@ -17,6 +19,9 @@ def render(state):
     lines += _goals_section(fields["goal_queue"]) + [""]
     lines += _self_model_section(fields["self_model"]) + [""]
     lines += _narration_section(fields["memory_ref"]) + [""]
+    lines += ["## Capability evidence", ""]
+    lines += render_capabilities().splitlines()[2:]
+    lines.append("")
     return "\n".join(lines)
 
 

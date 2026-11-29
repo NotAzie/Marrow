@@ -29,6 +29,9 @@ Every module has a real body and its tests are enabled: all of `core/`,
 `test_self.py` and `test_comms.py`. Nothing is skipped for a stub, and
 `support.pending` no longer appears in the suite.
 
+`test_capabilities.py` checks the evidence-linked capability scorecard,
+including explicit Unknown status for subjective-experience claims.
+
 Tick tests drive a whole cycle, so they need both roots:
 `support.temp_dir()` and `support.isolated_store()`.
 

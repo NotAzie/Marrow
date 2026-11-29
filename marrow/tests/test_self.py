@@ -230,7 +230,8 @@ class TestDocs(unittest.TestCase):
             self.assertTrue(document.startswith("# Marrow at tick 4"))
             for expected in ("## Drives", "curiosity", "## Goals", "`g1`",
                              "## Self-model", '"note": "fixture"', "## Narration",
-                             "I read the contract."):
+                             "I read the contract.", "## Capability evidence",
+                             "Phenomenal consciousness", "Unknown"):
                 self.assertIn(expected, document)
 
     def test_an_idle_organism_says_so(self):
