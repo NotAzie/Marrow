@@ -1,13 +1,16 @@
 # STATUS
 
 Rewritten 2026-11-29 (Asia/Kolkata). All 36 implementation modules are DONE.
-The full suite passes 290 tests; compileall and `git diff --check` pass.
+The full suite passes 291 tests; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
 samples, no failure, and 10/10 behavior checks. The post-change fixed-seed
 400-tick audit completed in 150.82 seconds with 74 rests (18.5%); its ten
 behavior gates pass.
+The accelerated and 90-minute soak figures below predate the outcome-grounded
+composition change; that change has the full test suite and a 50-tick live run,
+but no new long soak yet.
 
 | Layer | Modules | Status | Tests |
 | --- | --- | --- | --- |
@@ -24,6 +27,8 @@ behavior gates pass.
 
 Latest verification:
 
+- [x] Full suite after outcome-grounded composition change: 291 tests pass.
+- [x] Live seed-7 session resumed through tick 50; generated workbench reviews cite observed episode ids, exact prediction/observation counts, failures, and metric limits. This validates artifact generation, not usefulness or external-world understanding.
 - [x] Evidence-linked scorecard covers 26 cognitive capabilities with explicit evidence and limits; qualia, phenomenal consciousness, and sentience remain `Unknown`.
 - [x] Generated `docs/STATE.md` includes the capability evidence table.
 - [x] Full suite after scorecard integration: 290 tests pass.

@@ -110,7 +110,7 @@ def expand(goal, state):
             "contradict_belief": {"statement": contradiction_statement} if contradiction_statement else {"statement": sentence},
             "run_shell": {"command": "ls " + directory},
             "run_test": {"checks": [{"kind": "contains", "path": note, "text": "goal"}]},
-            "compose_file": {"path": scratch, "text": sentence},
+            "compose_file": {"path": scratch, "text": _operational_review(goal)},
             "split_file": {"path": note, "directory": f"workbench/{name}/parts", "lines_per_file": 2},
             "diff": {"left": note, "right": note},
             "journal": {"path": "journal/organism.md", "text": sentence},
@@ -125,6 +125,79 @@ def expand(goal, state):
                           "effect": _FIXED_EFFECTS["compose_file"]})
         steps.append({"op": action, "args": args, "effect": _FIXED_EFFECTS[action]})
     return steps
+
+
+# Contract signature: _operational_review(goal) -> text
+def _operational_review(goal):
+    """Summarize observed execution evidence without claiming task success."""
+    from marrow.memory import episodic
+
+    entries = [entry for entry in episodic.tail(200) if entry.get("kind") == "tick"][-20:]
+    outcomes = []
+    lines = [
+        f"# Operational review: {goal.get('id') or 'goal'}",
+        "",
+        f"Current rationale: {goal.get('rationale') or 'not recorded'}",
+        "",
+        "## Recent observed actions",
+    ]
+    for entry in entries:
+        body = entry.get("body", {})
+        if not isinstance(body, dict):
+            continue
+        tick_outcomes = body.get("outcomes", [])
+        if not isinstance(tick_outcomes, list):
+            continue
+        for outcome in tick_outcomes:
+            if not isinstance(outcome, dict):
+                continue
+            op = outcome.get("op")
+            if not isinstance(op, str) or not op.strip():
+                continue
+            predicted = outcome.get("predicted")
+            observed = outcome.get("observed")
+            ok = outcome.get("ok") is True
+            outcomes.append((op, predicted, observed, ok))
+            lines.append(
+                f"- `{entry.get('id', 'unknown')}` tick {entry.get('t', '?')}: "
+                f"`{op}` predicted `{predicted}`; observed `{observed}`; "
+                f"execution {'succeeded' if ok else 'failed'}."
+            )
+
+    if outcomes:
+        exact = sum(ok and predicted == observed for _, predicted, observed, ok in outcomes)
+        failures = sum(not ok for _, _, _, ok in outcomes)
+        counts = {}
+        for op, predicted, observed, ok in outcomes:
+            row = counts.setdefault(op, {"attempts": 0, "matches": 0, "failures": 0})
+            row["attempts"] += 1
+            row["matches"] += int(ok and predicted == observed)
+            row["failures"] += int(not ok)
+        lines.extend(("", "## Measured record", ""))
+        lines.append(
+            f"Across {len(outcomes)} recorded outcomes, {exact} of {len(outcomes)} "
+            f"predictions matched observations and {failures} "
+            f"{'action' if failures == 1 else 'actions'} failed."
+        )
+        for op in sorted(counts):
+            row = counts[op]
+            lines.append(
+                f"- `{op}`: {row['matches']}/{row['attempts']} prediction matches; "
+                f"{row['failures']} failed executions."
+            )
+    else:
+        lines.extend(("", "No recorded action outcomes are available in the recent tick episodes."))
+
+    lines.extend((
+        "",
+        "## Limits",
+        "",
+        "This report counts agreement between recorded predictions and action labels. "
+        "It does not measure task usefulness or world truth, and it is not evidence "
+        "that a skill improved.",
+        "",
+    ))
+    return "\n".join(lines)
 
 
 def dry_run(steps, state):

@@ -149,6 +149,37 @@ class TestGoals(unittest.TestCase):
 
 
 class TestPlan(unittest.TestCase):
+    def test_composed_review_is_grounded_in_recorded_action_outcomes(self):
+        from marrow.cognition.plan import expand
+        from marrow.memory import episodic
+        from marrow.tests.support import make_goal, make_state
+
+        with support.isolated_store():
+            first = episodic.append({
+                "t": 1, "kind": "tick", "body": {"goal": "goal-curiosity", "outcomes": [
+                    {"op": "read", "predicted": "file read", "observed": "file read", "ok": True},
+                ]},
+            })
+            second = episodic.append({
+                "t": 2, "kind": "tick", "body": {"goal": "goal-curiosity", "outcomes": [
+                    {"op": "write", "predicted": "file created", "observed": "file updated", "ok": True},
+                    {"op": "delete", "predicted": "file deleted", "observed": "error", "ok": False},
+                ]},
+            })
+            state = make_state(tick=3)
+            state.self_model["source"] = second
+            goal = make_goal("goal-curiosity")
+            goal["action"] = "compose_file"
+
+            artifact = expand(goal, state)[-1]["args"]["text"]
+
+        self.assertIn(first, artifact)
+        self.assertIn(second, artifact)
+        self.assertIn("1 of 3 predictions matched observations", artifact)
+        self.assertIn("1 action failed", artifact)
+        self.assertIn("does not measure task usefulness or world truth", artifact)
+        self.assertNotIn("investigates", artifact)
+
     def test_goal_plan_cites_a_seeded_prior_episode_without_changing_its_path(self):
         from marrow.cognition.plan import expand
         from marrow.core.state import State

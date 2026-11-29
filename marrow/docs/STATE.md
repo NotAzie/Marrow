@@ -1,4 +1,4 @@
-# Marrow at tick 0
+# Marrow at tick 50
 
 Generated from the organism's state; nothing here is hand-written.
 
@@ -6,21 +6,360 @@ Generated from the organism's state; nothing here is hand-written.
 
 | drive | level |
 | --- | --- |
-| curiosity | 0.60 |
-| energy | 0.40 |
-| safety | 0.90 |
+| curiosity | 0.92 |
+| energy | 0.50 |
+| research | 0.00 |
+| safety | 0.55 |
 
 ## Goals
 
-_Nothing is queued, so the organism is idle._
+- `goal-curiosity` — drive curiosity deficit 0.92; ask_user measured success-rate change +0.000; action is checkpoint reversible (progress 0.00, reversibility 1.00, cost 1.00, last progress at tick 6)
+- `goal-safety` — drive safety deficit 0.55; ask_user measured success-rate change +0.000; action is checkpoint reversible (progress 0.00, reversibility 1.00, cost 1.00, last progress at tick 6)
+- `goal-energy` — drive energy deficit 0.50; ask_user measured success-rate change +0.000; action is checkpoint reversible (progress 0.00, reversibility 1.00, cost 1.00, last progress at tick 6)
 
 ## Self-model
 
-_It has no model of itself yet._
+```json
+{
+  "goal_last_selected": {
+    "goal-curiosity": 50,
+    "goal-energy": 48,
+    "goal-research": 35,
+    "goal-safety": 45
+  },
+  "goal_ledger": {
+    "counts": {
+      "completed": 9,
+      "created": 12
+    },
+    "goals": {
+      "goal-curiosity": {
+        "attempts": 15,
+        "created_tick": 1,
+        "last_progress_tick": 23,
+        "learning_progress_peak": 1.0,
+        "stalled": 11,
+        "status": "active"
+      },
+      "goal-energy": {
+        "attempts": 0,
+        "created_tick": 50,
+        "last_progress_tick": 50,
+        "learning_progress_peak": 1.0,
+        "stalled": 0,
+        "status": "active"
+      },
+      "goal-research": {
+        "attempts": 5,
+        "created_tick": 31,
+        "last_progress_tick": 31,
+        "learning_progress_peak": 1.0,
+        "stalled": 5,
+        "status": "completed"
+      },
+      "goal-safety": {
+        "attempts": 9,
+        "created_tick": 1,
+        "last_progress_tick": 18,
+        "learning_progress_peak": 1.0,
+        "stalled": 3,
+        "status": "active"
+      }
+    }
+  },
+  "kinds": {
+    "rest": 12,
+    "tick": 50
+  },
+  "last": {
+    "rest": {
+      "episode": "ep-65",
+      "facts_written": 6,
+      "kind": "rest",
+      "research": null,
+      "tick": 48
+    },
+    "tick": {
+      "committed": true,
+      "episode": "ep-67",
+      "goal": "goal-curiosity",
+      "goal_last_selected": {
+        "goal-curiosity": 50,
+        "goal-energy": 48,
+        "goal-research": 35,
+        "goal-safety": 45
+      },
+      "goal_ledger": {
+        "counts": {
+          "completed": 9,
+          "created": 12
+        },
+        "goals": {
+          "goal-curiosity": {
+            "attempts": 15,
+            "created_tick": 1,
+            "last_progress_tick": 23,
+            "learning_progress_peak": 1.0,
+            "stalled": 11,
+            "status": "active"
+          },
+          "goal-energy": {
+            "attempts": 0,
+            "created_tick": 50,
+            "last_progress_tick": 50,
+            "learning_progress_peak": 1.0,
+            "stalled": 0,
+            "status": "active"
+          },
+          "goal-research": {
+            "attempts": 5,
+            "created_tick": 31,
+            "last_progress_tick": 31,
+            "learning_progress_peak": 1.0,
+            "stalled": 5,
+            "status": "completed"
+          },
+          "goal-safety": {
+            "attempts": 9,
+            "created_tick": 1,
+            "last_progress_tick": 18,
+            "learning_progress_peak": 1.0,
+            "stalled": 3,
+            "status": "active"
+          }
+        }
+      },
+      "goal_streak": 2,
+      "kind": "tick",
+      "outcomes": [
+        {
+          "context": "ep-2",
+          "observed": "directory ensured",
+          "ok": true,
+          "op": "mkdir",
+          "predicted": "directory ensured",
+          "subject": "goals/goal-curiosity/cycle-07"
+        },
+        {
+          "context": "ep-2",
+          "observed": "file updated",
+          "ok": true,
+          "op": "write",
+          "predicted": "file updated",
+          "subject": "goals/goal-curiosity/cycle-07/note.md"
+        },
+        {
+          "context": "ep-2",
+          "observed": "file read",
+          "ok": true,
+          "op": "read",
+          "predicted": "file read",
+          "subject": "goals/goal-curiosity/cycle-07/note.md"
+        },
+        {
+          "context": "ep-2",
+          "observed": "question queued",
+          "ok": true,
+          "op": "ask_user",
+          "predicted": "question queued",
+          "subject": "Would you like to review this research question: continual learning?"
+        }
+      ],
+      "research": null,
+      "steps": 4,
+      "tick": 50
+    }
+  },
+  "last_kind": "tick",
+  "last_prediction_error_tick": 41,
+  "observations": 62,
+  "prediction_error_ticks": [
+    29,
+    30,
+    41
+  ],
+  "prediction_errors": 3,
+  "research": {
+    "sources": [
+      "2611.22854v1",
+      "2611.34579v1",
+      "2611.02002v1",
+      "2611.19187v1",
+      "2611.13113v1"
+    ]
+  },
+  "skills": {
+    "append": {
+      "accuracy": 1.0,
+      "attempts": 4,
+      "correct": 4,
+      "last_correct": true,
+      "last_progress_tick": 23,
+      "learning_progress": 0.0
+    },
+    "ask_user": {
+      "accuracy": 1.0,
+      "attempts": 4,
+      "correct": 4,
+      "last_correct": true,
+      "last_progress_tick": 6,
+      "learning_progress": 0.0
+    },
+    "assert_belief": {
+      "accuracy": 1.0,
+      "attempts": 2,
+      "correct": 2,
+      "last_correct": true,
+      "last_progress_tick": 39,
+      "learning_progress": 0.0
+    },
+    "compose_file": {
+      "accuracy": 1.0,
+      "attempts": 6,
+      "correct": 6,
+      "last_correct": true,
+      "last_progress_tick": 8,
+      "learning_progress": 0.0
+    },
+    "contradict_belief": {
+      "accuracy": 1.0,
+      "attempts": 2,
+      "correct": 2,
+      "last_correct": true,
+      "last_progress_tick": 7,
+      "learning_progress": 0.0
+    },
+    "delete": {
+      "accuracy": 1.0,
+      "attempts": 3,
+      "correct": 3,
+      "last_correct": true,
+      "last_progress_tick": 8,
+      "learning_progress": 0.0
+    },
+    "diff": {
+      "accuracy": 1.0,
+      "attempts": 3,
+      "correct": 3,
+      "last_correct": true,
+      "last_progress_tick": 11,
+      "learning_progress": 0.0
+    },
+    "extract_claims": {
+      "accuracy": 1.0,
+      "attempts": 1,
+      "correct": 1,
+      "last_correct": true,
+      "last_progress_tick": 2,
+      "learning_progress": 1.0
+    },
+    "grep": {
+      "accuracy": 1.0,
+      "attempts": 3,
+      "correct": 3,
+      "last_correct": true,
+      "last_progress_tick": 9,
+      "learning_progress": 0.0
+    },
+    "journal": {
+      "accuracy": 1.0,
+      "attempts": 3,
+      "correct": 3,
+      "last_correct": true,
+      "last_progress_tick": 3,
+      "learning_progress": 0.0
+    },
+    "list": {
+      "accuracy": 1.0,
+      "attempts": 4,
+      "correct": 4,
+      "last_correct": true,
+      "last_progress_tick": 1,
+      "learning_progress": 0.0
+    },
+    "mkdir": {
+      "accuracy": 1.0,
+      "attempts": 50,
+      "correct": 50,
+      "last_correct": true,
+      "last_progress_tick": 1,
+      "learning_progress": 0.0
+    },
+    "move": {
+      "accuracy": 1.0,
+      "attempts": 3,
+      "correct": 3,
+      "last_correct": true,
+      "last_progress_tick": 14,
+      "learning_progress": 0.0
+    },
+    "read": {
+      "accuracy": 1.0,
+      "attempts": 51,
+      "correct": 51,
+      "last_correct": true,
+      "last_progress_tick": 1,
+      "learning_progress": 0.0
+    },
+    "run_shell": {
+      "accuracy": 1.0,
+      "attempts": 3,
+      "correct": 3,
+      "last_correct": true,
+      "last_progress_tick": 17,
+      "learning_progress": 0.0
+    },
+    "run_test": {
+      "accuracy": 0.0,
+      "attempts": 3,
+      "correct": 0,
+      "last_correct": false,
+      "learning_progress": 0.0
+    },
+    "split_file": {
+      "accuracy": 1.0,
+      "attempts": 3,
+      "correct": 3,
+      "last_correct": true,
+      "last_progress_tick": 18,
+      "learning_progress": 0.0
+    },
+    "write": {
+      "accuracy": 1.0,
+      "attempts": 55,
+      "correct": 55,
+      "last_correct": true,
+      "last_progress_tick": 1,
+      "learning_progress": 0.0
+    }
+  },
+  "source": "ep-67",
+  "updated": 50
+}
+```
 
 ## Narration
 
-_No narration yet; memory is `mem:7`._
+- **t=34** (rest): I rested after reviewing 46 episodes; I kept 1 sourced facts and recovered my budget. I read arXiv 2611.19187v1 about "active inference" and kept 3 sourced claims after checking them for conflicts.
+- **t=35** (tick): I worked on goal-research and committed True.
+- **t=35** (rest): I rested after reviewing 49 episodes; I kept 1 sourced facts and recovered my budget. I read arXiv 2611.13113v1 about "intrinsic motivation" and kept 5 sourced claims after checking them for conflicts.
+- **t=36** (tick): I worked on goal-safety and committed True.
+- **t=37** (tick): I worked on goal-curiosity and committed True.
+- **t=38** (tick): I worked on goal-curiosity and committed True.
+- **t=39** (tick): I worked on goal-energy and committed True.
+- **t=40** (tick): I worked on goal-curiosity and committed True.
+- **t=41** (tick): I worked on goal-energy and committed True.
+- **t=42** (tick): I worked on goal-energy and committed True.
+- **t=42** (rest): I rested after reviewing 50 episodes; I kept 7 sourced facts and recovered my budget.
+- **t=43** (tick): I worked on goal-curiosity and committed True.
+- **t=44** (tick): I worked on goal-curiosity and committed True.
+- **t=45** (tick): I worked on goal-safety and committed True.
+- **t=46** (tick): I worked on goal-curiosity and committed True.
+- **t=47** (tick): I worked on goal-energy and committed True.
+- **t=48** (tick): I worked on goal-energy and committed True.
+- **t=48** (rest): I rested after reviewing 50 episodes; I kept 6 sourced facts and recovered my budget.
+- **t=49** (tick): I worked on goal-curiosity and committed True.
+- **t=50** (tick): I worked on goal-curiosity and committed True.
 
 ## Capability evidence
 
