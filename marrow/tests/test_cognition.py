@@ -149,6 +149,36 @@ class TestGoals(unittest.TestCase):
 
 
 class TestPlan(unittest.TestCase):
+    def test_dry_run_uses_supported_empirical_successors(self):
+        import os
+        from unittest import mock
+
+        from marrow.cognition.plan import dry_run
+        from marrow.cognition.world_model import capture, observe
+        from marrow.memory import episodic
+
+        with support.temp_dir() as root, support.isolated_store(), mock.patch.dict(
+            os.environ, {"MARROW_SANDBOX": str(root)}
+        ):
+            target = root / "note.txt"
+            target.write_text("stable state", encoding="utf-8")
+            step = {"op": "read", "args": {"path": "note.txt"}}
+            before = capture(step)
+            for tick in range(1, 4):
+                transition = observe(
+                    before, step, before,
+                    {"effect": "learned read transition", "ok": True},
+                )
+                episodic.append({
+                    "t": tick, "kind": "tick", "body": {"world_transitions": [transition]},
+                })
+
+            trace = dry_run([step], support.make_state())
+
+        self.assertEqual(trace[0]["world_prediction"]["samples"], 3)
+        self.assertEqual(trace[0]["predicted_effect"], "learned read transition")
+        self.assertEqual(trace[0]["simulated_successor"]["status"], "known")
+
     def test_composed_review_is_grounded_in_recorded_action_outcomes(self):
         from marrow.cognition.plan import expand
         from marrow.memory import episodic

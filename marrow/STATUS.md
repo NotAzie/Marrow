@@ -1,22 +1,24 @@
 # STATUS
 
-Rewritten 2026-11-29 (Asia/Kolkata). All 36 implementation modules are DONE.
-The full suite passes 292 tests; compileall and `git diff --check` pass.
+Rewritten 2026-11-29 (Asia/Kolkata). All 37 implementation modules are DONE.
+The full suite passes 301 tests; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
 samples, no failure, and 10/10 behavior checks. The post-change fixed-seed
 400-tick audit completed in 150.82 seconds with 74 rests (18.5%); its ten
 behavior gates pass.
-The accelerated and 90-minute soak figures below predate the outcome-grounded
-composition change; that change has the full test suite and a 50-tick live run,
-but no new long soak yet.
+The accelerated and 90-minute soak figures predate the outcome-grounded
+composition and empirical world-model changes. The world-model change has the
+full test suite and a 10-tick isolated live run (41 recorded transitions), but
+no new long soak yet. The model is exact-support and one-step; it does not
+generalize or simulate multi-step futures.
 
 | Layer | Modules | Status | Tests |
 | --- | --- | --- | --- |
 | core | `rng`, `clock`, `state`, `drives`, `tick` | DONE | `test_core`, `test_whole_organism` |
 | memory | `episodic`, `semantic`, `index`, `consolidate` | DONE | `test_memory`, `test_whole_organism` |
-| cognition | `goals`, `plan`, `verify`, `critic` | DONE | `test_cognition`, `behavior/test_patterns` |
+| cognition | `goals`, `plan`, `verify`, `critic`, `world_model` | DONE | `test_cognition`, `test_world_model`, `behavior/test_patterns` |
 | senses | `fs`, `web`, `papers`, `user` | DONE | `test_senses`, `test_research` |
 | hands | `sandbox`, `checkpoint`, `rollback`, `exec` | DONE | `test_hands`, `test_lifecycle` |
 | body | `budget`, `health`, `watchdog`, `lifecycle` | DONE | `test_body`, `test_lifecycle`, `test_whole_organism` |
@@ -27,6 +29,10 @@ but no new long soak yet.
 
 Latest verification:
 
+- [x] Full suite after empirical world-model integration and refused-capture handling: 301 tests pass in 703 seconds; compileall and `git diff --check` pass.
+- [x] Isolated live seed-7 run completed 10 ticks and recorded 41 before/action/after filesystem transitions in episodic memory.
+- [x] World-model acceptance tests pass: unknown transitions stay unknown, exact-support distributions expose sample counts and entropy, and simulation replays only observed successors.
+- [x] Generated `docs/STATE.md` refreshed from the persistent tick-50 state with the world-model scorecard evidence.
 - [x] Full suite after outcome-grounded composition and functional-affect scorecard changes: 292 tests pass.
 - [x] Live seed-7 session resumed through tick 50; generated workbench reviews cite observed episode ids, exact prediction/observation counts, failures, and metric limits. This validates artifact generation, not usefulness or external-world understanding.
 - [x] Evidence-linked scorecard covers 28 cognitive capabilities with explicit evidence and limits; functional affect is `Emerging`, while subjective emotion, qualia, phenomenal consciousness, and sentience remain `Unknown`.

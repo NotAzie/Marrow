@@ -1,7 +1,7 @@
 # MANIFEST
 
 ROOT: `./marrow`
-Status: 36 package modules are implemented against contracts; current behavior
+Status: 37 package modules are implemented against contracts; current behavior
 and soak results are in `STATUS.md` and `BEHAVIOR.md`. See `BUILD_LOG.md`,
 `DECISIONS.md`, and `FAILURES.md` beside this file.
 
@@ -41,7 +41,8 @@ marrow/
 │   ├── goals.py          generate, score, queue
 │   ├── plan.py           expand, dry_run
 │   ├── verify.py         Verdict(pass, reason), check
-│   └── critic.py         review
+│   ├── critic.py         review
+│   └── world_model.py    capture, observe, predict, simulate
 ├── senses/
 │   ├── __init__.py
 │   ├── fs.py             list, read, stat
@@ -78,7 +79,7 @@ marrow/
 ├── contracts/            one .md per module, same relative path
 │   ├── core/{state,drives,rng,tick,clock}.md
 │   ├── memory/{episodic,semantic,consolidate,index}.md
-│   ├── cognition/{goals,plan,verify,critic}.md
+│   ├── cognition/{goals,plan,verify,critic,world_model}.md
 │   ├── senses/{fs,web,papers,user}.md
 │   ├── hands/{exec,sandbox,checkpoint,rollback}.md
 │   ├── body/{watchdog,budget,lifecycle,health}.md
@@ -93,6 +94,7 @@ marrow/
     ├── test_core.py      State, drives, Rng, tick, clock
     ├── test_memory.py    episodic, semantic, consolidate, index
     ├── test_cognition.py goals, plan, verify, critic
+    ├── test_world_model.py empirical sandbox transitions and simulation
     ├── test_senses.py    fs, web, papers, user
     ├── test_hands.py     exec, sandbox, checkpoint, rollback
     ├── test_body.py      watchdog, budget, health
@@ -132,7 +134,7 @@ except `core/tick.py`, which orchestrates everything and is last.
 | 5 | `cognition/goals.py` (state, drives, rng), `cognition/plan.py`, `cognition/verify.py` (independent) | layers 1–4 |
 | 6 | `cognition/critic.py` | plan trace, verify verdict |
 | 7 | `hands/exec.py` (sandbox, checkpoint, rollback), `senses/fs.py` (sandbox), `senses/web.py`, `senses/papers.py`, `senses/user.py` | layers 0–6 |
-| 8 | `research/extract.py` (pypdf, papers), `research/beliefs.py` (semantic), `research/explore.py` (papers, beliefs, episodic) | layers 2–7 |
+| 8 | `research/extract.py` (pypdf, papers), `research/beliefs.py` (semantic), `research/explore.py` (papers, beliefs, episodic), `cognition/world_model.py` (sandbox, episodic) | layers 2–7 |
 | 9 | `self/model.py`, `self/narrative.py`, `self/journal.py`, `self/capabilities.py`, `self/docs.py` | layers 1–8 |
 | 10 | `comms/report.py` (state, read-only) | layers 1–9 |
 | 11 | `core/tick.py` | all of the above |
@@ -183,7 +185,7 @@ Never reordered.
 
 ## Implementation status
 
-All 36 package modules have full bodies. Hardening gates cover action and
+All 37 package modules have full bodies. Hardening gates cover action and
 subject variety, seeded replay, loop bounds, goal lifecycle, rest, and watchdog
 recovery. `MARROW_DT_MULTIPLIER` defaults to 1; the accelerated harness sets it
 to 60 and samples all ten gates every 60 work ticks. Current runs and module

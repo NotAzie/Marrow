@@ -45,6 +45,14 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertEqual(entries["Subjective emotion"]["status"], "Unknown")
         self.assertIn("not established", entries["Subjective emotion"]["limit"].lower())
 
+    def test_world_model_is_emerging_and_claims_only_exact_support(self):
+        from marrow.self.capabilities import scorecard
+
+        entry = next(row for row in scorecard() if row["name"] == "Empirical world model")
+        self.assertEqual(entry["status"], "Emerging")
+        self.assertIn("exact state/action", entry["limit"])
+        self.assertIn("unseen transitions", entry["limit"])
+
 
 if __name__ == "__main__":
     unittest.main()

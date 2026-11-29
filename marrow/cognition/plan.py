@@ -4,6 +4,7 @@ import re
 
 from marrow.body import budget
 from marrow.core.rng import Rng
+from marrow.cognition import world_model
 from marrow.hands import sandbox
 
 _SAFE = re.compile(r"[^a-z0-9._-]+")
@@ -221,16 +222,32 @@ def dry_run(steps, state):
     trace = []
     for index, (op, args) in enumerate(parsed):
         entry = {"step": index, "op": op, "args": args}
+        step = {"op": op, "args": args}
+        try:
+            world_state = world_model.capture(step)
+        except PermissionError:
+            world_state = None
+        if world_state is None:
+            world_prediction = {"status": "unknown", "samples": 0, "outcomes": [], "outcome_entropy_bits": None}
+            simulated_successor = {"status": "unknown", "samples": 0, "next_state": None, "source": None}
+        else:
+            world_prediction = world_model.predict(world_state, step)
+            simulated_successor = world_model.simulate(world_state, step, sample=0)
+        entry["world_prediction"] = world_prediction
+        entry["simulated_successor"] = simulated_successor
         if costs[index] is None:
             # Not modellable: say so instead of guessing, so the planner can refuse it.
             entry.update({"model": "unknown", "predicted_effect": None, "predicates": {}, "cost": None})
         else:
             path_value = args.get("path") or args.get("source") or args.get("left")
             within = True if path_value is None else _within_sandbox(path_value)
+            predicted_effect = _predicted_effect(op, within, args)
+            if world_prediction["samples"] >= 3 and world_prediction["outcomes"]:
+                predicted_effect = world_prediction["outcomes"][0]["effect"]
             entry.update(
                 {
                     "model": "known",
-                    "predicted_effect": _predicted_effect(op, within, args),
+                    "predicted_effect": predicted_effect,
                     "predicates": {"within_sandbox": within, "affordable_in_budget": affordable},
                     "cost": costs[index],
                 }
