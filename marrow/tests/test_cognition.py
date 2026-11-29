@@ -507,6 +507,30 @@ class TestVerify(unittest.TestCase):
         self.assertFalse(verdict.pass_)
         self.assertIn("PermissionError", verdict.reason)
 
+    def test_filesystem_checks_are_reexecuted_against_actual_sandbox_files(self):
+        import os
+        from unittest import mock
+        from marrow.cognition.verify import check
+
+        checks = [
+            {"kind": "exists", "path": "a.txt"},
+            {"kind": "contains", "path": "a.txt", "text": "goal"},
+            {"kind": "equal_files", "left": "a.txt", "right": "b.txt"},
+        ]
+        observed = {"op": "run_test", "passed": True, "checks": [
+            {"kind": item["kind"], "passed": True} for item in checks
+        ]}
+        criterion = [{"kind": "filesystem_checks", "name": "sandbox checks hold", "checks": checks}]
+        with support.temp_dir() as root:
+            (root / "a.txt").write_text("goal note\n", encoding="utf-8")
+            (root / "b.txt").write_text("goal note\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}):
+                accepted = check({"observed": [observed]}, criterion)
+                (root / "b.txt").write_text("different\n", encoding="utf-8")
+                rejected = check({"observed": [observed]}, criterion)
+        self.assertTrue(accepted.pass_)
+        self.assertFalse(rejected.pass_)
+
     def test_sourced_research_criterion_requires_resolved_claim_provenance(self):
         from marrow.cognition import verify
 

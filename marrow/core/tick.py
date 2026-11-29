@@ -1,6 +1,7 @@
 """The tick loop. Contract: contracts/core/tick.md"""
 
 import math
+import copy
 import os
 
 from marrow.body import watchdog
@@ -141,7 +142,6 @@ def run_tick(state):
             for index, (step, result) in enumerate(zip(steps, results))
         ]
         artifact = {
-            "steps": steps,
             "observed": observed,
             "ok": all(result["ok"] for result in results[:3]),
             "perceived": perceived,
@@ -159,6 +159,13 @@ def run_tick(state):
                     "directory": args.get("directory"),
                     "source_before": pre_action_sources.get(index),
                     "lines_per_file": args.get("lines_per_file", 20),
+                })
+            elif step.get("op") == "run_test" and results[index]["ok"]:
+                checks = copy.deepcopy(step.get("args", {}).get("checks"))
+                criteria.append({
+                    "kind": "filesystem_checks",
+                    "name": "run_test checks match actual files",
+                    "checks": checks,
                 })
         verdict = verify.check(artifact, criteria)                    # 7 verify
 

@@ -572,3 +572,15 @@ only failure was the scorecard boundary phrase asserted by
 `test_task_verification_is_emerging_and_limits_its_claim`. The wording is
 restored and focused scorecard, verifier, and rollback tests pass. The full
 rerun passes 312 tests in 745 seconds.
+
+## 2026-11-29 — Re-execute declared filesystem checks independently
+
+Added `filesystem_checks` verification for the `run_test` DSL. The verifier
+re-runs `exists`, `contains`, and `equal_files` against sandbox paths and
+requires the action's reported outcomes to match. Successful tick `run_test`
+actions receive a deep-copied criterion; the artifact no longer contains
+planner steps, closing a mutable-state boundary leak. Acceptance tests first
+failed because the verifier did not support the criterion, tick did not pass
+it, and a changed file committed. They now pass and prove rollback has zero
+workspace residue. The full suite passes 316 tests in 702.592 seconds;
+compileall and `git diff --check` pass. Capability and state docs regenerated.
