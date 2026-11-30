@@ -447,6 +447,12 @@ class TestPlan(unittest.TestCase):
 
 
 class TestVerify(unittest.TestCase):
+    def test_acceptance_contract_validation_rejects_unknown_kinds(self):
+        from marrow.cognition.verify import validate
+
+        with self.assertRaisesRegex(ValueError, "unknown criterion kind"):
+            validate([{"kind": "invented", "name": "must not pass"}])
+
     def test_task_file_criterion_checks_actual_contents_not_artifact_shape(self):
         import os
         from unittest import mock

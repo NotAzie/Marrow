@@ -629,3 +629,38 @@ the corrected full suite passes 334 tests in 991.844 seconds.
 before its result could be read; polling returned an unknown process id and
 process inspection showed no live unittest. Reran the full suite to completion
 and recorded its actual 334-test result.
+
+## 2026-11-30 — External acceptance contract edge cases
+
+**Errors:** Initial task acceptance fixtures used `file_equals`, which accepts
+a path artifact rather than the tick's detached observation artifact, and a
+missing-acceptance test also omitted required action steps. A validator test
+expected the shorter error phrase `unknown kind`. The first criterion binding
+test also demonstrated that a task could name a pre-existing file unrelated to
+its requested action and still parse.
+**Causes:** The acceptance interface had not yet been bound to the tick artifact
+shape or the task action sequence; test fixture validation order and wording
+were also wrong.
+**Prevention:** Task contracts now require a supported non-generic predicate
+bound to the same operation and operands as a declared step. JSON strings for
+`file_content.expected` are normalized to bytes. The missing-acceptance test
+supplies a valid step so it reaches the intended guard. Verifier validation
+reports the explicit `unknown criterion kind` error. Focused integration tests
+verify successful external acceptance and zero-residue rollback on a failed
+predicate.
+
+**Error:** A truncated JSON task envelope containing the task discriminator was
+initially treated as an ordinary message.
+**Cause:** JSON parsing returned `None` for every decode error.
+**Prevention:** Malformed text containing the task marker is rejected and logged
+as invalid task input; unrelated non-JSON chat remains an ordinary message.
+
+**Error:** An accepted multi-step external task initially marked its terminal
+operation as a measured skill task, contaminating operation-specific task
+success rates with whole-objective outcomes.
+**Cause:** Local task-verification flags were reused for an external objective
+whose acceptance may depend on several different operations.
+**Prevention:** External task acceptance is recorded in a separate tick/self
+model record; its steps do not increment operation-specific measured task
+attempts. The acceptance integration test asserts both the task result and the
+unchanged per-operation task count.

@@ -7,7 +7,7 @@ import os
 
 from marrow.body import watchdog
 from marrow.body import budget
-from marrow.cognition import critic, goals, plan, verify, world_model
+from marrow.cognition import critic, goals, plan, tasks, verify, world_model
 from marrow.core import clock, drives
 from marrow.core.state import State
 from marrow.hands import checkpoint, exec as hands_exec, rollback, sandbox
@@ -76,6 +76,7 @@ def run_tick(state):
 
     try:
         perceived = user.pending()                                    # 1 perceive
+        external_task, rejected_tasks = tasks.dequeue(perceived)
         _check_timeout(started, "perceive")
 
         levels = _appraise(state)                                       # 2 appraise
@@ -95,10 +96,17 @@ def run_tick(state):
             for candidate in candidates:
                 candidate["action"] = "read"
         queue = _queue(planning_state, candidates) # 3 plan
-        selected_goal = queue[0]["id"] if queue else None
+        selected_goal = (
+            f"task-{external_task['id']}" if external_task is not None
+            else queue[0]["id"] if queue else None
+        )
         goal_streak = _goal_streak(state, selected_goal)
         repeated_action = False
-        steps = plan.expand(queue[0], planning_state) if queue else []
+        steps = (
+            copy.deepcopy(external_task["steps"])
+            if external_task is not None
+            else plan.expand(queue[0], planning_state) if queue else []
+        )
         _check_timeout(started, "plan")
 
         trace = plan.dry_run(steps, planning_state)                   # 4 dry_run
@@ -181,15 +189,22 @@ def run_tick(state):
             }
             for index, (step, result) in enumerate(zip(steps, results))
         ]
+        if external_task is not None and outcomes:
+            for outcome in outcomes:
+                outcome["task_measured"] = False
         artifact = {
             "observed": observed,
-            "ok": all(result["ok"] for result in results[:3]),
+            "ok": all(result["ok"] for result in results)
+                  if external_task is not None else all(result["ok"] for result in results[:3]),
             "perceived": perceived,
         }
         _check_timeout(started, "observe")
 
-        criteria = list(_DEFAULT_CRITERIA)
-        for index, step in enumerate(steps):
+        criteria = (
+            copy.deepcopy(external_task["acceptance"])
+            if external_task is not None else list(_DEFAULT_CRITERIA)
+        )
+        for index, step in enumerate(steps if external_task is None else ()):
             if step.get("op") == "split_file" and results[index]["ok"]:
                 args = step.get("args", {})
                 criteria.append({
@@ -270,6 +285,8 @@ def run_tick(state):
                 })
         verdict = verify.check(artifact, criteria)                    # 7 verify
         for index, outcome in enumerate(outcomes):
+            if external_task is not None:
+                break
             if not outcome["task_measured"]:
                 continue
             criterion_present = _task_criterion_present(criteria, outcome["op"])
@@ -322,7 +339,14 @@ def run_tick(state):
                 "t": state.tick + 1,
                 "kind": "tick",
                 "body": {
-                    "goal": queue[0]["id"] if queue else None,
+                    "goal": selected_goal,
+                    "external_task": ({
+                        "id": external_task["id"],
+                        "source_id": external_task["source_id"],
+                        "objective": external_task["objective"],
+                        "accepted": bool(artifact["ok"] and verdict.pass_),
+                    } if external_task is not None else None),
+                    "rejected_tasks": rejected_tasks,
                     "goal_events": goal_events,
                     "research": research_report,
                     "stop_reason": "repeated_action" if repeated_action else None,
@@ -352,12 +376,18 @@ def run_tick(state):
                 "episode": episode_id,
                 "steps": len(steps),
                 "committed": committed,
-                "goal": queue[0]["id"] if queue else None,
-                "goal_last_selected": _record_goal_visit(state.self_model, queue[0]["id"] if queue else None, state.tick + 1),
+                "goal": selected_goal,
+                "goal_last_selected": _record_goal_visit(state.self_model, selected_goal, state.tick + 1),
                 "goal_ledger": goal_ledger,
                 "research": research_report,
                 "goal_streak": goal_streak,
                 "outcomes": outcomes,
+                "external_task": ({
+                    "id": external_task["id"],
+                    "source_id": external_task["source_id"],
+                    "objective": external_task["objective"],
+                    "accepted": bool(artifact["ok"] and verdict.pass_),
+                } if external_task is not None else None),
             }
         )
     except BaseException as exc:

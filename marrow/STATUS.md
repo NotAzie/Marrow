@@ -1,7 +1,7 @@
 # STATUS
 
-Rewritten 2026-11-30 (Asia/Kolkata). All 37 implementation modules are DONE.
-The full suite passes 334 tests in 991.844 seconds; compileall and `git diff --check` pass.
+Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
+The full suite passes 346 tests in 1,082.284 seconds; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -18,7 +18,7 @@ generalize or simulate multi-step futures.
 | --- | --- | --- | --- |
 | core | `rng`, `clock`, `state`, `drives`, `tick` | DONE | `test_core`, `test_whole_organism` |
 | memory | `episodic`, `semantic`, `index`, `consolidate` | DONE | `test_memory`, `test_whole_organism` |
-| cognition | `goals`, `plan`, `verify`, `critic`, `world_model` | DONE | `test_cognition`, `test_world_model`, `behavior/test_patterns` |
+| cognition | `goals`, `plan`, `verify`, `critic`, `world_model`, `tasks` | DONE | `test_cognition`, `test_world_model`, `test_tasks`, `behavior/test_patterns` |
 | senses | `fs`, `web`, `papers`, `user` | DONE | `test_senses`, `test_research` |
 | hands | `sandbox`, `checkpoint`, `rollback`, `exec` | DONE | `test_hands`, `test_lifecycle` |
 | body | `budget`, `health`, `watchdog`, `lifecycle` | DONE | `test_body`, `test_lifecycle`, `test_whole_organism` |
@@ -29,17 +29,22 @@ generalize or simulate multi-step futures.
 
 ## Project objective status
 
-The attached P0–P15 objective is not complete. The read-only Phase 1 audit is
-recorded in `PROBLEM_MAP.md`. P0 is the active capability-level priority:
-local operation predicates are implemented, but meaningful externally
-grounded task acceptance is not. The 37-module “DONE” table above means their
+The attached P0–P15 objective is not complete. The Phase 1 audit is recorded in
+`PROBLEM_MAP.md`. P0 is partially implemented: external inbox contracts carry
+task objectives, ordered sandbox actions, and detached acceptance criteria;
+tasks are checkpointed in a bounded FIFO and committed only when every action
+and its supplied predicates pass. External task outcomes are kept separate
+from operation-skill learning. Autonomous drive-generated goals still lack
+external acceptance, and predicate truth does not prove the objective's value.
+The 38-module “DONE” table above means their
 current contracts/tests are implemented; it does not mean the larger P0–P15
-capabilities are solved. No implementation change was made as part of this
-audit step.
+capabilities are solved.
 
 Latest verification:
 
 - [x] Full suite after separating verified task progress from effect-prediction accuracy: 334 tests pass in 991.844 seconds; compileall and `git diff --check` pass.
+- [x] External inbox contracts execute through the fixed tick path; acceptance failure rolls back workspace changes and the FIFO task queue, and accepted task results do not alter operation-skill task rates.
+- [x] Final full suite for external task acceptance integration: 346 tests pass in 1,082.284 seconds.
 - [x] Task-success rate requires operation-specific criterion coverage; first measured success remains in the self-model but does not regulate curiosity until a repeated attempt establishes an observed rate change.
 - [x] Whole-organism five-tick coverage and ten-tick novelty-floor tests pass after the revised curiosity gate.
 - [x] Full suite after experience-aware action selection: 330 tests pass in 870.693 seconds; compileall and `git diff --check` pass.
@@ -65,7 +70,7 @@ Latest verification:
 - [x] Paper research is checked against a fixed source/disposition criterion; verifier checks report provenance/count consistency only and does not establish claim truth.
 - [x] Full suite after task-specific file verification: 304 tests pass in 588 seconds; compileall and `git diff --check` pass.
 - [x] Verifier independently rereads sandboxed file artifacts and checks exact UTF-8 acceptance content; mismatch and sandbox escape tests pass.
-- [ ] P0 remains incomplete: only `split_file` and checkpointed research have task-specific checks; autonomous goals mostly lack externally grounded task specifications.
+- [ ] P0 remains incomplete: external inbox tasks have acceptance predicates, but autonomous goals mostly lack externally grounded specifications and objective value is not measurable here.
 - [x] Full suite after empirical world-model integration and refused-capture handling: 301 tests pass in 703 seconds; compileall and `git diff --check` pass.
 - [x] Isolated live seed-7 run completed 10 ticks and recorded 41 before/action/after filesystem transitions in episodic memory.
 - [x] World-model acceptance tests pass: unknown transitions stay unknown, exact-support distributions expose sample counts and entropy, and simulation replays only observed successors.

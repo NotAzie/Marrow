@@ -671,3 +671,27 @@ and regression risks. The audit confirms operation verification is not
 meaningful task verification: MARROW cannot establish that most self-generated
 goals have an independent acceptance criterion. No source implementation was
 changed in this audit phase. P0 remains the next capability-level priority.
+
+## 2026-11-30 — Add externally specified task acceptance
+
+Started with failing acceptance tests. Added `cognition/tasks.py` to parse
+versioned task envelopes from the existing inbox, reject unsupported or
+unbound criteria, and keep multiple requests in a bounded FIFO under
+`MARROW_DATA/tasks.json`. Queue updates sit inside the tick checkpoint. The
+tick now runs one supplied action sequence through the normal dry-run, sandbox,
+executor, verifier, and rollback path, with success gated by the detached
+submitter-provided acceptance predicates. Ordinary chat input still follows
+the prior path. A failed predicate restores both the workspace and task queue;
+integration tests verify this and the accepted-task source record. This makes
+external acceptance executable, but does not prove objective value, sender
+identity, or acceptance coverage for autonomous drive-generated goals.
+
+Focused conformance, task, cognition, lifecycle, whole-organism, and capability
+checks pass 157 tests; a subsequent focused run passes 49 tests. Full-suite
+verification of the initial integration passed 345 tests in 1,082.065 seconds.
+Review then found that external objective results were incorrectly attached to
+the final operation's learning statistics; separate task recording corrected
+that attribution. Parser handling now rejects truncated task JSON without
+misclassifying ordinary messages that merely mention the task marker. The final
+full suite on this code passes 346 tests in 1,082.284 seconds. The last focused
+run passed 159 tests; compileall and diff checks pass.
