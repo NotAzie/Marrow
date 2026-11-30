@@ -751,3 +751,17 @@ belief-confidence calibration, which remains absent. Focused world-model,
 capability, and conformance tests pass (35). The complete suite passes all 361
 tests in 717.058 seconds; compileall and `git diff --check` pass. No tick
 timeout or behavior gate was weakened.
+
+## 2026-11-30 — Search actively for counterevidence
+
+Added `research.explore.challenge` to derive a bounded paper query from a
+stored fact, inspect extracted source claims, and retain a candidate only when
+the existing contradiction check resolves back to the exact target fact id.
+Checkpointed lifecycle rest now selects an unchallenged sourced fact at
+confidence 0.4 or lower before ordinary topic exploration. Empty results and
+network failures remain explicitly non-disconfirming. Tests cover a real
+paper-backed contradiction, unrelated-source rejection, unreachable search,
+preservation of the target fact, and autonomous lifecycle selection. The
+focused research, lifecycle, capability, and conformance run passes 51 tests;
+the complete suite passes all 366 tests in 744.142 seconds. Compileall and diff
+checks pass; tick timeout and behavior assertions remain unchanged.

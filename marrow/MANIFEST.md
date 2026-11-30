@@ -72,7 +72,7 @@ marrow/
 │   └── capabilities.py   scorecard, render, main
 ├── research/
 │   ├── __init__.py
-│   ├── explore.py       next_question, read
+│   ├── explore.py       next_question, read, challenge
 │   ├── extract.py        text, claims
 │   └── beliefs.py        assert_, contradict
 ├── comms/

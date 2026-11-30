@@ -74,6 +74,14 @@ class TestCapabilityScorecard(unittest.TestCase):
                       entries["Predictive calibration"]["limit"])
         self.assertEqual(entries["Confidence calibration"]["status"], "Absent")
 
+    def test_counterevidence_seeking_is_limited_and_source_linked(self):
+        from marrow.self.capabilities import scorecard
+
+        entry = next(row for row in scorecard() if row["name"] == "Counterevidence seeking")
+        self.assertEqual(entry["status"], "Emerging")
+        self.assertIn("exact target fact", entry["evidence"])
+        self.assertIn("no candidate's truth", entry["limit"])
+
     def test_task_verification_is_emerging_and_limits_its_claim(self):
         from marrow.self.capabilities import scorecard
 

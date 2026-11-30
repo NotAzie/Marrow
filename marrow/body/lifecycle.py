@@ -56,10 +56,16 @@ def rest(state):
                 for source in list(persisted_sources) + recent_sources
                 if isinstance(source, str) and source.strip()
             ))
-            question = explore.next_question()
-            research_report = explore.read(
-                question, state.tick, checkpoint_id, known_sources
-            )
+            target = _challenge_candidate(history)
+            if target is not None:
+                research_report = explore.challenge(
+                    target["id"], state.tick, checkpoint_id, known_sources
+                )
+            else:
+                question = explore.next_question()
+                research_report = explore.read(
+                    question, state.tick, checkpoint_id, known_sources
+                )
             research_report = dict(research_report)
             stored_claims = []
             for claim in research_report.get("claims", []):
@@ -151,6 +157,28 @@ def rest(state):
         "sleep": sleep_report,
         "research": research_report,
     }
+
+
+def _challenge_candidate(history):
+    """Select the weakest unchallenged low-confidence sourced fact, if any."""
+    challenged = {
+        entry.get("body", {}).get("target_fact_id")
+        for entry in history
+        if entry.get("kind") == "belief_challenge"
+        and isinstance(entry.get("body"), dict)
+    }
+    candidates = semantic.query(
+        ["the", "is", "are", "was", "were", "has", "have", "can", "will", "of", "in", "a"],
+        100,
+    )
+    eligible = [
+        fact for fact in candidates
+        if fact.get("id") not in challenged
+        and isinstance(fact.get("confidence"), (int, float))
+        and not isinstance(fact.get("confidence"), bool)
+        and fact["confidence"] <= 0.4
+    ]
+    return min(eligible, key=lambda fact: (fact["confidence"], fact["id"])) if eligible else None
 
 
 def _research_narrative(report):

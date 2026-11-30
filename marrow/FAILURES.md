@@ -756,3 +756,14 @@ not yet distinguish predictive calibration from semantic-belief confidence.
 evidence-catalog entry while keeping belief-confidence calibration explicitly
 Absent. Focused checks pass, followed by a complete 361-test pass in 717.058
 seconds; compileall and `git diff --check` pass.
+
+## 2026-11-30 — Targeted counterevidence search
+
+**Expected acceptance-test red:** The initial targeted challenge test failed
+because `research.explore.challenge` did not exist. The lifecycle integration
+test also confirmed that a weak stored belief was ignored during rest.
+**Prevention:** Add a checkpointed targeted query that validates candidate
+contradictions against the exact target fact id, and prioritize unchallenged
+low-confidence facts at rest. Failed and empty searches remain non-disconfirming.
+The focused 51-test set and full 366-test suite pass in 744.142 seconds;
+compileall and diff checks pass.

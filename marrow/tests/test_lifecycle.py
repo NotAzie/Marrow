@@ -6,6 +6,35 @@ from marrow.tests import support
 
 
 class TestLifecycle(unittest.TestCase):
+    def test_rest_prioritizes_checkpointed_challenge_of_weak_unreviewed_belief(self):
+        from unittest import mock
+        from marrow.body import lifecycle
+        from marrow.core.state import State
+        from marrow.memory import semantic
+
+        state = State(
+            drives={"research": 0.8, "energy": 0.2},
+            memory_ref="mem:belief-challenge",
+            self_model={}, goal_queue=[], tick=9, seed=7,
+        )
+        with support.isolated_store():
+            fact_id = semantic.write(
+                {"statement": "Solar panels increase output in shade.", "confidence": 0.2},
+                "study:target",
+            )
+            with mock.patch("marrow.research.explore.challenge", return_value={
+                "status": "searched_no_counterevidence", "question": "solar panel shade",
+                "source": "study:search", "target": semantic.get(fact_id),
+                "counterevidence": [], "claims": [], "conflict_records": [],
+                "error": None, "episode_id": "ep-challenge",
+            }) as challenge:
+                result = lifecycle.rest(state)
+
+        self.assertEqual(challenge.call_args.args[0], fact_id)
+        self.assertEqual(challenge.call_args.args[1], state.tick)
+        self.assertEqual(challenge.call_args.args[2], result["checkpoint_id"])
+        self.assertEqual(result["research"]["status"], "searched_no_counterevidence")
+
     def test_real_rest_transitions_stay_between_ten_and_thirty_five_percent(self):
         from marrow.body import lifecycle, watchdog
         from marrow.core.state import State
