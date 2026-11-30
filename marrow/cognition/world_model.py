@@ -444,8 +444,10 @@ def hypothesize(action, min_support=2):
         } for index, (_, group) in enumerate(supported)]
         candidates.append({
             "kind": "observational_association",
+            "action": _copy(normalized_action),
             "feature": feature,
             "values": values,
+            "baseline_outcomes": _distribution(supported_records),
             "information_gain_bits": round(gain, 6),
             "sources": source_ids,
             "discriminating_observation": {
@@ -460,6 +462,134 @@ def hypothesize(action, min_support=2):
     candidates = candidates[:32]
     status = "candidates" if candidates else "insufficient_evidence"
     return _hypothesis_report(status, normalized_action, records, candidates, baseline_entropy)
+
+
+# Contract signature: evaluate_hypothesis(hypothesis) -> report
+def evaluate_hypothesis(hypothesis):
+    """Compare a candidate and its unconditional baseline on later episodes."""
+    candidate = _validate_hypothesis(hypothesis)
+    source_numbers = [int(source[3:]) for source in candidate["sources"]]
+    cutoff = max(source_numbers)
+    action_key = _canonical(candidate["action"])
+    value_distributions = {
+        _canonical(row["value"]): _probability_map(row["outcomes"])
+        for row in candidate["values"]
+    }
+    baseline = _probability_map(candidate["baseline_outcomes"])
+    candidate_scores = []
+    baseline_scores = []
+    held_out_sources = []
+    for entry in episodic.tail(MAX_HISTORY):
+        source = entry.get("id")
+        if not isinstance(source, str) or not source.startswith("ep-"):
+            continue
+        suffix = source[3:]
+        if not suffix.isdigit() or int(suffix) <= cutoff:
+            continue
+        body = entry.get("body", {})
+        transitions = body.get("world_transitions", []) if isinstance(body, dict) else []
+        if not isinstance(transitions, list):
+            continue
+        source_used = False
+        for transition in transitions:
+            if not isinstance(transition, dict):
+                raise ValueError("stored world transition must be a dict")
+            stored_action = transition.get("action")
+            if not isinstance(stored_action, dict):
+                continue
+            stored_op, stored_args = _action(stored_action)
+            if _canonical({"op": stored_op, "args": stored_args}) != action_key:
+                continue
+            before = transition.get("before")
+            effect = transition.get("effect")
+            ok = transition.get("ok")
+            if not isinstance(before, dict) or not isinstance(effect, str) or not isinstance(ok, bool):
+                raise ValueError("stored hypothesis transition is malformed")
+            features = _flatten_features(before)
+            value_key = _canonical(features[candidate["feature"]]) if candidate["feature"] in features else None
+            predicted = value_distributions.get(value_key)
+            if predicted is None:
+                continue
+            actual = _canonical({"effect": effect, "ok": ok})
+            candidate_scores.append(_brier(predicted, actual))
+            baseline_scores.append(_brier(baseline, actual))
+            source_used = True
+        if source_used and source not in held_out_sources:
+            held_out_sources.append(source)
+
+    common = {
+        "training_sources": list(candidate["sources"]),
+        "held_out_sources": held_out_sources,
+        "held_out_samples": len(candidate_scores),
+    }
+    if not candidate_scores:
+        return {
+            "status": "insufficient_data", **common,
+            "candidate_brier": None, "baseline_brier": None,
+            "improvement": None, "supported": None,
+        }
+    candidate_brier = math.fsum(candidate_scores) / len(candidate_scores)
+    baseline_brier = math.fsum(baseline_scores) / len(baseline_scores)
+    return {
+        "status": "evaluated", **common,
+        "candidate_brier": round(candidate_brier, 6),
+        "baseline_brier": round(baseline_brier, 6),
+        "improvement": round(baseline_brier - candidate_brier, 6),
+        "supported": candidate_brier < baseline_brier,
+    }
+
+
+def _validate_hypothesis(hypothesis):
+    if not isinstance(hypothesis, dict) or hypothesis.get("kind") != "observational_association":
+        raise ValueError("hypothesis must be an observational_association candidate")
+    op, args = _action(hypothesis.get("action"))
+    feature = hypothesis.get("feature")
+    values = hypothesis.get("values")
+    sources = hypothesis.get("sources")
+    if not isinstance(feature, str) or not feature or not isinstance(values, list) or len(values) < 2:
+        raise ValueError("hypothesis requires a feature and at least two values")
+    if not isinstance(sources, list) or not sources:
+        raise ValueError("hypothesis requires source episode ids")
+    if any(not isinstance(source, str) or not source.startswith("ep-") or not source[3:].isdigit() for source in sources):
+        raise ValueError("hypothesis sources must be episodic ids")
+    seen = set()
+    for row in values:
+        if not isinstance(row, dict) or "value" not in row or row.get("support", 0) <= 0:
+            raise ValueError("hypothesis values require a value and positive support")
+        key = _canonical(row["value"])
+        if key in seen:
+            raise ValueError("hypothesis feature values must be unique")
+        seen.add(key)
+        _probability_map(row.get("outcomes"))
+    _probability_map(hypothesis.get("baseline_outcomes"))
+    return {
+        "action": {"op": op, "args": args}, "feature": feature,
+        "values": values, "sources": sources,
+        "baseline_outcomes": hypothesis["baseline_outcomes"],
+    }
+
+
+def _probability_map(outcomes):
+    if not isinstance(outcomes, list) or not outcomes:
+        raise ValueError("outcome distribution must be a non-empty list")
+    probabilities = {}
+    for row in outcomes:
+        if not isinstance(row, dict) or not isinstance(row.get("effect"), str) or not isinstance(row.get("ok"), bool):
+            raise ValueError("outcome distribution row is malformed")
+        probability = row.get("probability")
+        if isinstance(probability, bool) or not isinstance(probability, (int, float)) or not math.isfinite(probability) or probability < 0 or probability > 1:
+            raise ValueError("outcome probability must be finite and between zero and one")
+        identity = _canonical({"effect": row["effect"], "ok": row["ok"]})
+        probabilities[identity] = probability
+    if not math.isclose(math.fsum(probabilities.values()), 1.0, rel_tol=0.0, abs_tol=1e-5):
+        raise ValueError("outcome probabilities must sum to one")
+    return probabilities
+
+
+def _brier(probabilities, actual):
+    identities = set(probabilities)
+    identities.add(actual)
+    return math.fsum((probabilities.get(identity, 0.0) - (identity == actual)) ** 2 for identity in identities)
 
 
 def _flatten_features(value, prefix="", depth=0):

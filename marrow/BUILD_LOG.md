@@ -778,3 +778,18 @@ return `insufficient_evidence`. Acceptance tests cover support, provenance,
 competing contexts, and singleton rejection. Focused world-model, conformance,
 and capability tests pass 39 tests. The full suite passes 369 tests in 951.141
 seconds, including seeded behavior checks; compileall and diff checks pass.
+
+
+## 2026-11-30 — Held-out observational hypothesis evaluation
+
+Added a chronology-safe evaluator for generated world-model hypotheses.
+Candidates now include their normalized action and the unconditional outcome
+baseline. Evaluation excludes all source episodes and earlier episodes, then
+compares multiclass Brier scores on later exact-action observations with a
+matching candidate feature value. No later evidence yields explicit
+`insufficient_data`; the report does not imply causation or significance.
+Acceptance tests cover no leakage, held-out provenance, predictive comparison,
+and malformed candidates. The focused world-model suite passes 20 tests; the full suite passes all 371 tests in
+944.906 seconds using the documented project venv. Compileall and diff checks
+pass. An initial host-Python run failed because that interpreter lacks `pypdf`;
+the required venv run passed.

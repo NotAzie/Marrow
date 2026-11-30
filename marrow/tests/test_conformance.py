@@ -89,6 +89,7 @@ SIGNATURES = {
         "rollout": ("before", "actions", "max_branches"),
         "calibrate": (),
         "hypothesize": ("action", "min_support"),
+        "evaluate_hypothesis": ("hypothesis",),
     },
     "senses/fs.py": {"list": ("p",), "read": ("p",), "stat": ("p",)},
     "senses/web.py": {"fetch": ("url",)},

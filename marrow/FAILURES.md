@@ -778,3 +778,28 @@ generate supported contextual outcome associations with episodic provenance,
 an explicit observation to collect, and a non-causal limitation. Histories
 without two supported contexts return insufficient evidence. Focused tests
 pass; the complete suite passes all 369 tests in 951.141 seconds.
+
+
+## 2026-11-30 — Hypothesis evaluator acceptance and provenance
+
+**Expected acceptance-test red:** Importing the planned evaluator failed because
+`evaluate_hypothesis` had not been implemented. The first implementation test
+then exposed that generated candidates did not preserve their normalized action,
+so eligible later episodes could not be selected.
+**Prevention:** Implemented a contract-first evaluator and added action plus
+baseline outcome provenance to candidates. Tests now require no in-sample
+scoring, later exact-action held-out scoring, and input-shape validation. Focused
+world-model tests pass; full-suite result is pending.
+
+
+## 2026-11-30 — Full suite invoked with the wrong interpreter
+
+**Failure:** The host-Python full run failed the PDF extraction test because
+`pypdf` was not installed in the distro-managed interpreter; dependent live
+research checks also failed during that run. The structured action test passed
+on immediate rerun in the project venv.
+**Cause:** The full suite was invoked with `python` instead of the repository's
+`.venv/bin/python`, despite the documented optional dependency setup.
+**Prevention:** Run the complete suite with
+`.venv/bin/python -m unittest discover -s marrow/tests -t .`. That run passes
+371 tests in 944.906 seconds. No tests or implementation were weakened.

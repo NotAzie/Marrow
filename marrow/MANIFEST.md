@@ -43,7 +43,7 @@ marrow/
 │   ├── plan.py           expand, dry_run
 │   ├── verify.py         Verdict(pass, reason), check
 │   ├── critic.py         review
-│   ├── world_model.py    capture, observe, predict, simulate, rollout, calibrate, hypothesize
+│   ├── world_model.py    capture, observe, predict, simulate, rollout, calibrate, hypothesize, evaluate_hypothesis
 │   └── tasks.py          parse and queue external acceptance contracts
 ├── senses/
 │   ├── __init__.py
