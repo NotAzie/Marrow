@@ -813,3 +813,13 @@ step, not whether the whole sequence had coverage. **Prevention:** require a
 same-operation, same-operand criterion for each declared step and reject the
 first uncovered step. The red test now passes. Task/core/capability checks pass 73 tests; the full
 suite passes 372 tests in 935.335 seconds.
+
+## 2026-11-30 — Affect label had no decision effect
+
+**Expected acceptance-test red:** Five distinct drive profiles all generated the
+same action-choice distribution under equal skill evidence. **Cause:** the tick
+computed and logged `affect`, while the goal action selector never read it.
+**Prevention:** derive bounded mood weights over already eligible, equally
+ranked actions and pass them through the seeded RNG. The weights cannot bypass
+the verified-success ranking or exploration floor. Targeted affect and
+competence-selection tests pass; full suite verification is pending.

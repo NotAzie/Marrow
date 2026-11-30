@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
-Latest full suite: 372 tests passed in 935.335 seconds with `.venv/bin/python -m unittest discover -s marrow/tests -t .`; `compileall` and `git diff --check` pass. A previous run under host Python failed because `pypdf` was absent there; project-venv runs pass. `compileall` and
+Latest full suite: 373 tests passed in 935.265 seconds with `.venv/bin/python -m unittest discover -s marrow/tests -t .`; `compileall` and `git diff --check` pass. A previous run under host Python failed because `pypdf` was absent there; project-venv runs pass. `compileall` and
 `git diff --check` pass. The prior P1 run hit a transient HTTP 429 from live
 arXiv search; after a 30-second backoff, that unchanged test passed.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
@@ -52,6 +52,13 @@ consequences and broad world grounding are absent.
 P2 is partially improved: action choice now adapts to independently verified
 per-operation task-success outcomes with a bounded exposure exploration band.
 It still learns no reusable procedures, transfer, or broad task competence.
+
+P13 is partially improved: the pure drive-derived affect label now applies
+deterministic seeded tie weights among equally ranked eligible actions. The
+mapping remains hand-authored and bounded, and is not evidence of felt emotion
+or adaptive values. Tests confirm the five affect labels produce different
+seeded action-choice distributions under equal operation evidence; competence
+ranking and exposure exploration remain intact. The full suite passes 373 tests.
 
 P3 is partially improved: dry-run planning can branch through sequences of
 exactly connected observed transitions and report provenance, unknown mass, and

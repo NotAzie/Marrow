@@ -804,3 +804,14 @@ because the two-write partial contract was accepted; the parser change makes
 that test pass. This closes an incomplete-coverage path, not the broader P0
 problem of independently judging objective value. Full suite verification is
 pending.
+
+## 2026-11-30 — Drive-derived affect enters action selection
+
+The affect label was computed each tick and logged, but action selection ignored
+it. Added fixed mood-conditioned weights to seeded action tie-breaking; weights
+apply only after measured-success ranking and the least-exposure exploration
+floor, so affect can bias but not bypass competence or exploration. A seeded
+multi-profile acceptance test was written first and failed because all five
+moods produced identical action distributions. It now confirms the affect label
+changes the selected behavior reproducibly. This is functional affect control,
+not learned values or evidence of feeling. Full suite verification is pending.
