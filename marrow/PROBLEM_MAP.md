@@ -21,7 +21,7 @@ there is executable behavior; it does not imply the wider capability is solved.
 | P10 procedural skills | Action catalog and execution counters | No reusable learned routines or skill transfer | P2, P3, safe checkpointed execution | Brittle routines and hidden side effects |
 | P11 causal model | Before/action/after observations | No controlled interventions or confound handling | P1, P3, P5 | Correlation misread as intervention effect |
 | P12 social cognition | User inbox and external text retrieval | No persistent model of other agents or their beliefs/goals | P1, P5, multi-agent evidence | Attribution errors and unsafe trust |
-| P13 affective control | Drive levels bias goals, rest and research | Named affect label is descriptive; no tested affect-specific policy control | P8 and P7 | Labels become ungrounded control shortcuts |
+| P13 affective control | Pure affect labels now alter seeded action tie weights within the verified-success and exploration eligibility band, covered by deterministic multi-profile behavior tests | Affect-to-action mapping is fixed and does not adapt from outcomes or demonstrate felt emotion | P8 and P7 | Labels become ungrounded control shortcuts or override measured competence |
 | P14 identity continuity | Durable state, memory, journal, restart | No long-horizon consistency, provenance audit, or identity drift test | P6, P7, persistence | Corruption or silent identity drift |
 | P15 safe self-improvement | Checkpointed sandbox changes and rollback | No proposal–evaluation–promotion protocol for code or architecture | P0–P5, P14, robust regression suite | Self-modification breaks safety/invariants |
 

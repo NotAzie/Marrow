@@ -3,6 +3,7 @@
 import math
 
 from marrow.core.rng import Rng
+from marrow.core.drives import affect
 
 # A drive at or above this level is treated as an unmet need worth a goal.
 NEED_THRESHOLD = 0.5
@@ -14,6 +15,13 @@ ACTION_OPS = (
 )
 _NETWORK_ACTIONS = frozenset({"fetch_url", "search_papers", "fetch_paper"})
 _TICK_ACTIONS = tuple(op for op in ACTION_OPS if op not in _NETWORK_ACTIONS and op != "rest")
+_AFFECT_ACTIONS = {
+    "curious": frozenset({"read", "grep", "diff", "run_test"}),
+    "anxious": frozenset({"read", "run_test", "diff", "list"}),
+    "frustrated": frozenset({"list", "move", "compose_file", "split_file"}),
+    "content": frozenset({"journal", "write", "append", "compose_file"}),
+    "bored": frozenset({"split_file", "grep", "run_test", "delete"}),
+}
 
 
 def generate(state):
@@ -143,8 +151,13 @@ def _least_attempted_action(state):
     candidates = [action for action in candidates if scores[action] == best]
     rng = Rng(state.seed + state.tick)
     audit_weight = _audit_weight(state)
-    weights = [audit_weight if action == "contradict_belief" else 1.0
-               for action in candidates]
+    mood = affect(state.drives)
+    favored = _AFFECT_ACTIONS[mood]
+    weights = [
+        (3.0 if action in favored else 1.0)
+        * (audit_weight if action == "contradict_belief" else 1.0)
+        for action in candidates
+    ]
     return rng.weighted(candidates, weights)
 
 

@@ -62,6 +62,32 @@ class TestGoals(unittest.TestCase):
             choices.append(_least_attempted_action(state))
         self.assertGreaterEqual(choices.count("read"), 24)
 
+    def test_affect_label_changes_tied_action_selection(self):
+        from collections import Counter
+        from marrow.cognition.goals import _least_attempted_action
+        from marrow.core.drives import affect
+        from marrow.tests.support import make_state
+
+        profiles = {
+            "curious": {"curiosity": 0.6, "safety": 0.6, "energy": 0.6},
+            "anxious": {"curiosity": 0.8, "safety": 0.2, "energy": 0.2},
+            "frustrated": {"curiosity": 0.8, "safety": 0.8, "energy": 0.8},
+            "content": {"curiosity": 0.3, "safety": 0.3, "energy": 0.3},
+            "bored": {"curiosity": 0.1, "safety": 0.1, "energy": 0.1},
+        }
+        observed = {}
+        for expected_mood, drives in profiles.items():
+            choices = []
+            for seed in range(96):
+                state = make_state(seed=seed)
+                state.drives = dict(drives)
+                state.self_model["skills"] = {}
+                self.assertEqual(affect(state.drives), expected_mood)
+                choices.append(_least_attempted_action(state))
+            observed[expected_mood] = Counter(choices)
+
+        self.assertGreaterEqual(len({tuple(sorted(row.items())) for row in observed.values()}), 4)
+
     def test_memory_review_weight_grows_with_recorded_experience(self):
         from marrow.cognition.goals import _audit_weight
         from marrow.tests.support import make_state
