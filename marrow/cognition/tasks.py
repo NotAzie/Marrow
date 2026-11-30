@@ -43,6 +43,9 @@ def parse(message):
 
     task_id = document.get("id")
     objective = document.get("objective")
+    if "milestones" in document:
+        milestones = _parse_project(source_id, task_id, objective, document.get("milestones"))
+        return milestones[0]
     steps = document.get("steps")
     acceptance = document.get("acceptance")
     if not isinstance(task_id, str) or not task_id.strip():
@@ -138,6 +141,29 @@ def dequeue(messages):
     rejected = []
     known_sources = {entry["id"] for entry in queue}
     for message in messages:
+        project_rows = None
+        try:
+            project_rows = _project_rows(message)
+        except ValueError as exc:
+            rejected.append({"source_id": message.get("id") if isinstance(message, dict) else None,
+                             "reason": str(exc)})
+            continue
+        if project_rows is not None:
+            source_id = message["id"]
+            if any(metadata["queue_id"] in known_sources
+                   for _task, _text, metadata in project_rows):
+                continue
+            if len(queue) + len(project_rows) > MAX_PENDING_TASKS:
+                rejected.append({"source_id": source_id,
+                                 "reason": "project exceeds task queue capacity"})
+                continue
+            for task, text, metadata in project_rows:
+                row_id = metadata["queue_id"]
+                queue.append({"id": row_id, "text": text, "source_id": source_id,
+                              "project_id": metadata["project_id"],
+                              "milestone": metadata["milestone"]})
+                known_sources.add(row_id)
+            continue
         try:
             resolved_message, procedure_id = _resolve_procedure(message)
             task = parse(resolved_message)
@@ -164,6 +190,11 @@ def dequeue(messages):
     selected = parse(selected_record) if selected_record else None
     if selected is not None and selected_record.get("procedure_id") is not None:
         selected["procedure_id"] = selected_record["procedure_id"]
+    if selected is not None:
+        selected["source_id"] = selected_record.get("source_id", selected_record["id"])
+        if selected_record.get("project_id") is not None:
+            selected["project_id"] = selected_record["project_id"]
+            selected["milestone"] = _json_copy(selected_record["milestone"], "milestone metadata")
     if queue != source:
         _save_queue(queue)
     return selected, rejected
@@ -174,6 +205,72 @@ def _json_copy(value, label):
         return json.loads(json.dumps(value, allow_nan=False))
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{label} must contain only finite JSON values: {exc}") from exc
+
+
+# Contract signature: _parse_project(source_id, task_id, objective, milestones) -> list[task]
+def _parse_project(source_id, task_id, objective, milestones):
+    """Validate every milestone independently and retain original provenance."""
+    if not isinstance(task_id, str) or not task_id.strip():
+        raise ValueError("project id must be a non-empty string")
+    if not isinstance(objective, str) or not objective.strip():
+        raise ValueError("project objective must be a non-empty string")
+    if not isinstance(milestones, list) or not 2 <= len(milestones) <= MAX_PENDING_TASKS:
+        raise ValueError("project must contain 2 through 100 milestones")
+    parsed = []
+    for index, milestone in enumerate(milestones, 1):
+        if not isinstance(milestone, dict) or set(milestone) != {"name", "steps", "acceptance"}:
+            raise ValueError(f"project milestone {index} must contain name, steps, and acceptance")
+        name = milestone.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"project milestone {index} name must be non-empty")
+        subtask = {
+            "marrow_task": 1,
+            "id": f"{task_id}-milestone-{index}",
+            "objective": f"{objective.strip()} — {name.strip()}",
+            "steps": milestone["steps"],
+            "acceptance": milestone["acceptance"],
+        }
+        internal_source = f"{source_id}::milestone-{index}"
+        task = parse({"id": internal_source, "text": json.dumps(subtask)})
+        task["source_id"] = source_id
+        task["project_id"] = task_id
+        task["milestone"] = {"index": index, "count": len(milestones), "name": name.strip()}
+        parsed.append(task)
+    return parsed
+
+
+# Contract signature: _project_rows(message) -> rows | None
+def _project_rows(message):
+    """Return durable normalized rows when an inbox message declares a project."""
+    if not isinstance(message, dict) or not isinstance(message.get("text"), str):
+        return None
+    try:
+        document = json.loads(message["text"])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(document, dict) or _TASK_MARKER not in document or "milestones" not in document:
+        return None
+    if document.get(_TASK_MARKER) != 1 or isinstance(document.get(_TASK_MARKER), bool):
+        raise ValueError("unsupported marrow_task version")
+    parsed = _parse_project(message.get("id"), document.get("id"),
+                            document.get("objective"), document.get("milestones"))
+    rows = []
+    for task, source_milestone in zip(parsed, document["milestones"]):
+        index = task["milestone"]["index"]
+        normalized = {
+            "marrow_task": 1,
+            "id": task["id"],
+            "objective": task["objective"],
+            "steps": source_milestone["steps"],
+            "acceptance": source_milestone["acceptance"],
+        }
+        queue_id = f"{message['id']}::milestone-{index}"
+        rows.append((task, json.dumps(normalized, allow_nan=False), {
+            "queue_id": queue_id,
+            "project_id": task["project_id"],
+            "milestone": task["milestone"],
+        }))
+    return rows
 
 
 def _load_queue():
@@ -198,8 +295,29 @@ def _load_queue():
         ):
             raise ValueError(f"task queue {path} contains a malformed procedure id")
         parse(row)
-        queue.append({"id": row["id"], "text": row["text"],
-                      **({"procedure_id": procedure_id} if procedure_id is not None else {})})
+        stored = {"id": row["id"], "text": row["text"],
+                  **({"procedure_id": procedure_id} if procedure_id is not None else {})}
+        project_id = row.get("project_id")
+        milestone = row.get("milestone")
+        source_id = row.get("source_id")
+        if project_id is not None:
+            if (not isinstance(project_id, str) or not project_id.strip()
+                    or not isinstance(source_id, str) or not source_id.strip()
+                    or not isinstance(milestone, dict)
+                    or set(milestone) != {"index", "count", "name"}
+                    or not isinstance(milestone.get("index"), int)
+                    or isinstance(milestone.get("index"), bool)
+                    or not isinstance(milestone.get("count"), int)
+                    or isinstance(milestone.get("count"), bool)
+                    or not 1 <= milestone["index"] <= milestone["count"] <= MAX_PENDING_TASKS
+                    or not isinstance(milestone.get("name"), str)
+                    or not milestone["name"].strip()):
+                raise ValueError(f"task queue {path} contains malformed project metadata")
+            stored.update({"project_id": project_id, "source_id": source_id,
+                           "milestone": _json_copy(milestone, "stored milestone")})
+        elif source_id is not None or milestone is not None:
+            raise ValueError(f"task queue {path} contains incomplete project metadata")
+        queue.append(stored)
     return queue, _json_copy(queue, "stored task queue")
 
 

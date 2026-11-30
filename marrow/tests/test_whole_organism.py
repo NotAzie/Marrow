@@ -175,6 +175,82 @@ class TestAWholeLife(unittest.TestCase):
             self.assertEqual(json.loads(outbox[0])["text"], "I learned to keep the sandbox clean.")
             self.assertEqual(state.tick, 2)
 
+    def test_project_milestones_commit_separately_and_resume_from_durable_queue(self):
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+
+        project = {
+            "marrow_task": 1, "id": "durable-project",
+            "objective": "Create a verified project artifact",
+            "milestones": [
+                {"name": "draft", "steps": [{"op": "write", "args": {
+                    "path": "project.txt", "text": "draft"}}], "acceptance": [
+                    {"kind": "file_content", "name": "draft is exact", "op": "write",
+                     "path": "project.txt", "expected": "draft"}]},
+                {"name": "finalize", "steps": [{"op": "append", "args": {
+                    "path": "project.txt", "text": "-final"}}], "acceptance": [
+                    {"kind": "file_content", "name": "final is exact", "op": "append",
+                     "path": "project.txt", "expected": "draft-final"}]},
+            ],
+        }
+        with support.temp_dir() as sandbox, support.isolated_store() as store:
+            (store / "inbox.json").write_text(json.dumps([
+                {"id": "in-project", "text": json.dumps(project), "read": False},
+            ]), encoding="utf-8")
+            first_state = run_tick(support.make_state())
+            first_body = episodic.tail(1)[0]["body"]
+            self.assertEqual(first_body["external_task"]["milestone"],
+                             {"index": 1, "count": 2, "name": "draft"})
+            self.assertEqual((sandbox / "project.txt").read_text(encoding="utf-8"), "draft")
+
+            from marrow.core.state import State
+            resumed = State(drives=first_state.drives, memory_ref=first_state.memory_ref,
+                            self_model=first_state.self_model,
+                            goal_queue=first_state.goal_queue, tick=first_state.tick,
+                            seed=first_state.seed)
+            second_state = run_tick(resumed)
+            second_body = episodic.tail(1)[0]["body"]
+            self.assertEqual(second_body["external_task"]["milestone"],
+                             {"index": 2, "count": 2, "name": "finalize"})
+            self.assertEqual(second_body["external_task"]["source_id"], "in-project")
+            self.assertEqual((sandbox / "project.txt").read_text(encoding="utf-8"), "draft-final")
+            self.assertEqual(second_state.tick, 2)
+
+    def test_failed_project_milestone_rolls_back_only_its_tick_and_remains_queued(self):
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+
+        project = {
+            "marrow_task": 1, "id": "rollback-project",
+            "objective": "Create a verified project artifact",
+            "milestones": [
+                {"name": "draft", "steps": [{"op": "write", "args": {
+                    "path": "project.txt", "text": "draft"}}], "acceptance": [
+                    {"kind": "file_content", "name": "draft is exact", "op": "write",
+                     "path": "project.txt", "expected": "draft"}]},
+                {"name": "finalize", "steps": [{"op": "append", "args": {
+                    "path": "project.txt", "text": "-final"}}], "acceptance": [
+                    {"kind": "file_content", "name": "deliberately false acceptance", "op": "append",
+                     "path": "project.txt", "expected": "not-the-result"}]},
+            ],
+        }
+        with support.temp_dir() as sandbox, support.isolated_store() as store:
+            (store / "inbox.json").write_text(json.dumps([
+                {"id": "in-rollback-project", "text": json.dumps(project), "read": False},
+            ]), encoding="utf-8")
+            state = run_tick(support.make_state())
+            self.assertEqual((sandbox / "project.txt").read_text(encoding="utf-8"), "draft")
+            committed_episodes = len(episodic.tail(20))
+            with self.assertRaisesRegex(RuntimeError, "did not commit"):
+                run_tick(state)
+
+            self.assertEqual((sandbox / "project.txt").read_text(encoding="utf-8"), "draft")
+            self.assertEqual(len(episodic.tail(20)), committed_episodes)
+            queued = json.loads((store / "tasks.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(queued), 1)
+            self.assertEqual(queued[0]["source_id"], "in-rollback-project")
+            self.assertEqual(queued[0]["milestone"]["index"], 2)
+
     def test_a_sleep_pass_consolidates_the_life_and_can_be_undone(self):
         from marrow.core.tick import run_tick
         from marrow.hands import checkpoint, rollback

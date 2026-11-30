@@ -100,6 +100,14 @@ listed slot:
 }
 ```
 
+For longer work, an inbox envelope may instead contain an ordered `milestones`
+array. Each milestone has a `name`, its own `steps`, and its own `acceptance`
+predicates. MARROW queues one milestone per tick and keeps later milestones in
+the checkpointed task queue across restarts. Each milestone commits separately;
+a failed milestone rolls back its own tick and remains retryable. This is
+durable linear sequencing, not autonomous project planning or a judgment that
+the overall objective has value.
+
 ## Verify
 
 From the repository root:

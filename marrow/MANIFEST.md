@@ -44,7 +44,7 @@ marrow/
 │   ├── verify.py         Verdict(pass, reason), check
 │   ├── critic.py         review
 │   ├── world_model.py    capture, observe, predict, simulate, rollout, calibrate, hypothesize, evaluate_hypothesis
-│   └── tasks.py          parse/queue external contracts and expand learned procedures
+│   └── tasks.py          parse/queue external contracts, project milestones, and learned procedures
 ├── senses/
 │   ├── __init__.py
 │   ├── fs.py             list, read, stat
@@ -170,7 +170,7 @@ Never reordered.
   `marrow/data/` (`state.json`, `episodic.jsonl`, `semantic.json`, `inbox.json`,
   `outbox.jsonl`, `budget.json`, `vitals.json`, `checkpoints/cp-<n>.json` and
   the shared bytes under `checkpoints/blobs/<sha256>` and the checkpointed
-  external task queue `tasks.json`); the paths are overridable with
+  external task/project queue `tasks.json`); the paths are overridable with
   `MARROW_DATA`. Every file `hands/exec.py` writes lives under
   `marrow/workspace/`, overridable with `MARROW_SANDBOX`. Tests point both at
   temp dirs via `support.isolated_store()` and `support.temp_dir()`, so nothing
