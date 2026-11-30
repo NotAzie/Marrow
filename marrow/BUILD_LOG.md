@@ -905,3 +905,16 @@ objective alignment. The verifier is doing what its supplied criterion says;
 the missing mechanism is an independently curated task evaluator. Recorded
 the counterexample in `RESEARCH_ROADMAP.md`; did not change code or treat this
 probe as a passing capability test.
+
+## 2026-11-30 — P0 full-tick adversarial probe
+
+Extended the prior parser-only audit using temporary data and sandbox roots.
+An externally submitted task with a contradictory objective and exact-byte
+acceptance criterion passed the verifier, committed its write, and logged
+`accepted=true` while leaving the password in place. No repository code or
+test data was changed by the probe. Confirmed Docker 29.9.3 and KVM are
+available; no OSWorld environment or dependencies are installed, and the host
+Python is 3.14. OSWorld has task-specific evaluator scripts but its
+screenshot/GUI interface is not currently exposed by MARROW; an adapter would
+need to add real perception and action support before its benchmark score
+could assess MARROW cognition.
