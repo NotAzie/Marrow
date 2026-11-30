@@ -610,3 +610,22 @@ the test then exercised the intended post-action boundary.
 phrase `file splits against pre-action source bytes`; the expanded evidence
 line initially paraphrased it. Restored that phrase verbatim and reran the
 focused capability check successfully.
+
+## 2026-11-30 — First task-success deltas prematurely removed curiosity goals
+
+**Error:** The first full run after separating task and prediction accuracy
+failed two whole-organism tests: curiosity disappeared from the five-tick goal
+set and from a ten-tick novelty-floor run.
+**Cause:** Each newly measured operation had a `+1` task-accuracy delta from a
+zero-history baseline. Averaging those initial successes across operations
+treated task initiation as sustained learning progress and reduced curiosity
+too quickly.
+**Prevention:** Preserve each first success in task-attempt and success
+statistics, but include task progress in curiosity homeostasis only after at
+least two measured attempts for that operation. Focused lifecycle tests pass;
+the corrected full suite passes 334 tests in 991.844 seconds.
+
+**Test-session observation failure:** The first full-suite process ended
+before its result could be read; polling returned an unknown process id and
+process inspection showed no live unittest. Reran the full suite to completion
+and recorded its actual 334-test result.

@@ -143,7 +143,8 @@ class TestGoals(unittest.TestCase):
             op: {"attempts": 4, "correct": 2} for op in goals._TICK_ACTIONS
         }
         state.self_model["skills"][action] = {
-            "attempts": 3, "correct": 2, "learning_progress": 0.25,
+            "attempts": 3, "correct": 2, "task_attempts": 3,
+            "learning_progress": 0.25,
             "last_progress_tick": 6,
         }
         candidates = generate(state)

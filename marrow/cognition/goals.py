@@ -19,7 +19,12 @@ def generate(state):
     """One refreshed candidate per unmet drive, in drive-name order."""
     action = _least_attempted_action(state)
     skill = state.self_model.get("skills", {}).get(action, {})
-    progress = skill.get("learning_progress", 0.0) if isinstance(skill, dict) else 0.0
+    task_attempts = skill.get("task_attempts", 0) if isinstance(skill, dict) else 0
+    progress = (
+        skill.get("learning_progress", 0.0)
+        if isinstance(task_attempts, int) and not isinstance(task_attempts, bool) and task_attempts > 0
+        else 0.0
+    )
     if isinstance(progress, bool) or not isinstance(progress, (int, float)):
         progress = 0.0
     progress = min(1.0, max(-1.0, float(progress)))

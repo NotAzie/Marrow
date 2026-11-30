@@ -646,3 +646,19 @@ pass. This adds exposure-based action selection, not learned procedural skill.
 The first post-change scorecard check also caught a required evidence phrase
 that had been paraphrased; the catalog now preserves `file splits against
 pre-action source bytes` exactly.
+
+## 2026-11-30 — Separate task success from effect prediction
+
+Tick outcomes now record whether the final operation had an applicable task
+criterion, whether its independent verification passed, and whether the
+executor succeeded. The self-model preserves predicted/observed effect
+accuracy separately from task attempt/success rates; only verified task
+outcomes contribute task-learning progress or goal progress. Initial green
+operation labels had been overstating progress, so curiosity now uses learning
+rate only after an operation has repeated measured task attempts. The first
+full run exposed that single-attempt +1 deltas made curiosity leave the goal
+set before the whole-organism novelty tests; the corrected rule preserves the
+recorded initial success but does not treat it as a rate. Focused lifecycle,
+curiosity, and goal tests pass; the full suite passes 334 tests in 991.844
+seconds. Progress remains bounded to local operations with explicit criteria;
+meaningful external task success is still unestablished.

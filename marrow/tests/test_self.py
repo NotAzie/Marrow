@@ -12,7 +12,9 @@ class TestModel(unittest.TestCase):
             result = model.update({
                 "kind": "tick", "tick": 12, "episode": "ep:error",
                 "outcomes": [{"op": "read", "predicted": "file read",
-                              "observed": "file updated", "ok": True}],
+                              "observed": "file updated", "ok": True,
+                              "task_measured": False, "task_verified": False,
+                              "task_success": False}],
             })
             self.assertEqual(result["prediction_errors"], 1)
             self.assertEqual(result["last_prediction_error_tick"], 12)
@@ -41,7 +43,9 @@ class TestModel(unittest.TestCase):
             first = model.update({
                 "kind": "tick", "tick": 1, "episode": "ep-1", "goal": "goal-curiosity",
                 "outcomes": [{"op": "write", "predicted": "file created",
-                              "observed": "file created", "ok": True}],
+                              "observed": "file created", "ok": True,
+                              "task_measured": True, "task_verified": True,
+                              "task_success": True}],
             })
             skill = first["skills"]["write"]
             self.assertEqual(skill["attempts"], 1)
@@ -51,19 +55,65 @@ class TestModel(unittest.TestCase):
             second = model.update({
                 "kind": "tick", "tick": 2, "episode": "ep-2", "goal": "goal-curiosity",
                 "outcomes": [{"op": "write", "predicted": "file created",
-                              "observed": "file created", "ok": True}],
+                              "observed": "file created", "ok": True,
+                              "task_measured": True, "task_verified": True,
+                              "task_success": True}],
             })
             self.assertEqual(second["skills"]["write"]["learning_progress"], 0.0)
 
             third = model.update({
                 "kind": "tick", "tick": 3, "episode": "ep-3", "goal": "goal-curiosity",
                 "outcomes": [{"op": "write", "predicted": "file created",
-                              "observed": "file unchanged", "ok": True}],
+                              "observed": "file unchanged", "ok": True,
+                              "task_measured": True, "task_verified": True,
+                              "task_success": True}],
             })
             self.assertAlmostEqual(third["skills"]["write"]["accuracy"], 2 / 3)
-            self.assertAlmostEqual(third["skills"]["write"]["learning_progress"], -1 / 3, places=5)
+            self.assertAlmostEqual(third["skills"]["write"]["prediction_progress"], -1 / 3, places=5)
+            self.assertEqual(third["skills"]["write"]["learning_progress"], 0.0)
             self.assertIn("write", model.describe())
             self.assertIn("goal-curiosity", model.describe())
+
+    def test_prediction_match_without_task_criterion_does_not_count_as_learning(self):
+        from marrow.self import model
+
+        with support.isolated_store():
+            first = model.update({
+                "kind": "tick", "tick": 1, "episode": "ep-unverified",
+                "outcomes": [{"op": "write", "predicted": "file created",
+                              "observed": "file created", "ok": True,
+                              "task_measured": False, "task_verified": False,
+                              "task_success": False}],
+            })
+            skill = first["skills"]["write"]
+            self.assertEqual(skill["accuracy"], 1.0)
+            self.assertEqual(skill["task_attempts"], 0)
+            self.assertEqual(skill["task_successes"], 0)
+            self.assertEqual(skill["learning_progress"], 0.0)
+
+    def test_verified_task_success_is_separate_from_effect_prediction_accuracy(self):
+        from marrow.self import model
+
+        with support.isolated_store():
+            first = model.update({
+                "kind": "tick", "tick": 1, "episode": "ep-task-1",
+                "outcomes": [{"op": "write", "predicted": "file created",
+                              "observed": "file created", "ok": True,
+                              "task_measured": True, "task_verified": True,
+                              "task_success": True}],
+            })
+            self.assertEqual(first["skills"]["write"]["learning_progress"], 1.0)
+            second = model.update({
+                "kind": "tick", "tick": 2, "episode": "ep-task-2",
+                "outcomes": [{"op": "write", "predicted": "file updated",
+                              "observed": "file unchanged", "ok": True,
+                              "task_measured": True, "task_verified": True,
+                              "task_success": True}],
+            })
+            skill = second["skills"]["write"]
+            self.assertEqual(skill["accuracy"], 0.5)
+            self.assertEqual(skill["task_accuracy"], 1.0)
+            self.assertEqual(skill["learning_progress"], 0.0)
 
     def test_describe_does_not_mutate_the_model(self):
         from marrow.self import model

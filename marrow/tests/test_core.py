@@ -127,12 +127,15 @@ class TestTick(unittest.TestCase):
         candidate = {"id": "goal-curiosity", "progress": 0.0}
         state = State(drives={"curiosity": 0.8}, memory_ref="mem:measured-progress",
                       self_model={}, goal_queue=[], tick=0, seed=1)
-        success = {"op": "read", "ok": True, "predicted": "file read", "observed": "file read"}
+        success = {"op": "read", "ok": True, "predicted": "file read", "observed": "file read",
+                   "task_measured": True, "task_verified": True, "task_success": True}
         ledger, events = _goal_lifecycle(state, [candidate], "goal-curiosity", {"curiosity": 0.8}, success, 1)
         self.assertEqual(ledger["goals"]["goal-curiosity"]["learning_progress_peak"], 1.0)
         self.assertEqual(events[-1], {"goal": "goal-curiosity", "event": "progress", "progress": 1.0})
         state.self_model["goal_ledger"] = ledger
-        state.self_model["skills"] = {"read": {"attempts": 1, "correct": 1}}
+        state.self_model["skills"] = {
+            "read": {"attempts": 1, "correct": 1, "task_attempts": 1, "task_successes": 1}
+        }
         ledger, _ = _goal_lifecycle(state, [candidate], "goal-curiosity", {"curiosity": 0.8}, success, 2)
         self.assertEqual(ledger["goals"]["goal-curiosity"]["stalled"], 1)
 
@@ -192,6 +195,20 @@ class TestTick(unittest.TestCase):
                 run_tick(support.make_state(seed=23))
             verdict = episodic.tail(1)[0]["body"]["verdict"]
         self.assertIn("run_test checks match actual files", verdict)
+
+    def test_task_success_ledger_marks_only_criterion_backed_final_action(self):
+        from unittest import mock
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+
+        with support.temp_dir(), support.isolated_store():
+            with mock.patch("marrow.cognition.goals._least_attempted_action", return_value="run_test"):
+                run_tick(support.make_state(seed=79))
+            outcomes = episodic.tail(1)[0]["body"]["outcomes"]
+        self.assertFalse(outcomes[1]["task_measured"])
+        self.assertTrue(outcomes[-1]["task_measured"])
+        self.assertTrue(outcomes[-1]["task_verified"])
+        self.assertTrue(outcomes[-1]["task_success"])
 
     def test_verifier_receives_no_plan_steps_or_aliased_run_test_checks(self):
         from unittest import mock
@@ -514,7 +531,7 @@ class TestTick(unittest.TestCase):
             self.assertEqual(len(body["checkpoints"]), 1)
             self.assertEqual(checkpoint.restore(body["checkpoints"][0]).tick, 0)
 
-    def test_curiosity_restlessness_tracks_prediction_learning_progress(self):
+    def test_curiosity_restlessness_tracks_verified_task_learning_progress(self):
         from marrow.core.state import State
         from marrow.core.tick import run_tick
         from marrow.memory import episodic
@@ -523,7 +540,7 @@ class TestTick(unittest.TestCase):
             return State(
                 drives={"curiosity": 0.45, "energy": 0.1},
                 memory_ref="mem:learning-progress",
-                self_model={"skills": {"write": {"learning_progress": progress}}},
+                self_model={"skills": {"write": {"task_attempts": 2, "learning_progress": progress}}},
                 goal_queue=[],
                 tick=0,
                 seed=14,
@@ -538,6 +555,24 @@ class TestTick(unittest.TestCase):
             progressing = run_tick(make_learning_state(1.0))
             self.assertIsNone(episodic.tail(1)[0]["body"]["goal"])
             self.assertLess(progressing.drives["curiosity"], 0.5)
+
+    def test_first_verified_task_attempt_does_not_count_as_a_learning_rate(self):
+        from marrow.core.state import State
+        from marrow.core.tick import _appraise
+
+        def state(skills):
+            return State(drives={"curiosity": 0.45}, memory_ref="mem:first-attempt",
+                         self_model={"skills": skills}, goal_queue=[], tick=0, seed=3)
+
+        no_attempt = _appraise(state({}))
+        first_attempt = _appraise(state({
+            "write": {"task_attempts": 1, "learning_progress": 1.0}
+        }))
+        repeated_attempts = _appraise(state({
+            "write": {"task_attempts": 2, "learning_progress": 1.0}
+        }))
+        self.assertEqual(first_attempt["curiosity"], no_attempt["curiosity"])
+        self.assertLess(repeated_attempts["curiosity"], first_attempt["curiosity"])
 
     def test_tick_episode_records_predicted_and_observed_skill_outcomes(self):
         from marrow.core.tick import run_tick

@@ -84,9 +84,9 @@ def describe():
             skills.items(), key=lambda item: (item[1]["accuracy"], item[0])
         )
         text += (
-            f" My weakest tested prediction is {weakest_name} at "
-            f"{weakest['accuracy']:.0%} accuracy; its latest learning progress "
-            f"was {weakest['learning_progress']:+.2f} per outcome."
+            f" My weakest tested operation-effect prediction is {weakest_name} at "
+            f"{weakest['accuracy']:.0%} accuracy. Its latest verified task-learning "
+            f"progress was {weakest['learning_progress']:+.2f} per measured task attempt."
         )
     return text
 
@@ -162,6 +162,13 @@ def _check_observation(observation):
                 raise ValueError(f"observation.outcomes[{index}].{field} must be a string or None")
         if not isinstance(outcome.get("ok"), bool):
             raise ValueError(f"observation.outcomes[{index}].ok must be a bool")
+        for field in ("task_measured", "task_verified", "task_success"):
+            if not isinstance(outcome.get(field), bool):
+                raise ValueError(f"observation.outcomes[{index}].{field} must be a bool")
+        if outcome["task_success"] and not outcome["task_verified"]:
+            raise ValueError(f"observation.outcomes[{index}].task_success requires task_verified")
+        if outcome["task_verified"] and not outcome["task_measured"]:
+            raise ValueError(f"observation.outcomes[{index}].task_verified requires task_measured")
 
 
 def _learn_outcomes(model, outcomes, tick=0):
@@ -174,19 +181,41 @@ def _learn_outcomes(model, outcomes, tick=0):
                 "attempts": 0,
                 "correct": 0,
                 "accuracy": 0.0,
+                "prediction_progress": 0.0,
                 "learning_progress": 0.0,
                 "last_correct": False,
+                "task_attempts": 0,
+                "task_successes": 0,
+                "task_accuracy": None,
+                "last_task_success": None,
             },
         )
+        skill.setdefault("prediction_progress", 0.0)
+        skill.setdefault("task_attempts", 0)
+        skill.setdefault("task_successes", 0)
+        skill.setdefault("task_accuracy", None)
+        skill.setdefault("last_task_success", None)
         previous_accuracy = skill["accuracy"]
         correct = outcome["ok"] and outcome["predicted"] == outcome["observed"]
         skill["attempts"] += 1
         skill["correct"] += int(correct)
         skill["accuracy"] = skill["correct"] / skill["attempts"]
-        skill["learning_progress"] = round(skill["accuracy"] - previous_accuracy, 6)
+        skill["prediction_progress"] = round(skill["accuracy"] - previous_accuracy, 6)
         skill["last_correct"] = correct
-        if skill["learning_progress"] != 0:
-            skill["last_progress_tick"] = tick if isinstance(tick, int) else 0
+        skill["learning_progress"] = 0.0
+        skill["last_task_success"] = None
+        if outcome["task_measured"]:
+            prior_attempts = skill["task_attempts"]
+            prior_successes = skill["task_successes"]
+            prior_accuracy = prior_successes / prior_attempts if prior_attempts else 0.0
+            skill["task_attempts"] += 1
+            task_success = outcome["task_success"] and outcome["task_verified"]
+            skill["task_successes"] += int(task_success)
+            skill["task_accuracy"] = skill["task_successes"] / skill["task_attempts"]
+            skill["learning_progress"] = round(skill["task_accuracy"] - prior_accuracy, 6)
+            skill["last_task_success"] = task_success
+            if skill["learning_progress"] != 0:
+                skill["last_progress_tick"] = tick if isinstance(tick, int) else 0
         if outcome["ok"] and outcome["predicted"] != outcome["observed"]:
             model["prediction_errors"] += 1
             model["last_prediction_error_tick"] = tick
