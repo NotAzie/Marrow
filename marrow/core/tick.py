@@ -345,6 +345,9 @@ def run_tick(state):
                         "source_id": external_task["source_id"],
                         "objective": external_task["objective"],
                         "accepted": bool(artifact["ok"] and verdict.pass_),
+                        **({"project_id": external_task["project_id"],
+                           "milestone": copy.deepcopy(external_task["milestone"])}
+                           if external_task.get("project_id") is not None else {}),
                         **({"procedure_id": external_task["procedure_id"]}
                            if external_task.get("procedure_id") is not None else {}),
                     } if external_task is not None else None),
@@ -390,6 +393,9 @@ def run_tick(state):
                     "objective": external_task["objective"],
                     "accepted": bool(artifact["ok"] and verdict.pass_),
                     "steps": copy.deepcopy(external_task["steps"]),
+                    **({"project_id": external_task["project_id"],
+                       "milestone": copy.deepcopy(external_task["milestone"])}
+                       if external_task.get("project_id") is not None else {}),
                     **({"procedure_id": external_task["procedure_id"]}
                        if external_task.get("procedure_id") is not None else {}),
                 } if external_task is not None else None),

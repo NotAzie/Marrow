@@ -844,3 +844,21 @@ the task/core/capability/conformance subset passes 117 tests and the full
 project-venv suite passes 379 tests in 769.223 seconds. `compileall` and
 `git diff --check` pass. The new procedure invocation is documented with a
 slot-binding example in the root README.
+
+## 2026-11-30 — Durable external project milestones
+
+Added an ordered project envelope to the task contract. It expands into
+independently validated, bounded milestone records in the existing checkpointed
+FIFO; each tick executes one milestone, records the original source and
+project/index metadata, and commits or rolls back that milestone separately.
+The red acceptance test first showed that projects were rejected as missing
+`steps`. Tests then exposed and fixed byte serialization and metadata tuple
+lookup errors. Whole-organism tests now prove ordered execution across a fresh
+state reconstruction and prove that a rejected second milestone leaves the
+first committed artifact intact, restores the failed tick to zero residue,
+and retains the failed milestone for retry. Scope is external linear sequencing;
+it does not provide autonomous planning or objective-value evaluation. Focused
+task, whole-life, capability, and conformance tests pass 45 tests; full-suite
+verification passes all 382 tests in 791.481 seconds with the project venv.
+Generated `CAPABILITIES.md` and `STATE.md` from their code-backed renderers;
+compileall and `git diff --check` pass.

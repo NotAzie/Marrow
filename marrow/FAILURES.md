@@ -850,3 +850,15 @@ regression test passes; a refreshed full suite is pending.
 **Resolution verification:** The discriminator fix passes 117 focused
 self-model, task, tick, conformance, and capability tests; the complete suite
 passes all 379 tests in 769.223 seconds.
+
+## 2026-11-30 — Project queue normalization and deduplication errors
+
+**Failure:** Project enqueue first raised `TypeError` because validated
+`file_content.expected` values had already been normalized to bytes before JSON
+serialization. After that fix, project dequeue raised `TypeError` by treating a
+`(task, text, metadata)` tuple as a mapping. **Cause:** normalization was reused
+across the wire-format boundary, and the expanded-row tuple was not unpacked at
+the deduplication check. **Prevention:** serialize each row from the validated
+source JSON fields and inspect its explicit metadata element. Task, whole-life,
+capability, and conformance tests pass; the complete suite passes all 382 tests
+in 791.481 seconds.

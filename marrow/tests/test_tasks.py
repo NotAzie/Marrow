@@ -115,6 +115,40 @@ class TaskContractTests(unittest.TestCase):
         self.assertEqual([first["id"], second["id"]], ["one", "two"])
         self.assertEqual((rejected, rejected_later), ([], []))
 
+    def test_project_milestones_resume_in_order_across_dequeues(self):
+        import json
+
+        from marrow.tests import support
+
+        project = {
+            "marrow_task": 1,
+            "id": "research-notes",
+            "objective": "Build a sourced research note",
+            "milestones": [
+                {"name": "create outline", "steps": [{"op": "write", "args": {
+                    "path": "outline.txt", "text": "outline"}}], "acceptance": [
+                    {"kind": "file_content", "name": "outline bytes", "op": "write",
+                     "path": "outline.txt", "expected": "outline"}]},
+                {"name": "append evidence", "steps": [{"op": "append", "args": {
+                    "path": "outline.txt", "text": "\nevidence"}}], "acceptance": [
+                    {"kind": "file_content", "name": "evidence bytes", "op": "append",
+                     "path": "outline.txt", "expected": "outline\nevidence"}]},
+            ],
+        }
+        message = {"id": "in-project", "text": json.dumps(project)}
+        with support.isolated_store():
+            first, rejected = tasks.dequeue([message])
+            second, rejected_later = tasks.dequeue([])
+            third, final_rejected = tasks.dequeue([])
+
+        self.assertEqual((rejected, rejected_later, final_rejected), ([], [], []))
+        self.assertEqual(first["project_id"], "research-notes")
+        self.assertEqual(first["milestone"], {"index": 1, "count": 2, "name": "create outline"})
+        self.assertEqual(second["project_id"], "research-notes")
+        self.assertEqual(second["milestone"], {"index": 2, "count": 2, "name": "append evidence"})
+        self.assertEqual(first["source_id"], second["source_id"])
+        self.assertIsNone(third)
+
     def test_procedure_reference_rejects_unknown_ids_and_incomplete_bindings(self):
         import json
 

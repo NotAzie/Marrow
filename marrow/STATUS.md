@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
-Latest full suite: 379 tests passed in 769.223 seconds with the documented project-venv command. `compileall` and `git diff --check` pass; the project venv includes `pypdf`. The prior P1 run hit a transient HTTP 429 from live
+Latest full suite: 382 tests passed in 791.481 seconds with the documented project-venv command. `compileall` and `git diff --check` pass; the project venv includes `pypdf`. The prior P1 run hit a transient HTTP 429 from live
 arXiv search; after a 30-second backoff, that unchanged test passed.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
@@ -42,6 +42,14 @@ external acceptance, and predicate truth does not prove the objective's value.
 The 38-module “DONE” table above means their
 current contracts/tests are implemented; it does not mean the larger P0–P15
 capabilities are solved.
+
+P9 is partially improved: bounded external projects can persist ordered
+milestones through the checkpointed queue. Each milestone is independently
+verified and commits separately; a failing milestone rolls back its own tick
+and remains queued. Tests cover ordered execution across resumed state and
+zero-residue rollback. This does not add autonomous project generation,
+dependency planning, reprioritization, or value assessment. The full suite
+passes 382 tests after this change.
 
 P1 is partially improved: action-relevant captures include workspace state,
 semantic-store fingerprint, and budget. This adds observable knowledge and
