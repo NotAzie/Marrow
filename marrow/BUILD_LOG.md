@@ -709,3 +709,17 @@ it. After a 30-second backoff, the unchanged live arXiv test passed. The
 subsequent full suite passed all 350 tests in 969.563 seconds, including the
 behavior gates; compileall and `git diff --check` pass. The five-second tick
 timeout was not raised.
+
+## 2026-11-30 — Let verified outcomes change action preference
+
+Added failure-first coverage showing that equal-exposure action choices must
+favor the operation with stronger independently verified task success. Replaced
+strict least-attempt-only selection with a seeded UCB-style score inside a
+bounded two-attempt exploration band. The score uses only measured local task
+success and recorded operation exposure; prediction agreement is excluded.
+Focused cognition and whole-organism tests pass (24), the cognition suite passes
+65 tests, and all 11 seeded behavior checks pass in 854.977 seconds. This is
+emerging action-selection adaptation, not procedure acquisition or skill
+transfer. Full-suite verification remains necessary before this change is
+accepted. The final full suite passes all 352 tests in 793.465 seconds; the
+capability report was regenerated, and compileall plus diff checks pass.

@@ -703,3 +703,29 @@ response substituted.
 passed in 15.990 seconds. The following complete suite passed all 350 tests in
 969.563 seconds. The external rate limit was transient; the test and timeout
 were left unchanged.
+
+## 2026-11-30 — Outcome-aware action selection regression
+
+**Test failure:** The new acceptance test showed the selector chose the
+high-success action only once across 32 seeded equal-exposure states, below the
+required 24 choices.
+**Cause:** Strict least-attempt tie-breaking ignored verified success counts,
+so experience never changed action preference.
+**Prevention:** Rank feasible actions by smoothed verified task-success rate
+plus an exposure exploration bonus, constrained to a two-attempt band around
+the least-exposed action. The 32-seed test now passes and behavior gates remain
+green.
+
+**Test-fixture error:** An existing goal-progress test provided `task_attempts`
+without the corresponding `task_successes`; the new selector correctly treated
+that incomplete record as malformed neutral evidence, changing the selected
+action.
+**Prevention:** Make the fixture represent a valid persisted skill record by
+including its measured success count. No production validation was relaxed.
+
+**Evidence-test wording error:** The new capability test required the exact
+phrase `verified task success`, while the catalog expressed the same evidence
+as `task-success rates`.
+**Prevention:** Use consistent plain wording in the evidence catalog and
+regenerate both derived capability reports. The capability and cognition suites
+then pass 72 tests.

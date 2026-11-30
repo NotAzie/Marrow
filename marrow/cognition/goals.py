@@ -1,5 +1,7 @@
 """Goal generation and scoring. Contract: contracts/cognition/goals.md"""
 
+import math
+
 from marrow.core.rng import Rng
 
 # A drive at or above this level is treated as an unmet need worth a goal.
@@ -114,7 +116,7 @@ def _fields(g):
 
 def _least_attempted_action(state):
     # Contract signature: _least_attempted_action(state) -> action
-    """Choose a least-attempted feasible action, using seeded exploration ties."""
+    """Choose a feasible action by verified success, bounded exploration, and seeded ties."""
     available = list(_TICK_ACTIONS)
     from marrow.memory import semantic
     if not semantic.query(["intrinsic", "motivation", "continual", "learning", "open-ended", "active", "inference"], 100):
@@ -125,12 +127,41 @@ def _least_attempted_action(state):
     attempts = {action: _action_attempts(skills.get(action)) if isinstance(skills, dict) else 0
                 for action in available}
     least = min(attempts.values())
-    candidates = [action for action in available if attempts[action] == least]
+    # Keep every action within two attempts of the least-exposed action eligible.
+    # This exploration band prevents a successful operation from monopolizing
+    # selection while still allowing verified outcomes to alter behavior.
+    candidates = [action for action in available if attempts[action] <= least + 2]
+    total_attempts = sum(attempts.values())
+    scores = {
+        action: _verified_success_ucb(
+            skills.get(action) if isinstance(skills, dict) else None,
+            attempts[action], total_attempts,
+        )
+        for action in candidates
+    }
+    best = max(scores.values())
+    candidates = [action for action in candidates if scores[action] == best]
     rng = Rng(state.seed + state.tick)
     audit_weight = _audit_weight(state)
     weights = [audit_weight if action == "contradict_belief" else 1.0
                for action in candidates]
     return rng.weighted(candidates, weights)
+
+
+# Contract signature: _verified_success_ucb(skill, attempts, total_attempts) -> score
+def _verified_success_ucb(skill, attempts, total_attempts):
+    """Estimate verified task success with smoothing and exposure exploration."""
+    task_attempts = skill.get("task_attempts", 0) if isinstance(skill, dict) else 0
+    task_successes = skill.get("task_successes", 0) if isinstance(skill, dict) else 0
+    if (
+        isinstance(task_attempts, bool) or not isinstance(task_attempts, int)
+        or task_attempts < 0 or isinstance(task_successes, bool)
+        or not isinstance(task_successes, int) or not 0 <= task_successes <= task_attempts
+    ):
+        task_attempts = task_successes = 0
+    success_rate = (task_successes + 1) / (task_attempts + 2)
+    exploration = math.sqrt(2.0 * math.log(total_attempts + 1.0) / (attempts + 1.0))
+    return success_rate + exploration
 
 
 # Contract signature: _action_attempts(skill) -> attempts

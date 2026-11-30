@@ -1,8 +1,8 @@
 # STATUS
 
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
-Latest full run: 350 tests passed in 969.563 seconds. `compileall` and
-`git diff --check` pass. The preceding run hit a transient HTTP 429 from the
+Latest full suite: 352 tests passed in 793.465 seconds. `compileall` and
+`git diff --check` pass. The prior P1 run hit a transient HTTP 429 from the
 live arXiv search; after a 30-second backoff, that unchanged test passed.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
@@ -47,9 +47,14 @@ semantic-store fingerprint, and budget. This adds observable knowledge and
 resource consequences but remains a local digital environment; physical/social
 consequences and broad world grounding are absent.
 
+P2 is partially improved: action choice now adapts to independently verified
+per-operation task-success outcomes with a bounded exposure exploration band.
+It still learns no reusable procedures, transfer, or broad task competence.
+
 Latest verification:
 
 - [x] P1 local-world-state enhancement: 350 tests pass in 969.563 seconds, including behavior gates; five-second tick timeout unchanged.
+- [x] P2 action-selection adaptation: full 352-test suite passes in 793.465 seconds; all 11 seeded behavior checks pass in 854.977 seconds; five-second timeout unchanged.
 
 - [x] Full suite after separating verified task progress from effect-prediction accuracy: 334 tests pass in 991.844 seconds; compileall and `git diff --check` pass.
 - [x] External inbox contracts execute through the fixed tick path; acceptance failure rolls back workspace changes and the FIFO task queue, and accepted task results do not alter operation-skill task rates.
