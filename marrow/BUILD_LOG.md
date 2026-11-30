@@ -662,3 +662,12 @@ recorded initial success but does not treat it as a rate. Focused lifecycle,
 curiosity, and goal tests pass; the full suite passes 334 tests in 991.844
 seconds. Progress remains bounded to local operations with explicit criteria;
 meaningful external task success is still unestablished.
+## 2026-11-30 — Audit P0–P15 dependencies before implementation
+
+Read the goal objective and audited the current manifest, module contracts,
+task verifier, goal generation, tick flow, capability evidence, and status.
+Wrote `PROBLEM_MAP.md` with implementation boundaries, root gaps, dependencies,
+and regression risks. The audit confirms operation verification is not
+meaningful task verification: MARROW cannot establish that most self-generated
+goals have an independent acceptance criterion. No source implementation was
+changed in this audit phase. P0 remains the next capability-level priority.

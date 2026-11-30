@@ -20,6 +20,7 @@ marrow/
 ├── DECISIONS.md         choices, rejected alternatives, reasons
 ├── FAILURES.md          every fault, its cause, the change that prevents it
 ├── BEHAVIOR.md          seeded before/after behavior measurements
+├── PROBLEM_MAP.md       audited P0–P15 gaps, dependencies, and regression risks
 ├── __init__.py
 ├── config.py            settings
 ├── main.py              main
