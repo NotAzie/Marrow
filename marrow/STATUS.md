@@ -1,7 +1,11 @@
 # STATUS
 
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
-Latest full suite: 382 tests passed in 791.481 seconds with the documented project-venv command. `compileall` and `git diff --check` pass; the project venv includes `pypdf`. The prior P1 run hit a transient HTTP 429 from live
+Latest full suite: 386 tests passed in 1,274.275 seconds with the documented
+project-venv command and network/loopback access enabled for existing live
+source and local-server tests. Focused calibration, capability, conformance,
+and lifecycle checks pass 41 tests. `compileall` and `git diff --check` pass;
+the project venv includes `pypdf`. The prior P1 run hit a transient HTTP 429 from live
 arXiv search; after a 30-second backoff, that unchanged test passed.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
@@ -90,8 +94,12 @@ Autonomous experiment selection remains absent.
 
 P5 is partially improved: `world_model.calibrate()` computes prequential
 multiclass Brier score and top-label expected calibration error from stored
-transition outcomes, using only earlier same-key evidence. Semantic-belief
-confidence remains uncalibrated; this diagnostic does not establish truth.
+transition outcomes, using only earlier same-key evidence. `beliefs.resolve()`
+records a single independently sourced binary outcome per semantic fact under
+a checkpoint; `beliefs.calibration()` reports Brier and five-bin ECE while
+leaving the original confidence unchanged. Outcome sources are external and
+unauthenticated, so this is calibration against supplied assessments, not
+proof of truth or a confidence-update rule.
 Checkpointed rest also seeks source-backed counterevidence for unreviewed
 beliefs at confidence <= 0.4. This is lexical screening and does not establish
 claim truth; unreachable or empty searches are not disproof.
@@ -102,8 +110,9 @@ Latest verification:
 - [x] P2 action-selection adaptation: full 352-test suite passes in 793.465 seconds; all 11 seeded behavior checks pass in 854.977 seconds; five-second timeout unchanged.
 - [x] P3 bounded transition rollout: 358-test full suite passes in 859.746 seconds; planner output exposes exact-support branches, unknown mass, and branch-cap loss; five-second timeout unchanged.
 - [x] P4 observational hypothesis generation: exact-action candidate generation, episode provenance, discriminating observation, and singleton rejection pass the full 369-test suite in 951.141 seconds.
-- [x] P5 predictive calibration: chronological Brier/ECE diagnostics and the full 361-test suite pass; semantic-belief confidence calibration remains unresolved.
+- [x] P5 predictive calibration: chronological Brier/ECE diagnostics pass; semantic-belief outcomes now also have separate source-linked Brier/ECE diagnostics (386-test suite verified below).
 - [x] P5 targeted counterevidence search: exact-target sourced challenges and autonomous weak-belief selection pass focused checks; full 366-test suite passes in 744.142 seconds.
+- [x] P5 semantic-belief calibration: independent source-linked outcomes yield Brier/ECE; injected write failure removes staged temporary residue and rolls back its checkpoint; 386-test full suite passes in 1,274.275 seconds.
 
 - [x] Full suite after separating verified task progress from effect-prediction accuracy: 334 tests pass in 991.844 seconds; compileall and `git diff --check` pass.
 - [x] External inbox contracts execute through the fixed tick path; acceptance failure rolls back workspace changes and the FIFO task queue, and accepted task results do not alter operation-skill task rates.

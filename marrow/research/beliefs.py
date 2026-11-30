@@ -1,8 +1,12 @@
 """Cited beliefs. Contract: contracts/research/beliefs.md"""
 
+import json
+import os
 import re
+from pathlib import Path
 
 from marrow.memory import semantic
+from marrow.hands import checkpoint, rollback
 
 _WORD = re.compile(r"[a-z0-9']+")
 
@@ -24,6 +28,7 @@ MIN_OVERLAP = 0.6
 
 # How many held beliefs one contradiction check will look at.
 SEARCH_K = 50
+CALIBRATION_BINS = 5
 
 
 def assert_(claim, source, confidence):
@@ -48,6 +53,161 @@ def contradict(claim):
     statement = _statement(claim)
     held = semantic.query(_terms(statement), SEARCH_K)
     return [fact for fact in held if _conflicts(statement, fact["statement"])]
+
+
+# Contract signature: resolve(fact_id, outcome, source, state) -> resolution
+def resolve(fact_id, outcome, source, state):
+    """Record an independently sourced outcome for one fact, checkpoint first."""
+    if not isinstance(fact_id, str) or not fact_id.strip():
+        raise ValueError("fact_id must be a non-empty string")
+    if not isinstance(outcome, bool):
+        raise ValueError("resolution outcome must be boolean")
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("resolution source must be a non-empty source id")
+    fact = semantic.get(fact_id)
+    if fact is None:
+        raise ValueError(f"unknown fact id {fact_id!r}")
+    if source.strip() == fact["source"].strip():
+        raise ValueError("resolution requires an independent source")
+    records = _load_resolutions()
+    if any(row["fact_id"] == fact_id for row in records):
+        raise ValueError(f"fact {fact_id!r} already has a resolution")
+
+    checkpoint_id = checkpoint.save(state)
+    record = {
+        "fact_id": fact_id,
+        "confidence": fact["confidence"],
+        "outcome": outcome,
+        "fact_source": fact["source"],
+        "resolution_source": source.strip(),
+        "checkpoint_id": checkpoint_id,
+    }
+    try:
+        _save_resolutions([*records, record])
+    except BaseException as exc:
+        cleanup_error = None
+        try:
+            _resolution_path().with_name("belief_resolutions.json.tmp").unlink(missing_ok=True)
+        except OSError as error:
+            cleanup_error = error
+        try:
+            rollback.undo(checkpoint_id)
+        except BaseException as rollback_error:
+            raise RuntimeError(
+                f"belief calibration write failed ({exc}); rollback failed ({rollback_error}); "
+                f"staging cleanup failed ({cleanup_error})"
+            ) from exc
+        if cleanup_error is not None:
+            raise RuntimeError(
+                f"belief calibration write failed ({exc}); staging cleanup failed ({cleanup_error})"
+            ) from exc
+        raise
+    return dict(record)
+
+
+# Contract signature: calibration() -> report
+def calibration():
+    """Return proper-score and fixed-bin reliability diagnostics."""
+    records = _load_resolutions()
+    bins = [{
+        "lower": index / CALIBRATION_BINS,
+        "upper": (index + 1) / CALIBRATION_BINS,
+        "count": 0,
+        "mean_confidence": None,
+        "observed_rate": None,
+    } for index in range(CALIBRATION_BINS)]
+    if not records:
+        return {
+            "count": 0,
+            "brier_score": None,
+            "expected_calibration_error": None,
+            "bins": bins,
+            "resolutions": [],
+        }
+
+    squared_error = 0.0
+    for row in records:
+        confidence = row["confidence"]
+        outcome = float(row["outcome"])
+        squared_error += (confidence - outcome) ** 2
+        index = min(int(confidence * CALIBRATION_BINS), CALIBRATION_BINS - 1)
+        bucket = bins[index]
+        bucket["count"] += 1
+        bucket["_confidence_sum"] = bucket.get("_confidence_sum", 0.0) + confidence
+        bucket["_outcome_sum"] = bucket.get("_outcome_sum", 0.0) + outcome
+
+    error = 0.0
+    for bucket in bins:
+        count = bucket["count"]
+        if count:
+            mean_prediction = bucket.pop("_confidence_sum") / count
+            observed_rate = bucket.pop("_outcome_sum") / count
+            bucket["mean_confidence"] = mean_prediction
+            bucket["observed_rate"] = observed_rate
+            error += count / len(records) * abs(mean_prediction - observed_rate)
+    return {
+        "count": len(records),
+        "brier_score": squared_error / len(records),
+        "expected_calibration_error": error,
+        "bins": bins,
+        "resolutions": [dict(row) for row in records],
+    }
+
+
+# Contract signature: _load_resolutions() -> list[resolution]
+def _load_resolutions():
+    path = _resolution_path()
+    if not path.exists():
+        return []
+    try:
+        with path.open("r", encoding="utf-8") as stream:
+            rows = json.load(stream)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"belief calibration store {path} is unreadable: {exc}") from exc
+    if not isinstance(rows, list):
+        raise ValueError(f"belief calibration store {path} must contain a list")
+    seen = set()
+    for row in rows:
+        if (not isinstance(row, dict)
+                or set(row) != {"fact_id", "confidence", "outcome", "fact_source",
+                                "resolution_source", "checkpoint_id"}
+                or not isinstance(row.get("fact_id"), str) or not row["fact_id"].strip()
+                or isinstance(row.get("confidence"), bool)
+                or not isinstance(row.get("confidence"), (int, float))
+                or not 0.0 <= row["confidence"] <= 1.0
+                or not isinstance(row.get("outcome"), bool)
+                or not isinstance(row.get("fact_source"), str) or not row["fact_source"].strip()
+                or not isinstance(row.get("resolution_source"), str)
+                or not row["resolution_source"].strip()
+                or row["resolution_source"].strip() == row["fact_source"].strip()
+                or not isinstance(row.get("checkpoint_id"), str)
+                or not row["checkpoint_id"].startswith("cp-")):
+            raise ValueError(f"belief calibration store {path} contains a malformed resolution")
+        if row["fact_id"] in seen:
+            raise ValueError(f"belief calibration store {path} resolves a fact more than once")
+        seen.add(row["fact_id"])
+    return rows
+
+
+# Contract signature: _save_resolutions(rows) -> None
+def _save_resolutions(rows):
+    path = _resolution_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_name(path.name + ".tmp")
+    try:
+        with staging.open("w", encoding="utf-8") as stream:
+            json.dump(rows, stream, sort_keys=True, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(staging, path)
+    except BaseException:
+        staging.unlink(missing_ok=True)
+        raise
+
+
+# Contract signature: _resolution_path() -> Path
+def _resolution_path():
+    return Path(os.environ.get("MARROW_DATA", Path(__file__).resolve().parents[1] / "data")) / "belief_resolutions.json"
 
 
 def _statement(claim):
