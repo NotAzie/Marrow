@@ -894,3 +894,14 @@ MARROW-specific open questions, and falsifiable integration hypotheses. This
 is a research artifact; no new capability is claimed or implemented. The
 survey narrows future code work to benchmarked integration gaps rather than
 rebuilding known infrastructure.
+
+## 2026-11-30 — P0 criterion/objective counterexample
+
+Re-read the task and verifier contracts and reproduced a deliberately
+misaligned envelope through the pure parser: a “remove passwords” objective
+with a write step and an exact-byte criterion requiring a password was
+accepted. This is evidence that operation coverage does not establish
+objective alignment. The verifier is doing what its supplied criterion says;
+the missing mechanism is an independently curated task evaluator. Recorded
+the counterexample in `RESEARCH_ROADMAP.md`; did not change code or treat this
+probe as a passing capability test.

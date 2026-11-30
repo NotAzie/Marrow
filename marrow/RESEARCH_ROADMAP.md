@@ -48,6 +48,21 @@ human/independent evaluator judgments and adversarially incomplete artifacts.
 This is a protocol/evaluation contribution; do not build another generic
 predicate engine.
 
+**Local counterexample reproduced 2026-11-30.** A read-only call to
+`tasks.parse` accepted an envelope whose objective was “Remove every password
+from the notes,” whose only step wrote `Passwords: correcthorse`, and whose
+criterion required those exact bytes. This proves the envelope parser checks
+schema and operation/operand coverage, not objective-to-criterion entailment.
+It does not show that `verify.check` mis-evaluates its predicate; it shows that
+a perfectly functioning predicate can certify the wrong objective. OSWorld's
+task-specific evaluator scripts address this for enumerated tasks by pairing
+each task with an authored execution-based evaluator
+([paper](https://arxiv.org/abs/2404.07972),
+[task schema guide](https://timothyxxx.github.io/OSWorld/user_guides/task_example_explanation.html)).
+The aligned MARROW step is an independently maintained benchmark/evaluator
+registry for fixed task classes. General autonomous-goal alignment remains
+unsolved and cannot be inferred from that registry.
+
 ## P1 — rich consequential environment
 
 **Capability.** Repeatedly act in an environment with persistent state,
