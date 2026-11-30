@@ -21,6 +21,7 @@ marrow/
 ├── FAILURES.md          every fault, its cause, the change that prevents it
 ├── BEHAVIOR.md          seeded before/after behavior measurements
 ├── PROBLEM_MAP.md       audited P0–P15 gaps, dependencies, and regression risks
+├── RESEARCH_ROADMAP.md  state-of-the-art survey and MARROW-specific hypotheses for P0–P15
 ├── __init__.py
 ├── config.py            settings
 ├── main.py              main

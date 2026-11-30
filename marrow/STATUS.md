@@ -1,5 +1,12 @@
 # STATUS
 
+## Research gate
+
+P0–P15 survey is DONE (documentation only). No capability is newly claimed or
+implemented from this audit. Each integration hypothesis requires an
+independent benchmark before code is selected. See `RESEARCH_ROADMAP.md` and
+`PROBLEM_MAP.md`.
+
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
 Latest full suite: 386 tests passed in 1,274.275 seconds with the documented
 project-venv command and network/loopback access enabled for existing live

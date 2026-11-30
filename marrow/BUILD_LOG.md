@@ -884,3 +884,13 @@ stale expectation and could not reach live arXiv DNS or bind the local HTTP
 fixture; rerunning with network/loopback access passes all 386 tests in
 1,274.275 seconds. This diagnoses agreement with supplied outcomes, not truth
 or evaluator reliability. `compileall` and `git diff --check` pass.
+## 2026-11-30 — P0–P15 research-first audit
+
+Removed an unresearched P0 feedback draft before it was implemented. Reviewed
+the checked-in problem map and surveyed primary papers and project
+documentation for all sixteen roadmap items. Added `RESEARCH_ROADMAP.md` with
+precise capability definitions, current gaps, established solutions to reuse,
+MARROW-specific open questions, and falsifiable integration hypotheses. This
+is a research artifact; no new capability is claimed or implemented. The
+survey narrows future code work to benchmarked integration gaps rather than
+rebuilding known infrastructure.
