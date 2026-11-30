@@ -82,6 +82,68 @@ class TestRng(unittest.TestCase):
 
 
 class TestTick(unittest.TestCase):
+    def test_external_task_uses_inbox_acceptance_and_logs_source(self):
+        import json
+        import os
+        from unittest import mock
+
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+
+        task = {
+            "marrow_task": 1,
+            "id": "write-accepted-note",
+            "objective": "Write the note with the requested content",
+            "steps": [{"op": "write", "args": {"path": "accepted.txt", "text": "the requested content"}}],
+            "acceptance": [{
+                "kind": "file_content", "name": "note content is exact", "op": "write",
+                "path": "accepted.txt", "expected": "the requested content",
+            }],
+        }
+        with support.temp_dir() as root, support.isolated_store(), mock.patch.dict(
+            os.environ, {"MARROW_SANDBOX": str(root)}
+        ), mock.patch("marrow.core.tick.user.pending", return_value=[
+            {"id": "in-9", "text": json.dumps(task)}
+        ]):
+            successor = run_tick(support.make_state(seed=29))
+            body = episodic.tail(1)[0]["body"]
+            self.assertEqual((root / "accepted.txt").read_text(encoding="utf-8"), "the requested content")
+
+        self.assertEqual(successor.tick, 1)
+        self.assertEqual(body["external_task"], {
+            "id": "write-accepted-note", "source_id": "in-9", "objective": task["objective"],
+            "accepted": True,
+        })
+        self.assertEqual(successor.self_model["skills"]["write"]["task_attempts"], 0)
+        self.assertEqual(successor.self_model["last"]["tick"]["external_task"]["accepted"], True)
+        self.assertEqual(body["verdict"], "all 1 criteria passed: note content is exact")
+
+    def test_external_task_acceptance_failure_rolls_back_artifact_and_queue(self):
+        import json
+        import os
+        from unittest import mock
+
+        from marrow.core.tick import run_tick
+        from marrow.tests import support
+
+        task = {
+            "marrow_task": 1, "id": "rejected-note", "objective": "Write exact text",
+            "steps": [{"op": "write", "args": {"path": "rejected.txt", "text": "actual"}}],
+            "acceptance": [{
+                "kind": "file_content", "name": "must match independent request", "op": "write",
+                "path": "rejected.txt", "expected": "different",
+            }],
+        }
+        with support.temp_dir() as root, support.isolated_store() as data, mock.patch.dict(
+            os.environ, {"MARROW_SANDBOX": str(root)}
+        ), mock.patch("marrow.core.tick.user.pending", return_value=[
+            {"id": "in-10", "text": json.dumps(task)}
+        ]):
+            with self.assertRaisesRegex(RuntimeError, "must match independent request"):
+                run_tick(support.make_state(seed=31))
+            self.assertFalse((root / "rejected.txt").exists())
+            self.assertFalse((data / "tasks.json").exists())
+
     def test_tick_does_not_mark_a_planned_rest_as_energy_recovery(self):
         from marrow.core.tick import run_tick
 

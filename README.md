@@ -45,6 +45,29 @@ The data and sandbox roots can be set elsewhere with `MARROW_DATA` and
 `MARROW_SANDBOX`. Actions are confined to the sandbox. Generated state
 documentation is written with `--docs [PATH]`.
 
+## Supplying an acceptance-tested task
+
+The inbox accepts ordinary messages and optional JSON task envelopes. A task
+must include an objective, a sandbox action sequence, and acceptance
+predicates that independently cover at least one of those actions. For
+example, put the following message record in `$MARROW_DATA/inbox.json`:
+
+```json
+[
+  {
+    "id": "in-1",
+    "text": "{\"marrow_task\":1,\"id\":\"note-1\",\"objective\":\"Write the requested note\",\"steps\":[{\"op\":\"write\",\"args\":{\"path\":\"note.txt\",\"text\":\"approved text\"}}],\"acceptance\":[{\"kind\":\"file_content\",\"name\":\"note contents match\",\"op\":\"write\",\"path\":\"note.txt\",\"expected\":\"approved text\"}]}",
+    "read": false
+  }
+]
+```
+
+MARROW runs one queued task per tick through its normal sandbox, checkpoints,
+and rollback path. A task is accepted only when all its actions succeed and its
+supplied predicates pass. This verifies the stated acceptance contract; it
+does not establish that the objective is worthwhile or that claims in it are
+true. Ordinary autonomous goals still use their narrower operation checks.
+
 ## Verify
 
 From the repository root:

@@ -44,6 +44,15 @@ def check(artifact, criteria):
     return Verdict(True, f"all {len(checks)} criteria passed: " + ", ".join(name for name, _, _ in checks))
 
 
+# Contract signature: validate(criteria) -> None
+def validate(criteria):
+    """Validate supported criteria without evaluating them against an artifact."""
+    checks = _criteria(criteria)
+    unknown = [kind for _, kind, evaluate in checks if evaluate is None]
+    if unknown:
+        raise ValueError(f"unknown criterion kind {unknown[0]!r}")
+
+
 def _criteria(criteria):
     if not isinstance(criteria, (list, tuple)):
         raise ValueError("criteria must be a list of predicate records")

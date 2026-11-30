@@ -31,6 +31,7 @@ MODULES = (
     "cognition/verify.py",
     "cognition/critic.py",
     "cognition/world_model.py",
+    "cognition/tasks.py",
     "senses/fs.py",
     "senses/web.py",
     "senses/papers.py",
@@ -74,7 +75,11 @@ SIGNATURES = {
     "memory/index.py": {"build": ("entries",), "lookup": ("terms",)},
     "cognition/goals.py": {"generate": ("state",), "score": ("g", "state"), "queue": ("candidates", "k")},
     "cognition/plan.py": {"expand": ("goal", "state"), "dry_run": ("steps", "state")},
-    "cognition/verify.py": {"Verdict": ("pass_", "reason"), "check": ("artifact", "criteria")},
+    "cognition/verify.py": {
+        "Verdict": ("pass_", "reason"), "check": ("artifact", "criteria"),
+        "validate": ("criteria",),
+    },
+    "cognition/tasks.py": {"parse": ("message",), "dequeue": ("messages",)},
     "cognition/critic.py": {"review": ("trace", "outcome")},
     "cognition/world_model.py": {
         "capture": ("step",),

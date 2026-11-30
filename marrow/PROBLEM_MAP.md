@@ -8,7 +8,7 @@ there is executable behavior; it does not imply the wider capability is solved.
 
 | Priority | Current evidence | Root gap | Depends on | Regression risk |
 | --- | --- | --- | --- | --- |
-| P0 task verification | Local operation predicates; verifier isolation | No independent, meaningful objective specification or evaluator for most generated goals | Task/environment contract; independent evidence | Self-authored criteria certify the action rather than its value |
+| P0 task verification | Independent local-operation predicates plus externally authored inbox task contracts | Autonomous goals lack acceptance specs; supplied predicates cannot establish objective value or sender identity | Task/environment contract; independent evidence | Self-authored criteria certify the action rather than its value |
 | P1 consequential environment | Confined filesystem and papers/web reads | Environment has little persistent consequence beyond a synthetic workspace | Safe, observable action/effect boundary | Escape, irreversible effects, or reward hacking |
 | P2 behavioral learning | Per-operation measured success statistics and least-attempted selection | Outcomes do not change a reusable action policy or competence | P0, P1, persistent skill representation | Overfitting to narrow tests; metric gaming |
 | P3 generative world model | Exact-key, one-step empirical transition replay | No abstraction, generalization, or multi-step counterfactual rollout | P1 and reliable observations | False certainty for unseen states |
@@ -39,7 +39,7 @@ append-only episodes; sourced semantic facts; fixed-rule drives; bounded goal
 generation; exact-support one-step transition records; independent checks for
 several filesystem operations and research persistence consistency.
 
-Partial: task verification, prediction, memory consolidation, self-model,
+Partial: task verification (external inbox contracts plus local operation checks), prediction, memory consolidation, self-model,
 curiosity, affect-like control, identity persistence, research and rollback.
 These work only within the narrow predicates and environment named above.
 

@@ -1,7 +1,7 @@
 # MANIFEST
 
 ROOT: `./marrow`
-Status: 37 package modules are implemented against contracts; current behavior
+Status: 38 package modules are implemented against contracts; current behavior
 and soak results are in `STATUS.md` and `BEHAVIOR.md`. See `BUILD_LOG.md`,
 `DECISIONS.md`, and `FAILURES.md` beside this file.
 
@@ -43,7 +43,8 @@ marrow/
 │   ├── plan.py           expand, dry_run
 │   ├── verify.py         Verdict(pass, reason), check
 │   ├── critic.py         review
-│   └── world_model.py    capture, observe, predict, simulate
+│   ├── world_model.py    capture, observe, predict, simulate
+│   └── tasks.py          parse and queue external acceptance contracts
 ├── senses/
 │   ├── __init__.py
 │   ├── fs.py             list, read, stat
@@ -80,7 +81,7 @@ marrow/
 ├── contracts/            one .md per module, same relative path
 │   ├── core/{state,drives,rng,tick,clock}.md
 │   ├── memory/{episodic,semantic,consolidate,index}.md
-│   ├── cognition/{goals,plan,verify,critic,world_model}.md
+│   ├── cognition/{goals,plan,verify,critic,world_model,tasks}.md
 │   ├── senses/{fs,web,papers,user}.md
 │   ├── hands/{exec,sandbox,checkpoint,rollback}.md
 │   ├── body/{watchdog,budget,lifecycle,health}.md
@@ -132,7 +133,7 @@ except `core/tick.py`, which orchestrates everything and is last.
 | 2 | `memory/episodic.py` (clock), `memory/semantic.py`, `memory/index.py` | layer 0–1 |
 | 3 | `hands/sandbox.py`, `hands/checkpoint.py` (state), `body/budget.py`, `body/health.py` | layers 1–2 |
 | 4 | `hands/rollback.py`, `body/watchdog.py` (budget, health), `memory/consolidate.py` (needs a checkpoint id) | layers 1–3 |
-| 5 | `cognition/goals.py` (state, drives, rng), `cognition/plan.py`, `cognition/verify.py` (independent) | layers 1–4 |
+| 5 | `cognition/goals.py` (state, drives, rng), `cognition/plan.py`, `cognition/verify.py` (independent), `cognition/tasks.py` (verify, sandbox) | layers 1–4 |
 | 6 | `cognition/critic.py` | plan trace, verify verdict |
 | 7 | `hands/exec.py` (sandbox, checkpoint, rollback), `senses/fs.py` (sandbox), `senses/web.py`, `senses/papers.py`, `senses/user.py` | layers 0–6 |
 | 8 | `research/extract.py` (pypdf, papers), `research/beliefs.py` (semantic), `research/explore.py` (papers, beliefs, episodic), `cognition/world_model.py` (sandbox, episodic) | layers 2–7 |
@@ -169,8 +170,9 @@ Never reordered.
 - Runtime data, not source: memory stores and checkpoints live in
   `marrow/data/` (`state.json`, `episodic.jsonl`, `semantic.json`, `inbox.json`,
   `outbox.jsonl`, `budget.json`, `vitals.json`, `checkpoints/cp-<n>.json` and
-  the shared bytes under `checkpoints/blobs/<sha256>`),
-  overridable with `MARROW_DATA`; every file `hands/exec.py` writes lives under
+  the shared bytes under `checkpoints/blobs/<sha256>` and the checkpointed
+  external task queue `tasks.json`); the paths are overridable with
+  `MARROW_DATA`. Every file `hands/exec.py` writes lives under
   `marrow/workspace/`, overridable with `MARROW_SANDBOX`. Tests point both at
   temp dirs via `support.isolated_store()` and `support.temp_dir()`, so nothing
   durable leaks between runs. Those two roots are the unit of rollback: a
@@ -186,7 +188,7 @@ Never reordered.
 
 ## Implementation status
 
-All 37 package modules have full bodies. Hardening gates cover action and
+All 38 package modules have full bodies. Hardening gates cover action and
 subject variety, seeded replay, loop bounds, goal lifecycle, rest, and watchdog
 recovery. `MARROW_DT_MULTIPLIER` defaults to 1; the accelerated harness sets it
 to 60 and samples all ten gates every 60 work ticks. Current runs and module
