@@ -35,8 +35,10 @@ including explicit Unknown status for subjective-experience claims.
 predicates, FIFO queueing, rejection paths, and tick-level commit or rollback.
 `test_world_model.py` checks confined workspace observations plus observable
 semantic-store and budget changes, exact-support multi-step branch composition,
-unknown probability, and branch-cap loss; this remains local digital state
-with no generalization or causal counterfactuals.
+unknown probability, branch-cap loss, and walk-forward Brier/ECE forecast
+calibration; this remains local digital state with no generalization or causal
+counterfactuals. Forecast calibration does not calibrate semantic-belief
+confidence.
 
 Tick tests drive a whole cycle, so they need both roots:
 `support.temp_dir()` and `support.isolated_store()`.

@@ -13,7 +13,7 @@ there is executable behavior; it does not imply the wider capability is solved.
 | P2 behavioral learning | Per-operation measured success statistics now bias seeded action choice inside a two-attempt exploration band | No action procedure is acquired, improved, or transferred; preference relies on narrow operation criteria | P0, P1, persistent skill representation | Overfitting to narrow tests; metric gaming |
 | P3 generative world model | Exact-key transitions compose into bounded multi-step branches only when recorded successor states connect | No abstraction, generalization, causal interventions, or counterfactuals beyond observed transition support | P1 and reliable observations | False certainty for unseen states |
 | P4 hypothesis generation | Static research questions and lexical claim extraction | No mechanism producing competing, testable explanations | P3, P5, sourced observations | Plausible but unsupported hypotheses |
-| P5 epistemology | Provenance ids and contradiction lookup | Confidence is not calibrated; counterevidence seeking is limited | P0, P4, reliable source access | Confirmation bias and source laundering |
+| P5 epistemology | Provenance and contradiction lookup plus chronological Brier/ECE diagnostics for exact-key transition forecasts | Semantic-belief confidence is still uncalibrated and counterevidence seeking is limited | P0, P4, reliable source access | Confirmation bias, small-sample calibration noise, and source laundering |
 | P6 conceptual memory | Append-only episodes, sourced facts, deduplication/consolidation | No tested abstraction formation, revision, or concept drift control | P5 and persistence | Provenance loss; false merges |
 | P7 self-model | Operation/prediction statistics and persistent narrative | No predictive model of own capacities, uncertainty, or failure conditions | P2, P3, P6 | Self-description outruns evidence |
 | P8 adaptive drives | Fixed drive vector and homeostatic rules | Values and weights do not adapt from sustained outcomes | P2, P5, P7 | Drive collapse or metric exploitation |
@@ -47,7 +47,7 @@ These work only within the narrow predicates and environment named above.
 
 Absent or not demonstrated: broadly meaningful task acceptance; generalized
 world simulation beyond connected observed transitions; reusable procedural learning; causal interventions;
-novel abductive hypotheses; calibrated confidence; concept learning; adaptive
+novel abductive hypotheses; calibrated semantic-belief confidence; concept learning; adaptive
 values; long-horizon planning; social models; safe autonomous code improvement.
 No implementation evidence establishes subjective emotion, consciousness, or
 sentience.

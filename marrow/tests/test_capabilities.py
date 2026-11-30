@@ -64,6 +64,16 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertIn("verified task success", entry["evidence"])
         self.assertIn("fixed action catalog", entry["limit"])
 
+    def test_predictive_calibration_is_separate_from_belief_confidence(self):
+        from marrow.self.capabilities import scorecard
+
+        entries = {row["name"]: row for row in scorecard()}
+        self.assertEqual(entries["Predictive calibration"]["status"], "Emerging")
+        self.assertIn("Brier", entries["Predictive calibration"]["evidence"])
+        self.assertIn("does not calibrate semantic-belief confidence",
+                      entries["Predictive calibration"]["limit"])
+        self.assertEqual(entries["Confidence calibration"]["status"], "Absent")
+
     def test_task_verification_is_emerging_and_limits_its_claim(self):
         from marrow.self.capabilities import scorecard
 
