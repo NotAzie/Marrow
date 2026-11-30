@@ -48,17 +48,18 @@ human/independent evaluator judgments and adversarially incomplete artifacts.
 This is a protocol/evaluation contribution; do not build another generic
 predicate engine.
 
-**Local counterexample reproduced 2026-11-30.** A read-only call to
-`tasks.parse` accepted an envelope whose objective was “Remove every password
-from the notes,” whose only step wrote `Passwords: correcthorse`, and whose
-criterion required those exact bytes. This proves the envelope parser checks
-schema and operation/operand coverage, not objective-to-criterion entailment.
-It does not show that `verify.check` mis-evaluates its predicate; it shows that
-a perfectly functioning predicate can certify the wrong objective. OSWorld's
+**Local counterexample reproduced 2026-11-30.** First, `tasks.parse` accepted
+an envelope whose objective was “Remove every password from the notes,” whose
+only step wrote `Passwords: correcthorse`, and whose criterion required those
+exact bytes. Then an isolated full `run_tick` wrote that content, returned a
+passing verdict, committed the change, and logged `external_task.accepted=true`.
+This proves the parser and tick check schema, operation/operand coverage, and
+the supplied predicate, not objective-to-criterion entailment. The verifier
+did not mis-evaluate its predicate; the system certified a wrong objective
+because the predicate was misaligned. OSWorld's
 task-specific evaluator scripts address this for enumerated tasks by pairing
 each task with an authored execution-based evaluator
-([paper](https://arxiv.org/abs/2404.07972),
-[task schema guide](https://timothyxxx.github.io/OSWorld/user_guides/task_example_explanation.html)).
+([paper](https://arxiv.org/abs/2404.07972), [official repository](https://github.com/xlang-ai/OSWorld)).
 The aligned MARROW step is an independently maintained benchmark/evaluator
 registry for fixed task classes. General autonomous-goal alignment remains
 unsolved and cannot be inferred from that registry.
