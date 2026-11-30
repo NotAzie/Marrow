@@ -1,6 +1,7 @@
 """Source-cited fact store. Contract: contracts/memory/semantic.md"""
 
 import json
+import hashlib
 import math
 import os
 import re
@@ -9,6 +10,7 @@ from pathlib import Path
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
 _WORD = re.compile(r"[a-z0-9]+")
+_FINGERPRINT_CACHE = None
 
 
 def write(fact, source):
@@ -77,6 +79,38 @@ def contains(statement):
     if not isinstance(statement, str) or not statement.strip():
         raise ValueError("statement must be a non-empty string")
     return any(record["statement"] == statement for record in _load())
+
+
+# Contract signature: fingerprint() -> {count, sha256}
+def fingerprint():
+    """Return a stable, detached signature of the complete sourced-fact store."""
+    global _FINGERPRINT_CACHE
+    path = _store_path()
+    for _ in range(2):
+        before = _store_signature(path)
+        if _FINGERPRINT_CACHE is not None and _FINGERPRINT_CACHE[0] == before:
+            return dict(_FINGERPRINT_CACHE[1])
+        records = _load()
+        canonical = json.dumps(records, sort_keys=True, allow_nan=False, separators=(",", ":"))
+        summary = {
+            "count": len(records),
+            "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        }
+        after = _store_signature(path)
+        if before == after:
+            _FINGERPRINT_CACHE = (after, summary)
+            return dict(summary)
+    raise RuntimeError("semantic store changed repeatedly while computing its fingerprint")
+
+
+# Contract signature: _store_signature(path) -> tuple
+def _store_signature(path):
+    """Identify the atomically replaced fact file without reading its contents."""
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return str(path.resolve()), None
+    return str(path.resolve()), stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size
 
 
 def prune(threshold):

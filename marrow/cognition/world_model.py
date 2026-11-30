@@ -5,19 +5,24 @@ import json
 import math
 from bisect import insort
 
+from marrow.body import budget
 from marrow.hands import sandbox
-from marrow.memory import episodic
+from marrow.memory import episodic, semantic
 
 MAX_HISTORY = 2000
 MAX_DIRECTORY_ENTRIES = 128
 PATH_FIELDS = ("path", "source", "destination", "left", "right", "directory")
+KNOWLEDGE_STATE_OPS = frozenset({"assert_belief", "contradict_belief", "rest"})
+RESOURCE_STATE_OPS = frozenset({
+    "write", "append", "mkdir", "delete", "move", "fetch_url", "fetch_paper",
+    "assert_belief", "compose_file", "split_file", "journal", "ask_user", "rest",
+})
 
 
 # Contract signature: capture(step) -> state
 def capture(step):
     """Read a compact, confined snapshot of the paths an action can affect."""
     op, args = _action(step)
-    del op
     root = sandbox.confine(".")
     paths = {}
     for field in PATH_FIELDS:
@@ -58,7 +63,12 @@ def capture(step):
         else:
             fact = {"kind": "other"}
         paths[field] = {"path": relative, **fact}
-    return {"paths": paths}
+    state = {"paths": paths}
+    if op in KNOWLEDGE_STATE_OPS:
+        state["beliefs"] = semantic.fingerprint()
+    if op in RESOURCE_STATE_OPS:
+        state["resources"] = {"budget_units": budget.remaining()}
+    return state
 
 
 # Contract signature: observe(before, action, after, outcome) -> transition

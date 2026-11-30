@@ -70,7 +70,7 @@ SIGNATURES = {
     "core/tick.py": {"run_tick": ("state",)},
     "core/clock.py": {"now": (), "elapsed": ("since",)},
     "memory/episodic.py": {"append": ("entry",), "tail": ("n",), "range": ("t0", "t1")},
-    "memory/semantic.py": {"write": ("fact", "source"), "get": ("fact_id",), "query": ("terms", "k"), "contains": ("statement",), "prune": ("threshold",)},
+    "memory/semantic.py": {"write": ("fact", "source"), "get": ("fact_id",), "query": ("terms", "k"), "contains": ("statement",), "prune": ("threshold",), "fingerprint": ()},
     "memory/consolidate.py": {"sleep_pass": ("episodic", "semantic")},
     "memory/index.py": {"build": ("entries",), "lookup": ("terms",)},
     "cognition/goals.py": {"generate": ("state",), "score": ("g", "state"), "queue": ("candidates", "k")},

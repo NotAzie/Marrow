@@ -664,3 +664,42 @@ whose acceptance may depend on several different operations.
 model record; its steps do not increment operation-specific measured task
 attempts. The acceptance integration test asserts both the task result and the
 unchanged per-operation task count.
+
+**Test-authoring errors:** The new fingerprint test initially asserted the
+returned count after deliberately mutating that returned dict; the capability
+test also required the exact `unseen transitions` limit phrase after the
+scorecard wording changed.
+**Cause:** Assertions did not account for their own local mutation and omitted
+an existing evidence phrase required by the scorecard regression test.
+**Prevention:** Capture the count before mutation and preserve the established
+limit phrase. The semantic fingerprint itself remains detached and the focused
+semantic, world-model, tick, planner, capability, and conformance suite passes.
+
+## 2026-11-30 — World-state fingerprinting exceeded tick budget
+
+**Error:** The first complete suite after adding semantic and budget state to
+every world capture failed two behavior gates: the 400-tick determinism run and
+watchdog recovery each exceeded the existing five-second tick timeout. A
+focused rerun also tripped during seeded behavior setup at dry-run after 5.485
+seconds.
+**Cause:** Every capture reloaded and re-serialized the full semantic store,
+including for unrelated filesystem-only actions. Cache validation still read
+file metadata on every capture.
+**Prevention:** Semantic fingerprints are cached while their atomically replaced
+store file is unchanged, and world captures include belief/resource state only
+for actions that depend on or change those domains. Filesystem-only captures no
+longer read semantic or budget stores. The 5-second timeout remains unchanged;
+the full behavior suite must pass before this change is accepted.
+
+**External test error:** The next full run completed 349 of 350 tests and the
+live arXiv search test received HTTP 429 (`Unknown Error`). All local world,
+memory, and behavior checks completed; this response is external rate limiting,
+not a changed assertion or swallowed request.
+**Prevention:** Do not retry in a tight loop. Retest the same unmodified
+arXiv-backed test after a backoff; no test was weakened and no synthetic
+response substituted.
+
+**Resolution:** After a 30-second backoff, the unchanged arXiv search test
+passed in 15.990 seconds. The following complete suite passed all 350 tests in
+969.563 seconds. The external rate limit was transient; the test and timeout
+were left unchanged.
