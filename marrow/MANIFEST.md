@@ -44,7 +44,7 @@ marrow/
 │   ├── verify.py         Verdict(pass, reason), check
 │   ├── critic.py         review
 │   ├── world_model.py    capture, observe, predict, simulate, rollout, calibrate, hypothesize, evaluate_hypothesis
-│   └── tasks.py          parse and queue external acceptance contracts
+│   └── tasks.py          parse/queue external contracts and expand learned procedures
 ├── senses/
 │   ├── __init__.py
 │   ├── fs.py             list, read, stat
@@ -65,7 +65,7 @@ marrow/
 │   └── health.py         sample, degraded
 ├── self/
 │   ├── __init__.py
-│   ├── model.py          update, describe
+│   ├── model.py          update, describe, procedures
 │   ├── narrative.py      append, read_recent
 │   ├── journal.py        write
 │   ├── docs.py           render
@@ -128,25 +128,24 @@ except `core/tick.py`, which orchestrates everything and is last.
 
 | Layer | Modules | Depends on |
 |---|---|---|
-| 0 | `core/clock.py`, `core/rng.py` | stdlib only |
+| 0 | `core/clock.py`, `core/rng.py`, `self/model.py` | stdlib only |
 | 1 | `core/drives.py` (pure), `core/state.py` | layer 0 |
 | 2 | `memory/episodic.py` (clock), `memory/semantic.py`, `memory/index.py` | layer 0–1 |
 | 3 | `hands/sandbox.py`, `hands/checkpoint.py` (state), `body/budget.py`, `body/health.py` | layers 1–2 |
 | 4 | `hands/rollback.py`, `body/watchdog.py` (budget, health), `memory/consolidate.py` (needs a checkpoint id) | layers 1–3 |
-| 5 | `cognition/goals.py` (state, drives, rng), `cognition/plan.py`, `cognition/verify.py` (independent), `cognition/tasks.py` (verify, sandbox) | layers 1–4 |
+| 5 | `cognition/goals.py` (state, drives, rng), `cognition/plan.py`, `cognition/verify.py` (independent), `cognition/tasks.py` (verify, sandbox, self-model procedure registry) | layers 0–4 |
 | 6 | `cognition/critic.py` | plan trace, verify verdict |
 | 7 | `hands/exec.py` (sandbox, checkpoint, rollback), `senses/fs.py` (sandbox), `senses/web.py`, `senses/papers.py`, `senses/user.py` | layers 0–6 |
 | 8 | `research/extract.py` (pypdf, papers), `research/beliefs.py` (semantic), `research/explore.py` (papers, beliefs, episodic), `cognition/world_model.py` (sandbox, episodic, semantic, budget) | layers 2–7 |
-| 9 | `self/model.py`, `self/narrative.py`, `self/journal.py`, `self/capabilities.py`, `self/docs.py` | layers 1–8 |
+| 9 | `self/narrative.py`, `self/journal.py`, `self/capabilities.py`, `self/docs.py` | layers 1–8 |
 | 10 | `comms/report.py` (state, read-only) | layers 1–9 |
 | 11 | `core/tick.py` | all of the above |
 | 12 | `body/lifecycle.py` | tick, checkpoint, budget, consolidation, self record |
 
-Why this order: time and randomness first because everything measures and draws
-through them; state and memory before anything that reads or checkpoints them;
+Why this order: time, randomness, and the stdlib self-model store first because
+these primitives have no package dependencies; state and memory before anything that reads or checkpoints them;
 safety (sandbox, checkpoint, budget, watchdog) before any module that can act;
-cognition before hands, so plans exist before execution; self and comms last
-because they only describe what already happened. The sleep pass sits after
+cognition before hands, so plans exist before execution; narrative self-recording and comms last because they describe what already happened. Procedure resolution reads the self-model store without creating a dependency cycle. The sleep pass sits after
 `hands/checkpoint.py`, not with the other memory modules, because its contract
 gates it on an available checkpoint id. The lifecycle is above the tick in the
 dependency graph: it coordinates budget and rest without changing the tick's

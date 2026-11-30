@@ -1,9 +1,11 @@
 """The organism's model of itself. Contract: contracts/self/model.md"""
 
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
+import re
 
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
@@ -17,6 +19,8 @@ _EMPTY = {
     "source": None,
     "last_kind": None,
     "skills": {},
+    "procedures": [],
+    "procedure_examples": [],
     "goal_last_selected": {},
     "research": {"sources": []},
     "prediction_errors": 0,
@@ -34,6 +38,7 @@ def update(observation):
     kind = observation["kind"]
 
     _learn_outcomes(model, observation.get("outcomes", []), observation.get("tick", 0))
+    _learn_procedure(model, observation.get("external_task"), _provenance(observation))
     _learn_research(model, observation.get("research"))
     visits = observation.get("goal_last_selected")
     if isinstance(visits, dict):
@@ -88,7 +93,167 @@ def describe():
             f"{weakest['accuracy']:.0%} accuracy. Its latest verified task-learning "
             f"progress was {weakest['learning_progress']:+.2f} per measured task attempt."
         )
+    procedures = model.get("procedures", [])
+    if procedures:
+        known = ", ".join(item["id"] for item in procedures if isinstance(item, dict)
+                           and isinstance(item.get("id"), str))
+        text += f" I have learned {len(procedures)} parameterized task procedure(s): {known}."
     return text
+
+
+# Contract signature: procedures() -> list[dict]
+def procedures():
+    """Return detached parameterized routines induced from accepted tasks."""
+    model = _load()
+    rows = model.get("procedures", [])
+    if not isinstance(rows, list):
+        return []
+    return _copy([row for row in rows if isinstance(row, dict)
+                  and isinstance(row.get("id"), str)
+                  and isinstance(row.get("template"), list)
+                  and isinstance(row.get("slots"), dict)])
+
+
+# Contract signature: _learn_procedure(model, task, episode) -> None
+def _learn_procedure(model, task, episode):
+    """Induce only variable action templates repeated in distinct accepted episodes."""
+    if not isinstance(task, dict) or task.get("accepted") is not True:
+        return
+    source_id = task.get("source_id")
+    steps = task.get("steps")
+    if (
+        not isinstance(source_id, str) or not source_id.strip()
+        or not isinstance(episode, str) or not episode.strip()
+        or not isinstance(steps, list) or not steps
+        or any(not isinstance(step, dict) or not isinstance(step.get("op"), str)
+               or not isinstance(step.get("args"), dict) for step in steps)
+    ):
+        return
+    try:
+        detached_steps = _copy(steps)
+        shape = [{"op": step["op"], "args": _value_shape(step["args"])}
+                 for step in detached_steps]
+        signature = _canonical(shape)
+    except (TypeError, ValueError):
+        return
+    groups = model.setdefault("procedure_examples", [])
+    if not isinstance(groups, list):
+        groups = []
+        model["procedure_examples"] = groups
+    group = next((row for row in groups if isinstance(row, dict) and row.get("signature") == signature), None)
+    if group is None:
+        group = {"signature": signature, "examples": []}
+        groups.append(group)
+    examples = group.get("examples")
+    if not isinstance(examples, list):
+        examples = []
+        group["examples"] = examples
+    if any(row.get("source_id") == source_id or row.get("episode") == episode
+           for row in examples if isinstance(row, dict)):
+        return
+    examples.append({"source_id": source_id, "episode": episode, "steps": detached_steps})
+    del examples[:-20]
+    del groups[:-64]
+    model["procedures"] = _induce_procedures(groups)
+
+
+# Contract signature: _value_shape(value) -> shape
+def _value_shape(value):
+    if isinstance(value, dict):
+        return {key: _value_shape(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [_value_shape(item) for item in value]
+    if value is None:
+        return {"$scalar": "null"}
+    if isinstance(value, bool):
+        return {"$scalar": "bool"}
+    if isinstance(value, int):
+        return {"$scalar": "int"}
+    if isinstance(value, float):
+        return {"$scalar": "float"}
+    if isinstance(value, str):
+        return {"$scalar": "str"}
+    raise ValueError("procedure examples must contain JSON-native values")
+
+
+# Contract signature: _induce_procedures(groups) -> list[dict]
+def _induce_procedures(groups):
+    induced = []
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get("examples"), list):
+            continue
+        examples = group["examples"]
+        if len(examples) < 2:
+            continue
+        try:
+            template, slots = _procedure_template(
+                [example["steps"] for example in examples], ["step"]
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not slots:
+            continue
+        digest = hashlib.sha256(group["signature"].encode("utf-8")).hexdigest()[:16]
+        induced.append({
+            "id": f"proc-{digest}",
+            "template": template,
+            "slots": slots,
+            "examples": len(examples),
+            "sources": [{"source_id": item["source_id"], "episode": item["episode"]}
+                        for item in examples],
+        })
+    induced.sort(key=lambda row: row["id"])
+    return induced
+
+
+# Contract signature: _procedure_template(examples, path) -> (template, slots)
+def _procedure_template(examples, path):
+    first = examples[0]
+    if any(_value_shape(example) != _value_shape(first) for example in examples[1:]):
+        raise ValueError("procedure examples have different structures")
+    slots = {}
+
+    def build(values, parts):
+        exemplar = values[0]
+        if isinstance(exemplar, dict):
+            return {key: build([value[key] for value in values], parts + [key])
+                    for key in sorted(exemplar)}
+        if isinstance(exemplar, list):
+            return [build([value[index] for value in values], parts + [str(index + 1)])
+                    for index in range(len(exemplar))]
+        encoded = {_canonical(value) for value in values}
+        if len(encoded) == 1:
+            return _copy(exemplar)
+        slot = re.sub(r"[^A-Za-z0-9]+", "_", "_".join(parts)).strip("_").lower()
+        if not slot or slot in slots:
+            raise ValueError("procedure slot names are not unique")
+        slots[slot] = {
+            "type": _procedure_type(exemplar),
+            "examples": len(values),
+        }
+        return {"$slot": slot}
+
+    return build(examples, path), slots
+
+
+# Contract signature: _procedure_type(value) -> str
+def _procedure_type(value):
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, str):
+        return "str"
+    raise ValueError("procedure slots must be scalar")
+
+
+# Contract signature: _canonical(value) -> str
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
 def _provenance(observation):

@@ -815,3 +815,32 @@ multi-profile acceptance test was written first and failed because all five
 moods produced identical action distributions. It now confirms the affect label
 changes the selected behavior reproducibly. This is functional affect control,
 not learned values or evidence of feeling. Full suite verification is pending.
+
+## 2026-11-30 — Induce and invoke parameterized procedures
+
+A new learning test first failed because the self-model did not expose procedure
+memory. The self-model now groups only independently accepted task traces with
+identical ordered operations, argument keys, and scalar types. After two
+separate examples, values that differ become typed slots; constants and action
+structure remain fixed. Task inbox references bind every slot, reject unknown
+ids, missing/extra bindings, and wrong types, then pass expanded steps through
+the existing parser and fresh acceptance checks. An end-to-end tick test
+learns from two writes and executes a third write at a new path from the
+parameterized routine. This is exact-structure procedural reuse, not semantic
+generalization or autonomous procedure selection. Focused tests pass 116 tests; the full suite passes 378 tests in 914.053
+seconds. Compileall and diff checks pass.
+
+
+The procedure resolver's edge test also caught that unrelated JSON metadata
+containing a `procedure_id` was treated as a task invocation. Resolution now
+requires the explicit `marrow_task` discriminator before inspecting procedure
+fields; the regression test passes. Final full-suite verification is pending.
+
+
+## 2026-11-30 — Procedure learning full-suite verification
+
+After fixing procedure resolution to require the explicit task discriminator,
+the task/core/capability/conformance subset passes 117 tests and the full
+project-venv suite passes 379 tests in 769.223 seconds. `compileall` and
+`git diff --check` pass. The new procedure invocation is documented with a
+slot-binding example in the root README.

@@ -115,6 +115,57 @@ class TaskContractTests(unittest.TestCase):
         self.assertEqual([first["id"], second["id"]], ["one", "two"])
         self.assertEqual((rejected, rejected_later), ([], []))
 
+    def test_procedure_reference_rejects_unknown_ids_and_incomplete_bindings(self):
+        import json
+
+        from marrow.self import model
+        from marrow.tests import support
+
+        with support.isolated_store():
+            for index, path, text in ((1, "one.txt", "one"), (2, "two.txt", "two")):
+                model.update({
+                    "kind": "tick", "episode": f"ep-{index}",
+                    "external_task": {
+                        "id": f"task-{index}", "source_id": f"in-{index}",
+                        "accepted": True,
+                        "steps": [{"op": "write", "args": {"path": path, "text": text}}],
+                    },
+                })
+            procedure_id = model.procedures()[0]["id"]
+            unknown = {"marrow_task": 1, "id": "unknown", "objective": "Use routine",
+                       "procedure_id": "proc-missing", "bindings": {},
+                       "acceptance": [{"kind": "file_content", "name": "exact", "op": "write",
+                                       "path": "new.txt", "expected": "new"}]}
+            incomplete = dict(unknown, id="incomplete", procedure_id=procedure_id)
+            wrong_type = dict(unknown, id="wrong-type", procedure_id=procedure_id,
+                              bindings={"step_1_args_path": 9, "step_1_args_text": "new"})
+            messages = [
+                {"id": "in-unknown", "text": json.dumps(unknown)},
+                {"id": "in-incomplete", "text": json.dumps(incomplete)},
+                {"id": "in-wrong-type", "text": json.dumps(wrong_type)},
+            ]
+            selected, rejected = tasks.dequeue(messages)
+
+        self.assertIsNone(selected)
+        self.assertEqual([row["source_id"] for row in rejected],
+                         ["in-unknown", "in-incomplete", "in-wrong-type"])
+        self.assertIn("unknown learned procedure", rejected[0]["reason"])
+        self.assertIn("bindings mismatch", rejected[1]["reason"])
+        self.assertIn("wrong value type", rejected[2]["reason"])
+
+    def test_ordinary_json_with_procedure_id_is_not_treated_as_a_task(self):
+        import json
+
+        from marrow.tests import support
+
+        with support.isolated_store():
+            selected, rejected = tasks.dequeue([{
+                "id": "in-ordinary-json", "text": json.dumps({"procedure_id": "proc-missing"}),
+            }])
+
+        self.assertIsNone(selected)
+        self.assertEqual(rejected, [])
+
 
 if __name__ == "__main__":
     unittest.main()

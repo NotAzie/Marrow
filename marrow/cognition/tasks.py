@@ -139,7 +139,8 @@ def dequeue(messages):
     known_sources = {entry["id"] for entry in queue}
     for message in messages:
         try:
-            task = parse(message)
+            resolved_message, procedure_id = _resolve_procedure(message)
+            task = parse(resolved_message)
         except ValueError as exc:
             rejected.append({"source_id": message.get("id") if isinstance(message, dict) else None,
                              "reason": str(exc)})
@@ -152,10 +153,17 @@ def dequeue(messages):
         if len(queue) >= MAX_PENDING_TASKS:
             rejected.append({"source_id": message_id, "reason": "task queue capacity is 100"})
             continue
-        queue.append({"id": message_id, "text": message["text"]})
+        queue.append({
+            "id": message_id,
+            "text": resolved_message["text"],
+            **({"procedure_id": procedure_id} if procedure_id is not None else {}),
+        })
         known_sources.add(message_id)
 
-    selected = parse(queue.pop(0)) if queue else None
+    selected_record = queue.pop(0) if queue else None
+    selected = parse(selected_record) if selected_record else None
+    if selected is not None and selected_record.get("procedure_id") is not None:
+        selected["procedure_id"] = selected_record["procedure_id"]
     if queue != source:
         _save_queue(queue)
     return selected, rejected
@@ -184,13 +192,93 @@ def _load_queue():
         if (not isinstance(row, dict) or not isinstance(row.get("id"), str)
                 or not isinstance(row.get("text"), str)):
             raise ValueError(f"task queue {path} contains a malformed record")
+        procedure_id = row.get("procedure_id")
+        if procedure_id is not None and (
+            not isinstance(procedure_id, str) or not procedure_id.startswith("proc-")
+        ):
+            raise ValueError(f"task queue {path} contains a malformed procedure id")
         parse(row)
-        queue.append({"id": row["id"], "text": row["text"]})
+        queue.append({"id": row["id"], "text": row["text"],
+                      **({"procedure_id": procedure_id} if procedure_id is not None else {})})
     return queue, _json_copy(queue, "stored task queue")
 
 
 def _store_path():
     return Path(os.environ.get("MARROW_DATA", Path(__file__).resolve().parents[1] / "data")) / "tasks.json"
+
+
+# Contract signature: _resolve_procedure(message) -> (message, procedure_id)
+def _resolve_procedure(message):
+    """Expand a stored procedure reference before ordinary task validation."""
+    if not isinstance(message, dict) or not isinstance(message.get("text"), str):
+        return message, None
+    try:
+        document = json.loads(message["text"])
+    except json.JSONDecodeError:
+        return message, None
+    if (not isinstance(document, dict) or _TASK_MARKER not in document
+            or "procedure_id" not in document):
+        return message, None
+    procedure_id = document.get("procedure_id")
+    if not isinstance(procedure_id, str) or not procedure_id.startswith("proc-"):
+        raise ValueError("procedure_id must identify a learned procedure")
+    if "steps" in document:
+        raise ValueError("procedure invocation cannot also supply explicit steps")
+    bindings = document.get("bindings")
+    if not isinstance(bindings, dict):
+        raise ValueError("procedure invocation requires a bindings object")
+    from marrow.self.model import procedures
+
+    procedure = next((row for row in procedures()
+                      if isinstance(row, dict) and row.get("id") == procedure_id), None)
+    if procedure is None:
+        raise ValueError(f"unknown learned procedure {procedure_id!r}")
+    slots = procedure.get("slots")
+    template = procedure.get("template")
+    if not isinstance(slots, dict) or not isinstance(template, list):
+        raise ValueError("learned procedure record is malformed")
+    if set(bindings) != set(slots):
+        missing = sorted(set(slots) - set(bindings))
+        extra = sorted(set(bindings) - set(slots))
+        raise ValueError(f"procedure bindings mismatch; missing={missing}, extra={extra}")
+    detached_bindings = _json_copy(bindings, "procedure bindings")
+    for slot, metadata in slots.items():
+        if not isinstance(metadata, dict) or _value_type(detached_bindings[slot]) != metadata.get("type"):
+            raise ValueError(f"procedure binding {slot!r} has the wrong value type")
+    document["steps"] = _fill_template(template, detached_bindings)
+    del document["bindings"]
+    expanded = dict(message)
+    expanded["text"] = json.dumps(document, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    return expanded, procedure_id
+
+
+# Contract signature: _fill_template(value, bindings) -> value
+def _fill_template(value, bindings):
+    if isinstance(value, dict):
+        if set(value) == {"$slot"}:
+            slot = value["$slot"]
+            if not isinstance(slot, str) or slot not in bindings:
+                raise ValueError("learned procedure has an invalid slot reference")
+            return _json_copy(bindings[slot], "procedure binding")
+        return {key: _fill_template(item, bindings) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_fill_template(item, bindings) for item in value]
+    return value
+
+
+# Contract signature: _value_type(value) -> str
+def _value_type(value):
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, str):
+        return "str"
+    return None
 
 
 def _save_queue(queue):

@@ -118,6 +118,50 @@ class TestTick(unittest.TestCase):
         self.assertEqual(successor.self_model["last"]["tick"]["external_task"]["accepted"], True)
         self.assertEqual(body["verdict"], "all 1 criteria passed: note content is exact")
 
+    def test_accepted_procedure_generalizes_slots_and_replays_under_new_criteria(self):
+        import json
+        import os
+        from unittest import mock
+
+        from marrow.core.tick import run_tick
+        from marrow.tests import support
+
+        def direct_task(task_id, source_id, path, text):
+            return {"marrow_task": 1, "id": task_id, "objective": "Write an exact note",
+                    "steps": [{"op": "write", "args": {"path": path, "text": text}}],
+                    "acceptance": [{"kind": "file_content", "name": "exact note",
+                                    "op": "write", "path": path, "expected": text}]}, \
+                   {"id": source_id}
+
+        examples = [direct_task("note-one", "in-one", "one.txt", "first"),
+                    direct_task("note-two", "in-two", "two.txt", "second")]
+        with support.temp_dir() as root, support.isolated_store(), mock.patch.dict(
+            os.environ, {"MARROW_SANDBOX": str(root)}
+        ):
+            state = support.make_state(seed=79)
+            for (task, source) in examples:
+                source["text"] = json.dumps(task)
+                with mock.patch("marrow.core.tick.user.pending", return_value=[source]):
+                    state = run_tick(state)
+            self.assertEqual(len(state.self_model["procedures"]), 1)
+            procedure = state.self_model["procedures"][0]
+            invocation = {
+                "marrow_task": 1, "id": "note-three", "objective": "Use the learned note procedure",
+                "procedure_id": procedure["id"],
+                "bindings": {"step_1_args_path": "three.txt", "step_1_args_text": "third"},
+                "acceptance": [{"kind": "file_content", "name": "third note exact",
+                                "op": "write", "path": "three.txt", "expected": "third"}],
+            }
+            with mock.patch("marrow.core.tick.user.pending", return_value=[
+                {"id": "in-three", "text": json.dumps(invocation)}
+            ]):
+                state = run_tick(state)
+
+            self.assertEqual((root / "three.txt").read_text(encoding="utf-8"), "third")
+            self.assertTrue(state.self_model["last"]["tick"]["external_task"]["accepted"])
+            self.assertEqual(state.self_model["last"]["tick"]["external_task"]["procedure_id"],
+                             procedure["id"])
+
     def test_external_task_acceptance_failure_rolls_back_artifact_and_queue(self):
         import json
         import os
