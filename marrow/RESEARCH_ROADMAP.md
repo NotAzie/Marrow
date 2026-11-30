@@ -60,6 +60,14 @@ because the predicate was misaligned. OSWorld's
 task-specific evaluator scripts address this for enumerated tasks by pairing
 each task with an authored execution-based evaluator
 ([paper](https://arxiv.org/abs/2404.07972), [official repository](https://github.com/xlang-ai/OSWorld)).
+This is a closed-world answer for curated task suites, not a proof that their
+evaluators capture all task intent. Reward hacking is formally the divergence
+between an optimized proxy and the true objective ([Skalse et al., NeurIPS 2022](https://papers.neurips.cc/paper_files/paper/2022/hash/3d719fee332caa23d5038b8a90e81796-Abstract-Conference.html)).
+Recent evaluation-integrity benchmarks make evaluator tampering and held-out
+data leakage explicit attack targets ([RewardHackingAgents](https://arxiv.org/abs/2603.11337));
+benchmark audits also report exploitable tasks in established suites
+([BenchJack](https://arxiv.org/abs/2605.12673)). Reuse those attack categories
+and evaluator-locking patterns when constructing MARROW tests.
 The aligned MARROW step is an independently maintained benchmark/evaluator
 registry for fixed task classes. General autonomous-goal alignment remains
 unsolved and cannot be inferred from that registry.
