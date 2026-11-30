@@ -88,6 +88,7 @@ SIGNATURES = {
         "simulate": ("before", "action", "sample"),
         "rollout": ("before", "actions", "max_branches"),
         "calibrate": (),
+        "hypothesize": ("action", "min_support"),
     },
     "senses/fs.py": {"list": ("p",), "read": ("p",), "stat": ("p",)},
     "senses/web.py": {"fetch": ("url",)},

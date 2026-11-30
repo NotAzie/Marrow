@@ -7,6 +7,53 @@ from marrow.tests import support
 
 
 class TestWorldModel(unittest.TestCase):
+    def test_hypothesis_generator_compares_competing_contexts_with_provenance(self):
+        from marrow.cognition.world_model import hypothesize, observe
+        from marrow.memory import episodic
+
+        action = {"op": "write", "args": {"path": "result.txt", "text": "x"}}
+        with support.isolated_store():
+            for tick, budget_units, succeeded in (
+                (1, 2, True), (2, 2, True), (3, 8, False), (4, 8, False),
+            ):
+                before = {"resources": {"budget_units": budget_units}, "paths": {}}
+                after = {"resources": {"budget_units": budget_units - 1}, "paths": {}}
+                transition = observe(
+                    before, action, after,
+                    {"effect": "file created" if succeeded else "budget refused", "ok": succeeded},
+                )
+                episodic.append({
+                    "t": tick, "kind": "tick", "body": {"world_transitions": [transition]},
+                })
+
+            report = hypothesize(action, min_support=2)
+
+        self.assertEqual(report["status"], "candidates")
+        self.assertEqual(report["samples"], 4)
+        self.assertTrue(report["hypotheses"])
+        candidate = report["hypotheses"][0]
+        self.assertEqual(candidate["kind"], "observational_association")
+        self.assertEqual(candidate["feature"], "resources.budget_units")
+        self.assertEqual([item["value"] for item in candidate["values"]], [2, 8])
+        self.assertEqual([item["support"] for item in candidate["values"]], [2, 2])
+        self.assertEqual(candidate["sources"], ["ep-1", "ep-2", "ep-3", "ep-4"])
+        self.assertIn("not causal", candidate["limit"])
+
+    def test_hypothesis_generator_does_not_infer_from_singletons_or_other_actions(self):
+        from marrow.cognition.world_model import hypothesize, observe
+        from marrow.memory import episodic
+
+        action = {"op": "write", "args": {"path": "result.txt", "text": "x"}}
+        with support.isolated_store():
+            transition = observe(
+                {"x": 1}, action, {"x": 2}, {"effect": "file created", "ok": True},
+            )
+            episodic.append({"t": 1, "kind": "tick", "body": {"world_transitions": [transition]}})
+            report = hypothesize(action, min_support=2)
+
+        self.assertEqual(report["status"], "insufficient_evidence")
+        self.assertEqual(report["hypotheses"], [])
+
     def test_capture_includes_belief_and_budget_consequences(self):
         from marrow.body import budget
         from marrow.cognition.world_model import capture

@@ -87,6 +87,7 @@ def observe(before, action, after, outcome):
     normalized_action = {"op": op, "args": args}
     return {
         "key": _key(before, normalized_action),
+        "action": normalized_action,
         "before": before,
         "after": after,
         "effect": effect,
@@ -350,6 +351,172 @@ def calibrate():
         "brier_score": round(math.fsum(item["brier"] for item in forecasts) / len(forecasts), 6),
         "top_label_ece": round(ece, 6),
         "bins": bin_reports,
+    }
+
+
+# Contract signature: hypothesize(action, min_support=2) -> report
+def hypothesize(action, min_support=2):
+    """Generate competing observational hypotheses from same-action episodes."""
+    op, args = _action(action)
+    if (
+        isinstance(min_support, bool) or not isinstance(min_support, int)
+        or not 2 <= min_support <= 50
+    ):
+        raise ValueError("min_support must be an int from 2 through 50")
+    normalized_action = {"op": op, "args": args}
+    records = []
+    for entry in episodic.tail(MAX_HISTORY):
+        body = entry.get("body", {})
+        transitions = body.get("world_transitions", []) if isinstance(body, dict) else []
+        if not isinstance(transitions, list):
+            continue
+        for transition in transitions:
+            if not isinstance(transition, dict):
+                raise ValueError("stored world transition must be a dict")
+            stored_action = transition.get("action")
+            if not isinstance(stored_action, dict):
+                continue
+            stored_op, stored_args = _action(stored_action)
+            if _canonical({"op": stored_op, "args": stored_args}) != _canonical(normalized_action):
+                continue
+            effect = transition.get("effect")
+            ok = transition.get("ok")
+            before = transition.get("before")
+            if (
+                not isinstance(effect, str) or not effect.strip()
+                or not isinstance(ok, bool) or not isinstance(before, dict)
+            ):
+                raise ValueError("stored hypothesis transition is malformed")
+            records.append({
+                "source": entry.get("id"),
+                "before": before,
+                "outcome": _canonical({"effect": effect, "ok": ok}),
+                "effect": effect,
+                "ok": ok,
+            })
+
+    if len(records) < min_support * 2:
+        return _hypothesis_report("insufficient_evidence", normalized_action, records, [])
+
+    feature_groups = {}
+    for record in records:
+        for feature, value in _flatten_features(record["before"]).items():
+            value_key = _canonical(value)
+            group = feature_groups.setdefault(feature, {}).setdefault(value_key, {
+                "value": value, "records": [],
+            })
+            group["records"].append(record)
+
+    outcome_counts = _count_outcomes(records)
+    baseline_entropy = _entropy_counts(outcome_counts)
+    candidates = []
+    for feature, groups in feature_groups.items():
+        supported = [
+            (value_key, group) for value_key, group in groups.items()
+            if len(group["records"]) >= min_support
+        ]
+        if len(supported) < 2:
+            continue
+        distributions = [_distribution(group["records"]) for _, group in supported]
+        if all(distribution == distributions[0] for distribution in distributions[1:]):
+            continue
+        total = sum(len(group["records"]) for _, group in supported)
+        supported_records = [
+            record for _, group in supported for record in group["records"]
+        ]
+        supported_entropy = _entropy_counts(_count_outcomes(supported_records))
+        conditional_entropy = math.fsum(
+            len(group["records"]) / total
+            * _entropy_counts(_count_outcomes(group["records"]))
+            for _, group in supported
+        )
+        gain = max(0.0, supported_entropy - conditional_entropy)
+        source_ids = []
+        for _, group in supported:
+            for record in group["records"]:
+                source = record["source"]
+                if isinstance(source, str) and source not in source_ids:
+                    source_ids.append(source)
+        values = [{
+            "value": group["value"],
+            "support": len(group["records"]),
+            "outcomes": distributions[index],
+        } for index, (_, group) in enumerate(supported)]
+        candidates.append({
+            "kind": "observational_association",
+            "feature": feature,
+            "values": values,
+            "information_gain_bits": round(gain, 6),
+            "sources": source_ids,
+            "discriminating_observation": {
+                "action": _copy(normalized_action),
+                "feature": feature,
+                "measure": "the before-state feature and observed effect/ok outcome",
+                "minimum_additional_per_value": 1,
+            },
+            "limit": "This association is observational, not causal.",
+        })
+    candidates.sort(key=lambda item: (-item["information_gain_bits"], item["feature"]))
+    candidates = candidates[:32]
+    status = "candidates" if candidates else "insufficient_evidence"
+    return _hypothesis_report(status, normalized_action, records, candidates, baseline_entropy)
+
+
+def _flatten_features(value, prefix="", depth=0):
+    """Flatten at most four mapping levels into deterministic categorical features."""
+    if depth >= 4 or not isinstance(value, dict):
+        return {prefix: value} if prefix else {}
+    flattened = {}
+    for key in sorted(value):
+        name = f"{prefix}.{key}" if prefix else key
+        item = value[key]
+        if isinstance(item, dict) and depth < 3:
+            flattened.update(_flatten_features(item, name, depth + 1))
+        else:
+            flattened[name] = item
+        if len(flattened) >= 64:
+            break
+    return flattened
+
+
+def _count_outcomes(records):
+    counts = {}
+    for record in records:
+        counts[record["outcome"]] = counts.get(record["outcome"], 0) + 1
+    return counts
+
+
+def _distribution(records):
+    counts = _count_outcomes(records)
+    total = len(records)
+    return [
+        {
+            "effect": json.loads(outcome)["effect"],
+            "ok": json.loads(outcome)["ok"],
+            "count": count,
+            "probability": round(count / total, 6),
+        }
+        for outcome, count in sorted(counts.items())
+    ]
+
+
+def _entropy_counts(counts):
+    total = sum(counts.values())
+    if total <= 0:
+        return 0.0
+    return -math.fsum(
+        (count / total) * math.log2(count / total)
+        for count in counts.values() if count
+    )
+
+
+def _hypothesis_report(status, action, records, hypotheses, baseline_entropy=0.0):
+    return {
+        "status": status,
+        "action": _copy(action),
+        "samples": len(records),
+        "baseline_outcome_entropy_bits": round(baseline_entropy, 6),
+        "hypotheses": hypotheses,
     }
 
 

@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
-Latest full suite: 366 tests passed in 744.142 seconds. `compileall` and
+Latest full suite: 369 tests passed in 951.141 seconds. `compileall` and
 `git diff --check` pass. The prior P1 run hit a transient HTTP 429 from live
 arXiv search; after a 30-second backoff, that unchanged test passed.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
@@ -56,6 +56,11 @@ exactly connected observed transitions and report provenance, unknown mass, and
 branch-cap loss. It does not generalize, model interventions, or infer unseen
 futures; most novel plans therefore remain partially or wholly unknown.
 
+P4 is partially improved: `world_model.hypothesize(action)` compares outcome
+distributions across sufficiently supported before-state feature values and
+returns competing source-linked observational hypotheses plus a next
+discriminating observation. These are not causal explanations or semantic facts.
+
 P5 is partially improved: `world_model.calibrate()` computes prequential
 multiclass Brier score and top-label expected calibration error from stored
 transition outcomes, using only earlier same-key evidence. Semantic-belief
@@ -69,6 +74,7 @@ Latest verification:
 - [x] P1 local-world-state enhancement: 350 tests pass in 969.563 seconds, including behavior gates; five-second tick timeout unchanged.
 - [x] P2 action-selection adaptation: full 352-test suite passes in 793.465 seconds; all 11 seeded behavior checks pass in 854.977 seconds; five-second timeout unchanged.
 - [x] P3 bounded transition rollout: 358-test full suite passes in 859.746 seconds; planner output exposes exact-support branches, unknown mass, and branch-cap loss; five-second timeout unchanged.
+- [x] P4 observational hypothesis generation: exact-action candidate generation, episode provenance, discriminating observation, and singleton rejection pass the full 369-test suite in 951.141 seconds.
 - [x] P5 predictive calibration: chronological Brier/ECE diagnostics and the full 361-test suite pass; semantic-belief confidence calibration remains unresolved.
 - [x] P5 targeted counterevidence search: exact-target sourced challenges and autonomous weak-belief selection pass focused checks; full 366-test suite passes in 744.142 seconds.
 

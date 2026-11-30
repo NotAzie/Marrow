@@ -39,6 +39,9 @@ unknown probability, branch-cap loss, and walk-forward Brier/ECE forecast
 calibration; this remains local digital state with no generalization or causal
 counterfactuals. Forecast calibration does not calibrate semantic-belief
 confidence.
+World-model tests also exercise source-linked competing outcome hypotheses
+and reject unsupported singleton partitions; these are observational
+associations rather than causal explanations.
 `test_research.py` and `test_lifecycle.py` also cover checkpointed targeted
 counterevidence searches for low-confidence beliefs; an empty or unreachable
 search is explicitly not treated as refutation.

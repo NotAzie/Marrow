@@ -12,7 +12,7 @@ there is executable behavior; it does not imply the wider capability is solved.
 | P1 consequential environment | Confined workspace, papers/web reads, semantic belief store, finite budget; world capture now observes filesystem, knowledge fingerprint, and budget | Still no persistent external-world model or environment outside local digital state | Safe, observable action/effect boundary | Escape, irreversible effects, or reward hacking |
 | P2 behavioral learning | Per-operation measured success statistics now bias seeded action choice inside a two-attempt exploration band | No action procedure is acquired, improved, or transferred; preference relies on narrow operation criteria | P0, P1, persistent skill representation | Overfitting to narrow tests; metric gaming |
 | P3 generative world model | Exact-key transitions compose into bounded multi-step branches only when recorded successor states connect | No abstraction, generalization, causal interventions, or counterfactuals beyond observed transition support | P1 and reliable observations | False certainty for unseen states |
-| P4 hypothesis generation | Static research questions and lexical claim extraction | No mechanism producing competing, testable explanations | P3, P5, sourced observations | Plausible but unsupported hypotheses |
+| P4 hypothesis generation | Bounded exact-action hypotheses compare outcome distributions across before-state feature values, with source episodes and a discriminating observation | No causal or generalized explanation, no free-form abductive model, and no autonomous experiment-selection loop | P3, P5, sourced observations | Spurious associations, confounding, selection bias |
 | P5 epistemology | Provenance, exact-target contradiction lookup, targeted counterevidence search for weak sourced beliefs, and chronological Brier/ECE diagnostics for exact-key transition forecasts | Semantic-belief confidence is still uncalibrated; contradiction screening and source coverage remain narrow | P0, P4, reliable source access | Confirmation bias, lexical false positives/negatives, small-sample calibration noise, and source laundering |
 | P6 conceptual memory | Append-only episodes, sourced facts, deduplication/consolidation | No tested abstraction formation, revision, or concept drift control | P5 and persistence | Provenance loss; false merges |
 | P7 self-model | Operation/prediction statistics and persistent narrative | No predictive model of own capacities, uncertainty, or failure conditions | P2, P3, P6 | Self-description outruns evidence |
@@ -40,14 +40,14 @@ generation; exact-support transitions and bounded multi-step replay; independent
 several filesystem operations and research persistence consistency.
 
 Partial: task verification (external inbox contracts plus local operation checks), prediction, memory consolidation, self-model,
-curiosity, targeted counterevidence search, affect-like control, identity persistence, research and rollback,
+curiosity, targeted counterevidence search, observational hypothesis generation, affect-like control, identity persistence, research and rollback,
 and behavioral adaptation (verified task outcomes bias action selection, but no
 procedural skill is learned).
 These work only within the narrow predicates and environment named above.
 
 Absent or not demonstrated: broadly meaningful task acceptance; generalized
 world simulation beyond connected observed transitions; reusable procedural learning; causal interventions;
-novel abductive hypotheses; calibrated semantic-belief confidence; concept learning; adaptive
+free-form abductive hypotheses; calibrated semantic-belief confidence; concept learning; adaptive
 values; long-horizon planning; social models; safe autonomous code improvement.
 No implementation evidence establishes subjective emotion, consciousness, or
 sentience.
