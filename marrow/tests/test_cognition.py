@@ -1,6 +1,9 @@
 """Contract tests for cognition/. One TestCase per module; contracts/cognition/."""
 
+import hashlib
+import os
 import unittest
+from unittest import mock
 
 from marrow.tests import support
 
@@ -201,8 +204,48 @@ class TestGoals(unittest.TestCase):
                      self_model={}, goal_queue=[], tick=0, seed=1)
         self.assertEqual(generate(calm), [])
 
-
 class TestPlan(unittest.TestCase):
+    def test_dry_run_exposes_connected_observed_plan_rollout(self):
+        from marrow.body import budget
+        from marrow.cognition.plan import dry_run
+        from marrow.cognition.world_model import capture, observe
+        from marrow.memory import episodic
+
+        first = {"op": "write", "args": {"path": "a.txt", "text": "one"}}
+        second = {"op": "write", "args": {"path": "a.txt", "text": "two"}}
+        with support.temp_dir() as root, support.isolated_store(), mock.patch.dict(
+            os.environ, {"MARROW_SANDBOX": str(root)}
+        ):
+            initial = capture(first)
+            middle = {
+                "paths": {"path": {
+                    "path": "a.txt", "kind": "file", "size": 3,
+                    "sha256": hashlib.sha256(b"one").hexdigest(),
+                }},
+                "resources": {"budget_units": initial["resources"]["budget_units"] - 1},
+            }
+            final = {
+                "paths": {"path": {
+                    "path": "a.txt", "kind": "file", "size": 3,
+                    "sha256": hashlib.sha256(b"two").hexdigest(),
+                }},
+                "resources": {"budget_units": initial["resources"]["budget_units"] - 2},
+            }
+            one = observe(initial, first, middle, {"effect": "file created", "ok": True})
+            two = observe(middle, second, final, {"effect": "file updated", "ok": True})
+            episodic.append({"t": 1, "kind": "tick", "body": {"world_transitions": [one, two]}})
+
+            before_budget = budget.remaining()
+            trace = dry_run([first, second], support.make_state())
+
+            self.assertFalse((root / "a.txt").exists())
+            self.assertEqual(budget.remaining(), before_budget)
+
+        rollout = trace[0]["plan_rollout"]
+        self.assertEqual(rollout["status"], "known")
+        self.assertEqual(rollout["horizon"], 2)
+        self.assertEqual(rollout["branches"][0]["state"], final)
+
     def test_dry_run_uses_supported_empirical_successors(self):
         import os
         from unittest import mock

@@ -1,9 +1,10 @@
 # STATUS
 
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
-Latest full suite: 352 tests passed in 793.465 seconds. `compileall` and
-`git diff --check` pass. The prior P1 run hit a transient HTTP 429 from the
-live arXiv search; after a 30-second backoff, that unchanged test passed.
+Latest full suite: 358 tests passed in 859.746 seconds. `compileall` and
+`git diff --check` pass; all seeded behavior gates ran in the suite. The prior
+P1 run hit a transient HTTP 429 from live arXiv search; after a 30-second
+backoff, that unchanged test passed.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -11,10 +12,10 @@ samples, no failure, and 10/10 behavior checks. The post-change fixed-seed
 400-tick audit completed in 150.82 seconds with 74 rests (18.5%); its ten
 behavior gates pass.
 The accelerated and 90-minute soak figures predate the outcome-grounded
-composition and empirical world-model changes. The world-model change has the
-full test suite and a 10-tick isolated live run (41 recorded transitions), but
-no new long soak yet. The model is exact-support and one-step; it does not
-generalize or simulate multi-step futures.
+composition and empirical world-model changes. The world model has a full test
+suite and an isolated 10-tick live run (41 recorded transitions), but no new
+long soak yet. Its rollout composes only connected exact-support transitions;
+it does not generalize or provide calibrated causal counterfactuals.
 
 | Layer | Modules | Status | Tests |
 | --- | --- | --- | --- |
@@ -51,10 +52,16 @@ P2 is partially improved: action choice now adapts to independently verified
 per-operation task-success outcomes with a bounded exposure exploration band.
 It still learns no reusable procedures, transfer, or broad task competence.
 
+P3 is partially improved: dry-run planning can branch through sequences of
+exactly connected observed transitions and report provenance, unknown mass, and
+branch-cap loss. It does not generalize, model interventions, or infer unseen
+futures; most novel plans therefore remain partially or wholly unknown.
+
 Latest verification:
 
 - [x] P1 local-world-state enhancement: 350 tests pass in 969.563 seconds, including behavior gates; five-second tick timeout unchanged.
 - [x] P2 action-selection adaptation: full 352-test suite passes in 793.465 seconds; all 11 seeded behavior checks pass in 854.977 seconds; five-second timeout unchanged.
+- [x] P3 bounded transition rollout: 358-test full suite passes in 859.746 seconds; planner output exposes exact-support branches, unknown mass, and branch-cap loss; five-second timeout unchanged.
 
 - [x] Full suite after separating verified task progress from effect-prediction accuracy: 334 tests pass in 991.844 seconds; compileall and `git diff --check` pass.
 - [x] External inbox contracts execute through the fixed tick path; acceptance failure rolls back workspace changes and the FIFO task queue, and accepted task results do not alter operation-skill task rates.

@@ -163,6 +163,104 @@ def simulate(before, action, sample=0):
     }
 
 
+# Contract signature: rollout(before, actions, max_branches=64) -> report
+def rollout(before, actions, max_branches=64):
+    """Compose supported transitions into bounded, provenance-bearing scenarios."""
+    if not isinstance(actions, (list, tuple)):
+        raise ValueError("actions must be an ordered list or tuple")
+    if (
+        isinstance(max_branches, bool) or not isinstance(max_branches, int)
+        or not 1 <= max_branches <= 256
+    ):
+        raise ValueError("max_branches must be an int from 1 through 256")
+    initial = _json_object(before, "before")
+    normalized = [_action(action) for action in actions]
+    normalized = [{"op": op, "args": args} for op, args in normalized]
+    frontier = [{
+        "probability": 1.0,
+        "state": initial,
+        "transitions": [],
+        "status": "active",
+    }]
+    truncated_probability = 0.0
+    step_reports = []
+
+    for index, action in enumerate(normalized):
+        expanded = []
+        for branch in frontier:
+            if branch["status"] != "active":
+                expanded.append(branch)
+                continue
+            prediction = predict(branch["state"], action)
+            if prediction["status"] == "unknown":
+                stopped = _copy(branch)
+                stopped["status"] = "unknown"
+                stopped["stopped_at"] = index
+                expanded.append(stopped)
+                continue
+            for outcome in prediction["outcomes"]:
+                next_branch = _copy(branch)
+                next_state = _copy(outcome["next_state"])
+                next_branch["probability"] *= outcome["probability"]
+                next_branch["state"] = next_state
+                next_branch["transitions"].append({
+                    "op": action["op"],
+                    "args": _copy(action["args"]),
+                    "effect": outcome["effect"],
+                    "ok": outcome["ok"],
+                    "next_state": next_state,
+                    "sources": list(outcome["sources"]),
+                })
+                expanded.append(next_branch)
+
+        expanded.sort(key=lambda branch: (
+            -branch["probability"],
+            _canonical(branch["state"]),
+            _canonical(branch["transitions"]),
+        ))
+        if len(expanded) > max_branches:
+            dropped = expanded[max_branches:]
+            truncated_probability += math.fsum(item["probability"] for item in dropped)
+            expanded = expanded[:max_branches]
+        frontier = expanded
+        step_reports.append({
+            "index": index,
+            "branches": len(frontier),
+            "unknown_probability": round(math.fsum(
+                branch["probability"] for branch in frontier
+                if branch["status"] == "unknown"
+            ), 12),
+            "truncated_probability": round(truncated_probability, 12),
+        })
+
+    for branch in frontier:
+        if branch["status"] == "active":
+            branch["status"] = "known"
+    unknown_probability = math.fsum(
+        branch["probability"] for branch in frontier if branch["status"] == "unknown"
+    )
+    known_probability = math.fsum(
+        branch["probability"] for branch in frontier if branch["status"] == "known"
+    )
+    if unknown_probability == 0.0 and truncated_probability == 0.0:
+        status = "known"
+    elif known_probability > 0.0 or truncated_probability > 0.0 or any(
+        branch["transitions"] for branch in frontier
+    ):
+        status = "partial"
+    else:
+        status = "unknown"
+    return {
+        "status": status,
+        "horizon": len(normalized),
+        "steps": step_reports,
+        "branches": frontier,
+        "known_probability": round(known_probability, 12),
+        "unknown_probability": round(unknown_probability, 12),
+        "truncated_probability": round(truncated_probability, 12),
+    }
+
+
 def _matching_transitions(key):
     found = []
     for entry in episodic.tail(MAX_HISTORY):

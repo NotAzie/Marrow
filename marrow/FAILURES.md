@@ -729,3 +729,19 @@ as `task-success rates`.
 **Prevention:** Use consistent plain wording in the evidence catalog and
 regenerate both derived capability reports. The capability and cognition suites
 then pass 72 tests.
+
+## 2026-11-30 — Multi-step rollout integration checks
+
+**Expected acceptance-test red:** The first rollout test could not import
+`world_model.rollout`, confirming the missing behavior before implementation.
+The first planner integration assertion then failed because `dry_run` had not
+yet exposed the rollout. Both passed after implementation.
+**Conformance failure:** Once implemented, the public-callable guard rejected
+`rollout` until its signature was added to `MANIFEST.md`'s interface table and
+`tests/test_conformance.py`.
+**Test-selection error:** The planner test was initially placed under
+`TestGoals` while invoked as `TestPlan`; it was moved into the correct class.
+**Prevention:** Keep module signature registration and test ownership aligned
+with their contracts; the focused 106-test set now passes.
+**Resolution:** The complete suite passes 358 tests in 859.746 seconds,
+including behavior gates; compileall and `git diff --check` pass.

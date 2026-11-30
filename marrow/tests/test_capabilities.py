@@ -52,6 +52,7 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertEqual(entry["status"], "Emerging")
         self.assertIn("exact state/action", entry["limit"])
         self.assertIn("unseen transitions", entry["limit"])
+        self.assertIn("bounded multi-step scenarios", entry["evidence"])
         self.assertIn("semantic-store fingerprint", entry["evidence"])
         self.assertIn("budget state", entry["evidence"])
 
