@@ -121,6 +121,91 @@ class TestBeliefs(unittest.TestCase):
 
 
 class TestExplore(unittest.TestCase):
+    def test_real_challenge_keeps_target_and_links_counterevidence_to_new_paper(self):
+        from unittest import mock
+        from marrow.core.state import State
+        from marrow.hands import checkpoint
+        from marrow.memory import semantic
+        from marrow.research import explore
+        from marrow.senses import papers
+
+        pdf = _pdf_with_text(
+            "Abstract. Solar panels never increase output in shade. 1 Introduction."
+        )
+        with support.isolated_store():
+            state = State(
+                drives={"research": 0.8}, memory_ref="mem:challenge-real",
+                self_model={}, goal_queue=[], tick=21, seed=6,
+            )
+            target_id = semantic.write(
+                {"statement": "Solar panels increase output in shade.", "confidence": 0.3},
+                "study:target",
+            )
+            checkpoint_id = checkpoint.save(state)
+            with mock.patch("time.sleep"), \
+                 mock.patch.object(papers, "search_page", return_value=[support.SOURCE_ARXIV]), \
+                 mock.patch.object(papers, "fetch", return_value=pdf):
+                report = explore.challenge(
+                    target_id, 21, checkpoint_id, ["study:target"]
+                )
+
+            retained = semantic.get(target_id)
+
+        self.assertEqual(report["status"], "counterevidence_found")
+        self.assertEqual(report["counterevidence"][0]["target_fact_id"], target_id)
+        self.assertEqual(report["counterevidence"][0]["source"], support.SOURCE_ARXIV)
+        self.assertEqual(retained["statement"], "Solar panels increase output in shade.")
+        self.assertEqual(retained["confidence"], 0.3)
+
+    def test_challenge_search_marks_only_target_source_conflicts_as_counterevidence(self):
+        from unittest import mock
+        from marrow.memory import semantic
+        from marrow.research import explore
+
+        with support.isolated_store():
+            target_id = semantic.write(
+                {"statement": "Solar panels increase output in shade.", "confidence": 0.7},
+                "study:target",
+            )
+            report = {
+                "status": "read", "question": "", "source": "study:challenge",
+                "claims_seen": 1, "claims": [], "conflict_records": [{
+                    "statement": "Solar panels never increase output in shade.",
+                    "sources": ["study:target"],
+                }], "beliefs_added": 0, "conflicts": 1, "error": None,
+                "episode_id": "ep-12",
+            }
+            with mock.patch.object(explore, "read", return_value=report) as read:
+                result = explore.challenge(target_id, 12, "checkpoint-1", ["study:target"])
+
+        self.assertEqual(result["status"], "counterevidence_found")
+        self.assertEqual(result["target"]["id"], target_id)
+        self.assertEqual(result["counterevidence"][0]["source"], "study:challenge")
+        self.assertIn("solar", read.call_args.args[0].lower())
+        self.assertNotIn("study:target", result["counterevidence"][0]["source"])
+
+    def test_challenge_reports_search_failure_as_unknown_not_disproof(self):
+        from unittest import mock
+        from marrow.memory import semantic
+        from marrow.research import explore
+
+        with support.isolated_store():
+            target_id = semantic.write(
+                {"statement": "Solar panels increase output in shade.", "confidence": 0.7},
+                "study:target",
+            )
+            with mock.patch.object(explore, "read", return_value={
+                "status": "failed", "question": "solar shade", "source": None,
+                "claims_seen": 0, "claims": [], "conflict_records": [],
+                "beliefs_added": 0, "conflicts": 0, "error": "network down",
+                "episode_id": "ep-13",
+            }):
+                result = explore.challenge(target_id, 13, "checkpoint-1", ["study:target"])
+
+        self.assertEqual(result["status"], "unreachable")
+        self.assertEqual(result["counterevidence"], [])
+        self.assertEqual(result["target"]["id"], target_id)
+
     def test_reader_advances_to_the_next_search_page_after_ten_attempts(self):
         from unittest import mock
         from marrow.core.state import State

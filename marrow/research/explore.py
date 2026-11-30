@@ -33,6 +33,10 @@ _PROPOSITION = re.compile(
     r"remained|become|becomes|became|require|requires|required|allow|allows|allowed)\b",
     re.IGNORECASE,
 )
+_CHALLENGE_STOPWORDS = frozenset(
+    "a an and are as at be been being by for from in into is it of on or that the "
+    "their this to was were with".split()
+)
 
 
 def next_question():
@@ -132,6 +136,77 @@ def read(question, tick, checkpoint_id, known_sources=()):
         "error": error,
         "episode_id": episode_id,
     }
+
+
+# Contract signature: challenge(fact_id, tick, checkpoint_id, known_sources=()) -> report
+def challenge(fact_id, tick, checkpoint_id, known_sources=()):
+    """Search for sourced claims that specifically conflict with a held fact."""
+    if not isinstance(fact_id, str) or not fact_id.strip():
+        raise ValueError("fact_id must be a non-empty string")
+    if isinstance(tick, bool) or not isinstance(tick, int) or tick < 0:
+        raise ValueError("tick must be an int >= 0")
+    _validate("counterevidence", tick, known_sources)
+    target = semantic.get(fact_id)
+    if target is None:
+        raise ValueError(f"unknown target fact id {fact_id!r}")
+    question = _challenge_query(target["statement"])
+    report = dict(read(question, tick, checkpoint_id, known_sources))
+    counterevidence = []
+    if report.get("status") == "read" and isinstance(report.get("source"), str):
+        for conflict in report.get("conflict_records", []):
+            statement = conflict.get("statement") if isinstance(conflict, dict) else None
+            if not isinstance(statement, str) or not statement.strip():
+                continue
+            matches = beliefs.contradict({"statement": statement})
+            matched_target = next((fact for fact in matches if fact.get("id") == fact_id), None)
+            if matched_target is None:
+                continue
+            counterevidence.append({
+                "statement": statement,
+                "source": report["source"],
+                "target_fact_id": fact_id,
+                "target_source": target["source"],
+            })
+    search_status = report.get("status")
+    if counterevidence:
+        status = "counterevidence_found"
+    elif search_status == "read":
+        status = "searched_no_counterevidence"
+    elif search_status == "failed":
+        status = "unreachable"
+    else:
+        status = search_status
+    report.update({
+        "status": status,
+        "search_status": search_status,
+        "target": target,
+        "counterevidence": counterevidence,
+        "question": question,
+    })
+    report["challenge_episode_id"] = episodic.append({
+        "t": tick,
+        "kind": "belief_challenge",
+        "body": {
+            "target_fact_id": fact_id,
+            "target_source": target["source"],
+            "question": question,
+            "status": status,
+            "source": report.get("source"),
+            "counterevidence": counterevidence,
+            "error": report.get("error"),
+        },
+    })
+    return report
+
+
+def _challenge_query(statement):
+    """Build a bounded quoted phrase from the target claim's content words."""
+    words = [word.lower() for word in re.findall(r"[A-Za-z0-9]+", statement)
+             if word.lower() not in _CHALLENGE_STOPWORDS]
+    selected = words[:6]
+    if not selected:
+        raise ValueError("target fact has no searchable content words")
+    return '"' + " ".join(selected) + '"'
 
 
 def _request(function, *args):
