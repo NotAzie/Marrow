@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
-Latest full suite: 369 tests passed in 951.141 seconds. `compileall` and
+Latest full suite: 371 tests passed in 944.906 seconds with `.venv/bin/python -m unittest discover -s marrow/tests -t .`; `compileall` and `git diff --check` pass. A first run under host Python failed because `pypdf` was absent there; rerunning with the project venv passed. `compileall` and
 `git diff --check` pass. The prior P1 run hit a transient HTTP 429 from live
 arXiv search; after a 30-second backoff, that unchanged test passed.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
@@ -59,7 +59,10 @@ futures; most novel plans therefore remain partially or wholly unknown.
 P4 is partially improved: `world_model.hypothesize(action)` compares outcome
 distributions across sufficiently supported before-state feature values and
 returns competing source-linked observational hypotheses plus a next
-discriminating observation. These are not causal explanations or semantic facts.
+discriminating observation. `evaluate_hypothesis(candidate)` excludes training
+episodes and compares candidate and baseline Brier scores on later exact-action
+episodes. This is a small-sample predictive check, not causal evidence.
+Autonomous experiment selection remains absent.
 
 P5 is partially improved: `world_model.calibrate()` computes prequential
 multiclass Brier score and top-label expected calibration error from stored

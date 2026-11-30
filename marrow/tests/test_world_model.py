@@ -54,6 +54,51 @@ class TestWorldModel(unittest.TestCase):
         self.assertEqual(report["status"], "insufficient_evidence")
         self.assertEqual(report["hypotheses"], [])
 
+    def test_hypothesis_evaluator_uses_only_episodes_after_candidate_sources(self):
+        from marrow.cognition.world_model import evaluate_hypothesis, hypothesize, observe
+        from marrow.memory import episodic
+
+        action = {"op": "write", "args": {"path": "result.txt", "text": "x"}}
+        with support.isolated_store():
+            for tick, budget_units, succeeded in (
+                (1, 2, True), (2, 2, True), (3, 8, False), (4, 8, False),
+            ):
+                before = {"resources": {"budget_units": budget_units}}
+                transition = observe(
+                    before, action, {"observed": tick},
+                    {"effect": "created" if succeeded else "refused", "ok": succeeded},
+                )
+                episodic.append({"t": tick, "kind": "tick", "body": {"world_transitions": [transition]}})
+            candidate = hypothesize(action)["hypotheses"][0]
+            training_sources = list(candidate["sources"])
+            training_only = evaluate_hypothesis(candidate)
+            self.assertEqual(training_only["status"], "insufficient_data")
+            self.assertEqual(training_only["held_out_samples"], 0)
+            for tick, budget_units, succeeded in (
+                (5, 2, True), (6, 8, False),
+            ):
+                transition = observe(
+                    {"resources": {"budget_units": budget_units}}, action,
+                    {"observed": tick},
+                    {"effect": "created" if succeeded else "refused", "ok": succeeded},
+                )
+                episodic.append({"t": tick, "kind": "tick", "body": {"world_transitions": [transition]}})
+
+            result = evaluate_hypothesis(candidate)
+
+        self.assertEqual(result["status"], "evaluated")
+        self.assertEqual(result["held_out_samples"], 2)
+        self.assertEqual(result["held_out_sources"], ["ep-5", "ep-6"])
+        self.assertEqual(result["training_sources"], training_sources)
+        self.assertLess(result["candidate_brier"], result["baseline_brier"])
+        self.assertTrue(result["supported"])
+
+    def test_hypothesis_evaluator_rejects_malformed_candidates(self):
+        from marrow.cognition.world_model import evaluate_hypothesis
+
+        with self.assertRaisesRegex(ValueError, "observational_association"):
+            evaluate_hypothesis({"kind": "causal"})
+
     def test_capture_includes_belief_and_budget_consequences(self):
         from marrow.body import budget
         from marrow.cognition.world_model import capture
