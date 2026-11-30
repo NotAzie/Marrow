@@ -15,9 +15,11 @@ Each step contains only `op` and `args`, with `op` in the sandbox executor's
 allowlist. Criteria are authored in the inbox and validated independently;
 they must include at least one non-generic predicate that checks an observed
 artifact or current environment state.
-At least one non-generic criterion must bind to the same operation and operands
-as a declared step; unrelated pre-existing artifacts cannot alone earn task
-success.
+Every declared step must be bound to at least one criterion that checks the
+same operation and operands; a task cannot leave extra actions outside its
+acceptance contract. At least one criterion must be non-generic and check an
+observed artifact or current environment state; unrelated pre-existing
+artifacts cannot alone earn task success.
 
 **Outputs:** `None` for ordinary non-JSON messages or JSON objects without the
 `marrow_task` discriminator. Otherwise a detached task record containing
@@ -27,7 +29,8 @@ the objective itself is worthwhile.
 
 **Failure modes:** malformed inbox record, malformed task JSON, unsupported
 version, missing fields, empty or unsafe steps, criteria that are malformed,
-unknown, generic-only, or inapplicable to a detached tick artifact raise
+unknown, generic-only, inapplicable to a detached tick artifact, or fail to
+cover every declared step raise
 `ValueError`. Invalid task messages must not be silently treated as accepted
 tasks. Existing `file_content.expected` values expressed as JSON strings are
 converted to UTF-8 bytes, matching the verifier contract.

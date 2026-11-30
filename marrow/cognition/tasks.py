@@ -78,8 +78,15 @@ def parse(message):
              if isinstance(criterion, dict)}
     if not kinds.intersection(_ARTIFACT_CRITERIA):
         raise ValueError("task acceptance needs a non-generic artifact or environment criterion")
-    if not any(_criterion_covers(criterion, detached_steps) for criterion in detached_acceptance):
+    covered = [
+        any(_criterion_covers(criterion, [step]) for criterion in detached_acceptance)
+        for step in detached_steps
+    ]
+    if not any(covered):
         raise ValueError("task acceptance does not cover any task action")
+    for index, is_covered in enumerate(covered, 1):
+        if not is_covered:
+            raise ValueError(f"task acceptance does not cover task step {index} ({detached_steps[index - 1]['op']})")
 
     return {
         "id": task_id,

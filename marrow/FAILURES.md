@@ -803,3 +803,13 @@ on immediate rerun in the project venv.
 **Prevention:** Run the complete suite with
 `.venv/bin/python -m unittest discover -s marrow/tests -t .`. That run passes
 371 tests in 944.906 seconds. No tests or implementation were weakened.
+
+## 2026-11-30 — External task accepted with an uncovered action
+
+**Expected acceptance-test red:** A two-write task whose acceptance checked only
+the first output parsed successfully, although the second action had no
+predicate. **Cause:** task parsing checked whether any criterion covered any
+step, not whether the whole sequence had coverage. **Prevention:** require a
+same-operation, same-operand criterion for each declared step and reject the
+first uncovered step. The red test now passes. Task/core/capability checks pass 73 tests; the full
+suite passes 372 tests in 935.335 seconds.

@@ -59,6 +59,25 @@ class TaskContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not cover any task action"):
             tasks.parse(message)
 
+    def test_every_task_step_requires_its_own_acceptance_coverage(self):
+        import json
+
+        task = {
+            "marrow_task": 1,
+            "id": "partially-verified",
+            "objective": "Write two independently checked notes",
+            "steps": [
+                {"op": "write", "args": {"path": "first.txt", "text": "one"}},
+                {"op": "write", "args": {"path": "second.txt", "text": "two"}},
+            ],
+            "acceptance": [{
+                "kind": "file_content", "name": "first note exact",
+                "op": "write", "path": "first.txt", "expected": "one",
+            }],
+        }
+        with self.assertRaisesRegex(ValueError, "does not cover task step 2"):
+            tasks.parse({"id": "in-partial", "text": json.dumps(task)})
+
     def test_move_acceptance_text_is_normalized_to_expected_bytes(self):
         import json
 

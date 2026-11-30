@@ -793,3 +793,14 @@ and malformed candidates. The focused world-model suite passes 20 tests; the ful
 944.906 seconds using the documented project venv. Compileall and diff checks
 pass. An initial host-Python run failed because that interpreter lacks `pypdf`;
 the required venv run passed.
+
+## 2026-11-30 — Require complete external-task acceptance coverage
+
+The task parser previously required at least one criterion to match any step,
+allowing other declared actions to execute without an acceptance predicate.
+The contract now requires coverage for every step and rejects the first
+uncovered step before queueing. A regression test was written first and failed
+because the two-write partial contract was accepted; the parser change makes
+that test pass. This closes an incomplete-coverage path, not the broader P0
+problem of independently judging objective value. Full suite verification is
+pending.
