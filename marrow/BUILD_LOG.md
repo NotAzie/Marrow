@@ -765,3 +765,16 @@ preservation of the target fact, and autonomous lifecycle selection. The
 focused research, lifecycle, capability, and conformance run passes 51 tests;
 the complete suite passes all 366 tests in 744.142 seconds. Compileall and diff
 checks pass; tick timeout and behavior assertions remain unchanged.
+
+## 2026-11-30 — Generate competing observational hypotheses
+
+Added the normalized action to each new world transition and implemented
+`world_model.hypothesize(action)`. It compares categorical before-state feature
+values against effect/success distributions, requires minimum support on at
+least two values, ranks candidates by empirical information gain, and returns
+episode provenance plus a discriminating observation. Candidate limits state
+clearly that logged association is not causality, and unsupported histories
+return `insufficient_evidence`. Acceptance tests cover support, provenance,
+competing contexts, and singleton rejection. Focused world-model, conformance,
+and capability tests pass 39 tests. The full suite passes 369 tests in 951.141
+seconds, including seeded behavior checks; compileall and diff checks pass.

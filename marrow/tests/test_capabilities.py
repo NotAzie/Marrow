@@ -82,6 +82,14 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertIn("exact target fact", entry["evidence"])
         self.assertIn("no candidate's truth", entry["limit"])
 
+    def test_hypothesis_generation_is_observational_and_source_linked(self):
+        from marrow.self.capabilities import scorecard
+
+        entry = next(row for row in scorecard() if row["name"] == "Hypothesis generation")
+        self.assertEqual(entry["status"], "Emerging")
+        self.assertIn("discriminating observation", entry["evidence"])
+        self.assertIn("not causal explanations", entry["limit"])
+
     def test_task_verification_is_emerging_and_limits_its_claim(self):
         from marrow.self.capabilities import scorecard
 

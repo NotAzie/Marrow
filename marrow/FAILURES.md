@@ -767,3 +767,14 @@ contradictions against the exact target fact id, and prioritize unchallenged
 low-confidence facts at rest. Failed and empty searches remain non-disconfirming.
 The focused 51-test set and full 366-test suite pass in 744.142 seconds;
 compileall and diff checks pass.
+
+## 2026-11-30 — Hypothesis generation acceptance
+
+**Expected acceptance-test red:** The new competing-context test failed to
+import `world_model.hypothesize`, confirming transition storage had no
+hypothesis-generation path.
+**Prevention:** Record the normalized action alongside each new observation and
+generate supported contextual outcome associations with episodic provenance,
+an explicit observation to collect, and a non-causal limitation. Histories
+without two supported contexts return insufficient evidence. Focused tests
+pass; the complete suite passes all 369 tests in 951.141 seconds.
