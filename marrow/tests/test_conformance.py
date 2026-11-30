@@ -86,6 +86,7 @@ SIGNATURES = {
         "observe": ("before", "action", "after", "outcome"),
         "predict": ("before", "action"),
         "simulate": ("before", "action", "sample"),
+        "rollout": ("before", "actions", "max_branches"),
     },
     "senses/fs.py": {"list": ("p",), "read": ("p",), "stat": ("p",)},
     "senses/web.py": {"fetch": ("url",)},

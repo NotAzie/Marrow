@@ -11,7 +11,7 @@ there is executable behavior; it does not imply the wider capability is solved.
 | P0 task verification | Independent local-operation predicates plus externally authored inbox task contracts | Autonomous goals lack acceptance specs; supplied predicates cannot establish objective value or sender identity | Task/environment contract; independent evidence | Self-authored criteria certify the action rather than its value |
 | P1 consequential environment | Confined workspace, papers/web reads, semantic belief store, finite budget; world capture now observes filesystem, knowledge fingerprint, and budget | Still no persistent external-world model or environment outside local digital state | Safe, observable action/effect boundary | Escape, irreversible effects, or reward hacking |
 | P2 behavioral learning | Per-operation measured success statistics now bias seeded action choice inside a two-attempt exploration band | No action procedure is acquired, improved, or transferred; preference relies on narrow operation criteria | P0, P1, persistent skill representation | Overfitting to narrow tests; metric gaming |
-| P3 generative world model | Exact-key, one-step empirical transition replay | No abstraction, generalization, or multi-step counterfactual rollout | P1 and reliable observations | False certainty for unseen states |
+| P3 generative world model | Exact-key transitions compose into bounded multi-step branches only when recorded successor states connect | No abstraction, generalization, causal interventions, or counterfactuals beyond observed transition support | P1 and reliable observations | False certainty for unseen states |
 | P4 hypothesis generation | Static research questions and lexical claim extraction | No mechanism producing competing, testable explanations | P3, P5, sourced observations | Plausible but unsupported hypotheses |
 | P5 epistemology | Provenance ids and contradiction lookup | Confidence is not calibrated; counterevidence seeking is limited | P0, P4, reliable source access | Confirmation bias and source laundering |
 | P6 conceptual memory | Append-only episodes, sourced facts, deduplication/consolidation | No tested abstraction formation, revision, or concept drift control | P5 and persistence | Provenance loss; false merges |
@@ -36,7 +36,7 @@ acceptance source is required and must be detached before the verifier runs.
 
 Implemented: persistent local execution; checkpointed, path-confined actions;
 append-only episodes; sourced semantic facts; fixed-rule drives; bounded goal
-generation; exact-support one-step transition records; independent checks for
+generation; exact-support transitions and bounded multi-step replay; independent checks for
 several filesystem operations and research persistence consistency.
 
 Partial: task verification (external inbox contracts plus local operation checks), prediction, memory consolidation, self-model,
@@ -45,8 +45,8 @@ and behavioral adaptation (verified task outcomes bias action selection, but no
 procedural skill is learned).
 These work only within the narrow predicates and environment named above.
 
-Absent or not demonstrated: broadly meaningful task acceptance; generalized or
-multi-step world simulation; reusable procedural learning; causal interventions;
+Absent or not demonstrated: broadly meaningful task acceptance; generalized
+world simulation beyond connected observed transitions; reusable procedural learning; causal interventions;
 novel abductive hypotheses; calibrated confidence; concept learning; adaptive
 values; long-horizon planning; social models; safe autonomous code improvement.
 No implementation evidence establishes subjective emotion, consciousness, or

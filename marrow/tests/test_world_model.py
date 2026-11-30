@@ -1,3 +1,4 @@
+import copy
 import os
 import unittest
 from unittest import mock
@@ -110,6 +111,121 @@ class TestWorldModel(unittest.TestCase):
             )
             self.assertEqual(simulate(before, action, sample=0)["next_state"], created)
             self.assertEqual(simulate(before, action, sample=1)["next_state"], failed_state)
+
+    def test_rollout_composes_observed_successors_without_mutating_inputs(self):
+        from marrow.cognition.world_model import observe, rollout
+        from marrow.memory import episodic
+
+        initial = {"paths": {"path": {"path": "a.txt", "kind": "missing"}}}
+        created = {"paths": {"path": {"path": "a.txt", "kind": "file", "sha256": "abc"}}}
+        read_action = {"op": "read", "args": {"path": "a.txt"}}
+        write_action = {"op": "write", "args": {"path": "a.txt", "text": "hello"}}
+        final = {"paths": {"path": {"path": "a.txt", "kind": "file", "sha256": "def"}}}
+        original = copy.deepcopy((initial, write_action, read_action))
+        with support.isolated_store():
+            first = observe(initial, write_action, created, {"effect": "file created", "ok": True})
+            second = observe(created, read_action, final, {"effect": "file read", "ok": True})
+            episodic.append({"t": 1, "kind": "tick", "body": {"world_transitions": [first]}})
+            episodic.append({"t": 2, "kind": "tick", "body": {"world_transitions": [second]}})
+
+            report = rollout(initial, [write_action, read_action])
+
+        self.assertEqual(report["status"], "known")
+        self.assertEqual(report["horizon"], 2)
+        self.assertEqual(len(report["branches"]), 1)
+        self.assertEqual(report["branches"][0]["probability"], 1.0)
+        self.assertEqual(report["branches"][0]["state"], final)
+        self.assertEqual(
+            [step["effect"] for step in report["branches"][0]["transitions"]],
+            ["file created", "file read"],
+        )
+        self.assertEqual(report["unknown_probability"], 0.0)
+        self.assertEqual((initial, write_action, read_action), original)
+
+    def test_rollout_stops_unknown_branch_without_fabricating_future(self):
+        from marrow.cognition.world_model import observe, rollout
+        from marrow.memory import episodic
+
+        initial = {"x": 0}
+        middle = {"x": 1}
+        first_action = {"op": "write", "args": {"path": "a.txt", "text": "x"}}
+        second_action = {"op": "read", "args": {"path": "b.txt"}}
+        with support.isolated_store():
+            transition = observe(
+                initial, first_action, middle,
+                {"effect": "file created", "ok": True},
+            )
+            episodic.append({"t": 1, "kind": "tick", "body": {"world_transitions": [transition]}})
+
+            report = rollout(initial, [first_action, second_action])
+
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["unknown_probability"], 1.0)
+        self.assertEqual(report["branches"][0]["state"], middle)
+        self.assertEqual(report["branches"][0]["status"], "unknown")
+        self.assertEqual(report["branches"][0]["stopped_at"], 1)
+        self.assertEqual(len(report["branches"][0]["transitions"]), 1)
+
+    def test_rollout_branch_limit_reports_dropped_probability(self):
+        from marrow.cognition.world_model import observe, rollout
+        from marrow.memory import episodic
+
+        initial = {"x": 0}
+        action = {"op": "write", "args": {"path": "a.txt", "text": "x"}}
+        with support.isolated_store():
+            for index, successor in enumerate(({"x": 1}, {"x": 2}), 1):
+                transition = observe(
+                    initial, action, successor,
+                    {"effect": f"outcome {index}", "ok": True},
+                )
+                episodic.append({"t": index, "kind": "tick", "body": {"world_transitions": [transition]}})
+
+            report = rollout(initial, [action], max_branches=1)
+
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["truncated_probability"], 0.5)
+        self.assertEqual(len(report["branches"]), 1)
+        self.assertAlmostEqual(sum(branch["probability"] for branch in report["branches"])
+                               + report["truncated_probability"], 1.0)
+
+    def test_rollout_accounts_for_known_and_unknown_probability_mass(self):
+        from marrow.cognition.world_model import observe, rollout
+        from marrow.memory import episodic
+
+        initial, left, right, final = ({"x": value} for value in range(4))
+        first_action = {"op": "write", "args": {"path": "a.txt", "text": "x"}}
+        second_action = {"op": "read", "args": {"path": "b.txt"}}
+        with support.isolated_store():
+            for index, successor in enumerate((left, right), 1):
+                transition = observe(
+                    initial, first_action, successor,
+                    {"effect": f"branch {index}", "ok": True},
+                )
+                episodic.append({"t": index, "kind": "tick", "body": {"world_transitions": [transition]}})
+            continuation = observe(
+                left, second_action, final,
+                {"effect": "file read", "ok": True},
+            )
+            episodic.append({"t": 3, "kind": "tick", "body": {"world_transitions": [continuation]}})
+
+            report = rollout(initial, [first_action, second_action])
+
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["known_probability"], 0.5)
+        self.assertEqual(report["unknown_probability"], 0.5)
+        self.assertEqual(report["truncated_probability"], 0.0)
+        self.assertAlmostEqual(
+            report["known_probability"] + report["unknown_probability"]
+            + report["truncated_probability"], 1.0,
+        )
+
+    def test_rollout_rejects_unbounded_or_malformed_inputs(self):
+        from marrow.cognition.world_model import rollout
+
+        for actions, limit in (({}, 1), ([], 0), ([], True), ([], 257)):
+            with self.subTest(actions=actions, limit=limit), support.isolated_store():
+                with self.assertRaises(ValueError):
+                    rollout({}, actions, max_branches=limit)
 
     def test_empirical_model_persists_and_does_not_mutate_inputs(self):
         from marrow.cognition.world_model import observe, predict

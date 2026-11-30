@@ -220,6 +220,7 @@ def dry_run(steps, state):
     affordable = total is not None and total <= budget.remaining()
 
     trace = []
+    initial_world_state = None
     for index, (op, args) in enumerate(parsed):
         entry = {"step": index, "op": op, "args": args}
         step = {"op": op, "args": args}
@@ -227,6 +228,8 @@ def dry_run(steps, state):
             world_state = world_model.capture(step)
         except PermissionError:
             world_state = None
+        if index == 0:
+            initial_world_state = world_state
         if world_state is None:
             world_prediction = {"status": "unknown", "samples": 0, "outcomes": [], "outcome_entropy_bits": None}
             simulated_successor = {"status": "unknown", "samples": 0, "next_state": None, "source": None}
@@ -253,6 +256,11 @@ def dry_run(steps, state):
                 }
             )
         trace.append(entry)
+    if len(parsed) > 1:
+        trace[0]["plan_rollout"] = world_model.rollout(
+            initial_world_state or {"capture": "outside_sandbox"},
+            [{"op": op, "args": args} for op, args in parsed],
+        )
     return trace
 
 

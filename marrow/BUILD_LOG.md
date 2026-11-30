@@ -723,3 +723,19 @@ emerging action-selection adaptation, not procedure acquisition or skill
 transfer. Full-suite verification remains necessary before this change is
 accepted. The final full suite passes all 352 tests in 793.465 seconds; the
 capability report was regenerated, and compileall plus diff checks pass.
+
+## 2026-11-30 — Compose observed transitions into bounded scenarios
+
+Added `world_model.rollout` to expand observed transition distributions across
+an ordered action sequence. Each branch carries its successor state,
+probability, action evidence, and source episodes; unknown edges stop only the
+affected branch, and a hard branch cap reports discarded probability mass.
+`plan.dry_run` exposes the sequence rollout on its first trace entry while
+leaving execution and verification decisions unchanged. Acceptance coverage
+proves connected two-step replay, unknown continuation, mixed known/unknown
+mass, deterministic branch truncation, input immutability, and planner
+integration. Focused world-model, cognition, conformance, capability, and
+whole-organism suites passed 106 tests. The full suite passed all 358 tests in
+859.746 seconds, including seeded behavior gates; compileall and diff checks
+pass. This is exact-support composition, not generalization or causal
+counterfactual reasoning. The five-second tick limit is unchanged.
