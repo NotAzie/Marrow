@@ -55,6 +55,14 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertIn("semantic-store fingerprint", entry["evidence"])
         self.assertIn("budget state", entry["evidence"])
 
+    def test_behavioral_adaptation_is_emerging_and_bounded_to_verified_operations(self):
+        from marrow.self.capabilities import scorecard
+
+        entry = next(row for row in scorecard() if row["name"] == "Behavioral adaptation")
+        self.assertEqual(entry["status"], "Emerging")
+        self.assertIn("verified task success", entry["evidence"])
+        self.assertIn("fixed action catalog", entry["limit"])
+
     def test_task_verification_is_emerging_and_limits_its_claim(self):
         from marrow.self.capabilities import scorecard
 

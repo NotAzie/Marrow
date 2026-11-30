@@ -38,6 +38,27 @@ class TestGoals(unittest.TestCase):
         self.assertEqual(first, _least_attempted_action(state))
         self.assertIn(first, {"grep", "diff"})
 
+    def test_action_selector_learns_from_verified_task_success(self):
+        from marrow.cognition.goals import _TICK_ACTIONS, _least_attempted_action
+        from marrow.tests.support import make_state
+
+        choices = []
+        for seed in range(32):
+            state = make_state(seed=seed, tick=3)
+            state.self_model["skills"] = {
+                op: {
+                    "attempts": 10,
+                    "task_attempts": 8,
+                    "task_successes": 1,
+                }
+                for op in _TICK_ACTIONS
+            }
+            state.self_model["skills"]["read"].update(
+                {"task_attempts": 8, "task_successes": 8}
+            )
+            choices.append(_least_attempted_action(state))
+        self.assertGreaterEqual(choices.count("read"), 24)
+
     def test_memory_review_weight_grows_with_recorded_experience(self):
         from marrow.cognition.goals import _audit_weight
         from marrow.tests.support import make_state
@@ -143,7 +164,7 @@ class TestGoals(unittest.TestCase):
             op: {"attempts": 4, "correct": 2} for op in goals._TICK_ACTIONS
         }
         state.self_model["skills"][action] = {
-            "attempts": 3, "correct": 2, "task_attempts": 3,
+            "attempts": 3, "correct": 2, "task_attempts": 3, "task_successes": 2,
             "learning_progress": 0.25,
             "last_progress_tick": 6,
         }
