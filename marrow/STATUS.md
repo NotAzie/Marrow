@@ -1,7 +1,7 @@
 # STATUS
 
-Rewritten 2026-11-29 (Asia/Kolkata). All 37 implementation modules are DONE.
-The full suite passes 330 tests in 870.693 seconds; compileall and `git diff --check` pass.
+Rewritten 2026-11-30 (Asia/Kolkata). All 37 implementation modules are DONE.
+The full suite passes 334 tests in 991.844 seconds; compileall and `git diff --check` pass.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -29,6 +29,9 @@ generalize or simulate multi-step futures.
 
 Latest verification:
 
+- [x] Full suite after separating verified task progress from effect-prediction accuracy: 334 tests pass in 991.844 seconds; compileall and `git diff --check` pass.
+- [x] Task-success rate requires operation-specific criterion coverage; first measured success remains in the self-model but does not regulate curiosity until a repeated attempt establishes an observed rate change.
+- [x] Whole-organism five-tick coverage and ten-tick novelty-floor tests pass after the revised curiosity gate.
 - [x] Full suite after experience-aware action selection: 330 tests pass in 870.693 seconds; compileall and `git diff --check` pass.
 - [x] All 11 seeded behavior gates pass after action selection changed to least-attempted feasible operations; deterministic tie-breaking and action variety are preserved.
 - [x] Full suite after source-grounded claim-span verification: 328 tests pass in 943.013 seconds; compileall and `git diff --check` pass.

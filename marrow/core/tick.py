@@ -44,6 +44,21 @@ _DEFAULT_CRITERIA = (
     {"kind": "exists", "name": "the tick produced an artifact"},
     {"kind": "json_native", "name": "the artifact is JSON-native"},
 )
+_TASK_CRITERION_KINDS = {
+    "write": "file_content",
+    "compose_file": "file_content",
+    "append": "file_content",
+    "delete": "filesystem_effect",
+    "move": "filesystem_effect",
+    "mkdir": "filesystem_effect",
+    "read": "filesystem_observation",
+    "list": "filesystem_observation",
+    "grep": "filesystem_observation",
+    "diff": "filesystem_observation",
+    "split_file": "file_split",
+    "run_test": "filesystem_checks",
+    "extract_claims": "source_claims",
+}
 
 
 # Contract signature: run_tick(state) -> state
@@ -160,6 +175,9 @@ def run_tick(state):
                 "predicted": trace[index].get("predicted_effect"),
                 "observed": result["observed"].get("effect"),
                 "ok": result["ok"],
+                "task_measured": index == len(steps) - 1 and step["op"] in _TASK_CRITERION_KINDS,
+                "task_verified": False,
+                "task_success": False,
             }
             for index, (step, result) in enumerate(zip(steps, results))
         ]
@@ -251,6 +269,14 @@ def run_tick(state):
                     "sha256": pre_action_digests.get(index),
                 })
         verdict = verify.check(artifact, criteria)                    # 7 verify
+        for index, outcome in enumerate(outcomes):
+            if not outcome["task_measured"]:
+                continue
+            criterion_present = _task_criterion_present(criteria, outcome["op"])
+            outcome["task_verified"] = bool(
+                results[index]["ok"] and criterion_present and verdict.pass_
+            )
+            outcome["task_success"] = outcome["task_verified"]
 
         # 8 commit_or_rollback: committing is doing nothing, so the only work
         # here is deciding; the failure path rolls back in the handler below.
@@ -269,6 +295,9 @@ def run_tick(state):
                 "op": steps[action_index]["op"], "ok": results[action_index]["ok"],
                 "predicted": trace[action_index].get("predicted_effect"),
                 "observed": results[action_index]["observed"].get("effect"),
+                "task_measured": outcomes[action_index]["task_measured"],
+                "task_verified": outcomes[action_index]["task_verified"],
+                "task_success": outcomes[action_index]["task_success"],
             }
         goal_ledger, goal_events = _goal_lifecycle(
             state, queue, selected_goal, levels, action_result, state.tick + 1
@@ -438,17 +467,34 @@ def _observed_progress(state, outcome):
     # Contract signature: _observed_progress(state, outcome) -> float
     if not isinstance(outcome, dict) or not isinstance(outcome.get("op"), str):
         return 0.0
+    if outcome.get("task_measured") is not True:
+        return 0.0
     skill = state.self_model.get("skills", {}).get(outcome["op"], {})
-    attempts = skill.get("attempts", 0) if isinstance(skill, dict) else 0
-    correct = skill.get("correct", 0) if isinstance(skill, dict) else 0
+    attempts = skill.get("task_attempts", 0) if isinstance(skill, dict) else 0
+    successes = skill.get("task_successes", 0) if isinstance(skill, dict) else 0
     if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 0:
         attempts = 0
-    if isinstance(correct, bool) or not isinstance(correct, int) or correct < 0 or correct > attempts:
-        correct = 0
-    prior = correct / attempts if attempts else 0.0
-    success = bool(outcome.get("ok") and outcome.get("predicted") == outcome.get("observed"))
-    after = (correct + int(success)) / (attempts + 1)
+    if (isinstance(successes, bool) or not isinstance(successes, int)
+            or successes < 0 or successes > attempts):
+        successes = 0
+    prior = successes / attempts if attempts else 0.0
+    success = outcome.get("task_success") is True and outcome.get("task_verified") is True
+    after = (successes + int(success)) / (attempts + 1)
     return round(after - prior, 6)
+
+
+# Contract signature: _task_criterion_present(criteria, op) -> bool
+def _task_criterion_present(criteria, op):
+    """Require the operation-specific predicate appropriate for a task attempt."""
+    kind = _TASK_CRITERION_KINDS.get(op)
+    if kind is None:
+        return False
+    return any(
+        isinstance(criterion, dict)
+        and criterion.get("kind") == kind
+        and (criterion.get("op") is None or criterion.get("op") == op)
+        for criterion in criteria
+    )
 
 
 def _goal_event(ledger, events, goal_id, kind):
@@ -467,7 +513,7 @@ def _action_subject(args):
 
 
 def _appraise(state):
-    """Decay drives, then make curiosity restless when prediction learning stalls."""
+    """Decay drives, then regulate curiosity from repeated verified task progress."""
     multiplier = _dt_multiplier()
     decaying = {name: level for name, level in state.drives.items() if name != "energy"}
     levels = drives.decay(decaying, TICK_DECAY_SECONDS * multiplier) if decaying else {}
@@ -480,6 +526,9 @@ def _appraise(state):
         skill.get("learning_progress", 0.0)
         for skill in skills.values()
         if isinstance(skill, dict)
+        and isinstance(skill.get("task_attempts"), int)
+        and not isinstance(skill.get("task_attempts"), bool)
+        and skill.get("task_attempts", 0) >= 2
         and isinstance(skill.get("learning_progress", 0.0), (int, float))
         and not isinstance(skill.get("learning_progress", 0.0), bool)
     ]
