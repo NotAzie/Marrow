@@ -739,3 +739,15 @@ whole-organism suites passed 106 tests. The full suite passed all 358 tests in
 859.746 seconds, including seeded behavior gates; compileall and diff checks
 pass. This is exact-support composition, not generalization or causal
 counterfactual reasoning. The five-second tick limit is unchanged.
+
+## 2026-11-30 — Score transition forecasts against future evidence
+
+Added chronological prequential calibration over stored exact-key transitions.
+Each realized successor is scored against only earlier same-key observations,
+using multiclass Brier score and top-label expected calibration error with
+confidence bins. No forecast is reported when there is not yet a prior example.
+The capability catalog distinguishes this predictive diagnostic from semantic
+belief-confidence calibration, which remains absent. Focused world-model,
+capability, and conformance tests pass (35). The complete suite passes all 361
+tests in 717.058 seconds; compileall and `git diff --check` pass. No tick
+timeout or behavior gate was weakened.

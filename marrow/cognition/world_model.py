@@ -261,6 +261,98 @@ def rollout(before, actions, max_branches=64):
     }
 
 
+# Contract signature: calibrate() -> report
+def calibrate():
+    """Score historical forecasts prequentially, never training on the event being scored."""
+    counts_by_key = {}
+    forecasts = []
+    for entry in episodic.tail(MAX_HISTORY):
+        body = entry.get("body", {})
+        transitions = body.get("world_transitions", []) if isinstance(body, dict) else []
+        if not isinstance(transitions, list):
+            continue
+        for transition in transitions:
+            if not isinstance(transition, dict):
+                raise ValueError("stored world transition must be a dict")
+            key = transition.get("key")
+            effect = transition.get("effect")
+            ok = transition.get("ok")
+            after = transition.get("after")
+            if (
+                not isinstance(key, str) or not key
+                or not isinstance(effect, str) or not effect.strip()
+                or not isinstance(ok, bool) or not isinstance(after, dict)
+            ):
+                raise ValueError("stored world transition has invalid key/effect/ok/after")
+            identity = _canonical({"effect": effect, "ok": ok, "after": after})
+            counts = counts_by_key.setdefault(key, {})
+            if counts:
+                total = sum(row["count"] for row in counts.values())
+                classes = set(counts)
+                classes.add(identity)
+                predicted = min(
+                    counts,
+                    key=lambda item: (
+                        -counts[item]["count"],
+                        counts[item]["effect"],
+                        _canonical(counts[item]["after"]),
+                    ),
+                )
+                brier = math.fsum(
+                    ((counts[item]["count"] / total) - (item == identity)) ** 2
+                    if item in counts else 1.0
+                    for item in classes
+                )
+                forecasts.append({
+                    "brier": brier,
+                    "confidence": counts[predicted]["count"] / total,
+                    "correct": predicted == identity,
+                })
+            row = counts.setdefault(identity, {"count": 0, "effect": effect, "after": after})
+            row["count"] += 1
+
+    if not forecasts:
+        return {
+            "status": "insufficient_data",
+            "forecasts": 0,
+            "brier_score": None,
+            "top_label_ece": None,
+            "bins": [],
+        }
+
+    bins = {}
+    for forecast in forecasts:
+        index = min(9, int(forecast["confidence"] * 10))
+        row = bins.setdefault(index, {"count": 0, "confidence": 0.0, "correct": 0})
+        row["count"] += 1
+        row["confidence"] += forecast["confidence"]
+        row["correct"] += int(forecast["correct"])
+
+    bin_reports = []
+    ece = 0.0
+    for index in sorted(bins):
+        row = bins[index]
+        mean_confidence = row["confidence"] / row["count"]
+        accuracy = row["correct"] / row["count"]
+        gap = abs(mean_confidence - accuracy)
+        ece += row["count"] / len(forecasts) * gap
+        bin_reports.append({
+            "lower": round(index / 10, 1),
+            "upper": round((index + 1) / 10, 1),
+            "count": row["count"],
+            "mean_confidence": round(mean_confidence, 6),
+            "accuracy": round(accuracy, 6),
+            "gap": round(gap, 6),
+        })
+    return {
+        "status": "measured",
+        "forecasts": len(forecasts),
+        "brier_score": round(math.fsum(item["brier"] for item in forecasts) / len(forecasts), 6),
+        "top_label_ece": round(ece, 6),
+        "bins": bin_reports,
+    }
+
+
 def _matching_transitions(key):
     found = []
     for entry in episodic.tail(MAX_HISTORY):

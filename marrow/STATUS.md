@@ -1,10 +1,9 @@
 # STATUS
 
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
-Latest full suite: 358 tests passed in 859.746 seconds. `compileall` and
-`git diff --check` pass; all seeded behavior gates ran in the suite. The prior
-P1 run hit a transient HTTP 429 from live arXiv search; after a 30-second
-backoff, that unchanged test passed.
+Latest full suite: 361 tests passed in 717.058 seconds. `compileall` and
+`git diff --check` pass. The prior P1 run hit a transient HTTP 429 from live
+arXiv search; after a 30-second backoff, that unchanged test passed.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
 rest transitions); after hour 7, all hourly gates passed. Wall-clock run v3
 completed 5,609 ticks in 5,400.22 seconds with 1,086 rests, zero degraded
@@ -57,11 +56,17 @@ exactly connected observed transitions and report provenance, unknown mass, and
 branch-cap loss. It does not generalize, model interventions, or infer unseen
 futures; most novel plans therefore remain partially or wholly unknown.
 
+P5 is partially improved: `world_model.calibrate()` computes prequential
+multiclass Brier score and top-label expected calibration error from stored
+transition outcomes, using only earlier same-key evidence. Semantic-belief
+confidence remains uncalibrated; this diagnostic does not establish truth.
+
 Latest verification:
 
 - [x] P1 local-world-state enhancement: 350 tests pass in 969.563 seconds, including behavior gates; five-second tick timeout unchanged.
 - [x] P2 action-selection adaptation: full 352-test suite passes in 793.465 seconds; all 11 seeded behavior checks pass in 854.977 seconds; five-second timeout unchanged.
 - [x] P3 bounded transition rollout: 358-test full suite passes in 859.746 seconds; planner output exposes exact-support branches, unknown mass, and branch-cap loss; five-second timeout unchanged.
+- [x] P5 predictive calibration: chronological Brier/ECE diagnostics and the full 361-test suite pass; semantic-belief confidence calibration remains unresolved.
 
 - [x] Full suite after separating verified task progress from effect-prediction accuracy: 334 tests pass in 991.844 seconds; compileall and `git diff --check` pass.
 - [x] External inbox contracts execute through the fixed tick path; acceptance failure rolls back workspace changes and the FIFO task queue, and accepted task results do not alter operation-skill task rates.

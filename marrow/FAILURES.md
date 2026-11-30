@@ -745,3 +745,14 @@ yet exposed the rollout. Both passed after implementation.
 with their contracts; the focused 106-test set now passes.
 **Resolution:** The complete suite passes 358 tests in 859.746 seconds,
 including behavior gates; compileall and `git diff --check` pass.
+
+## 2026-11-30 — Prequential calibration acceptance
+
+**Expected acceptance-test red:** The chronological forecast test initially
+could not import `world_model.calibrate`, confirming no calibration path
+existed. After that path was added, the scorecard test failed because it did
+not yet distinguish predictive calibration from semantic-belief confidence.
+**Prevention:** Add a prequential Brier/ECE diagnostic and a separate
+evidence-catalog entry while keeping belief-confidence calibration explicitly
+Absent. Focused checks pass, followed by a complete 361-test pass in 717.058
+seconds; compileall and `git diff --check` pass.

@@ -227,6 +227,44 @@ class TestWorldModel(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     rollout({}, actions, max_branches=limit)
 
+    def test_calibration_scores_each_transition_against_only_earlier_evidence(self):
+        from marrow.cognition.world_model import calibrate, observe
+        from marrow.memory import episodic
+
+        before = {"x": 0}
+        action = {"op": "write", "args": {"path": "a.txt", "text": "same"}}
+        outcomes = (
+            ("effect A", True, {"x": "A"}),
+            ("effect A", True, {"x": "A"}),
+            ("effect B", False, {"x": "B"}),
+            ("effect B", False, {"x": "B"}),
+        )
+        with support.isolated_store():
+            for tick, (effect, ok, after) in enumerate(outcomes, 1):
+                transition = observe(before, action, after, {"effect": effect, "ok": ok})
+                episodic.append({"t": tick, "kind": "tick", "body": {"world_transitions": [transition]}})
+
+            report = calibrate()
+
+        self.assertEqual(report["status"], "measured")
+        self.assertEqual(report["forecasts"], 3)
+        self.assertAlmostEqual(report["brier_score"], 26 / 27, places=6)
+        self.assertAlmostEqual(report["top_label_ece"], 5 / 9, places=6)
+        self.assertEqual(sum(row["count"] for row in report["bins"]), 3)
+        self.assertTrue(all(row["count"] > 0 for row in report["bins"]))
+
+    def test_calibration_reports_insufficient_data_without_inventing_scores(self):
+        from marrow.cognition.world_model import calibrate
+
+        with support.isolated_store():
+            report = calibrate()
+
+        self.assertEqual(report["status"], "insufficient_data")
+        self.assertEqual(report["forecasts"], 0)
+        self.assertIsNone(report["brier_score"])
+        self.assertIsNone(report["top_label_ece"])
+        self.assertEqual(report["bins"], [])
+
     def test_empirical_model_persists_and_does_not_mutate_inputs(self):
         from marrow.cognition.world_model import observe, predict
         from marrow.memory import episodic
