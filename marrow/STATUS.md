@@ -1,7 +1,7 @@
 # STATUS
 
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
-Latest full suite: 371 tests passed in 944.906 seconds with `.venv/bin/python -m unittest discover -s marrow/tests -t .`; `compileall` and `git diff --check` pass. A first run under host Python failed because `pypdf` was absent there; rerunning with the project venv passed. `compileall` and
+Latest full suite: 372 tests passed in 935.335 seconds with `.venv/bin/python -m unittest discover -s marrow/tests -t .`; `compileall` and `git diff --check` pass. A previous run under host Python failed because `pypdf` was absent there; project-venv runs pass. `compileall` and
 `git diff --check` pass. The prior P1 run hit a transient HTTP 429 from live
 arXiv search; after a 30-second backoff, that unchanged test passed.
 Accelerated 24-hour run 11 passed all ten final gates (1,440 ticks, 276 actual
@@ -34,8 +34,10 @@ it does not generalize or provide calibrated causal counterfactuals.
 The attached P0–P15 objective is not complete. The Phase 1 audit is recorded in
 `PROBLEM_MAP.md`. P0 is partially implemented: external inbox contracts carry
 task objectives, ordered sandbox actions, and detached acceptance criteria;
-tasks are checkpointed in a bounded FIFO and committed only when every action
-and its supplied predicates pass. External task outcomes are kept separate
+the parser rejects contracts unless every action has matching acceptance
+coverage; regression tests prove partial multi-step contracts are refused. Tasks
+are checkpointed in a bounded FIFO and committed only when
+every action and its supplied predicates pass. External task outcomes are kept separate
 from operation-skill learning. Autonomous drive-generated goals still lack
 external acceptance, and predicate truth does not prove the objective's value.
 The 38-module “DONE” table above means their
