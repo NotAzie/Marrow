@@ -695,3 +695,17 @@ that attribution. Parser handling now rejects truncated task JSON without
 misclassifying ordinary messages that merely mention the task marker. The final
 full suite on this code passes 346 tests in 1,082.284 seconds. The last focused
 run passed 159 tests; compileall and diff checks pass.
+
+## 2026-11-30 — Observe knowledge and resources in world captures
+
+Added a deterministic semantic-store fingerprint and included it, with current
+budget, in action-relevant world captures. Before this, belief assertions and
+resource spending changed the organism but were invisible to its empirical
+world state. Filesystem-only actions do not read unrelated stores. The first
+full suite exposed fingerprint rescanning that caused two tick-timeout failures
+in behavior gates; adding atomic-file metadata caching alone was insufficient.
+Captures now include each domain only for operations that depend on or change
+it. After a 30-second backoff, the unchanged live arXiv test passed. The
+subsequent full suite passed all 350 tests in 969.563 seconds, including the
+behavior gates; compileall and `git diff --check` pass. The five-second tick
+timeout was not raised.

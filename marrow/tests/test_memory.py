@@ -48,6 +48,36 @@ class TestEpisodic(unittest.TestCase):
 
 
 class TestSemantic(unittest.TestCase):
+    def test_fingerprint_tracks_durable_belief_state_without_exposing_mutable_records(self):
+        from marrow.memory import semantic
+
+        with support.isolated_store():
+            empty = semantic.fingerprint()
+            semantic.write(
+                support.make_fact("A grounded world changes after action."), support.SOURCE_ARXIV
+            )
+            populated = semantic.fingerprint()
+            populated_count = populated["count"]
+            populated["count"] = 500
+            persisted = semantic.fingerprint()
+
+        self.assertEqual(empty["count"], 0)
+        self.assertEqual(len(empty["sha256"]), 64)
+        self.assertEqual(populated_count, 1)
+        self.assertNotEqual(empty["sha256"], populated["sha256"])
+        self.assertEqual(persisted["count"], 1)
+
+    def test_fingerprint_reuses_summary_while_store_file_is_unchanged(self):
+        from unittest import mock
+
+        from marrow.memory import semantic
+
+        with support.isolated_store():
+            first = semantic.fingerprint()
+            with mock.patch("marrow.memory.semantic._load", side_effect=AssertionError("store rescanned")):
+                second = semantic.fingerprint()
+        self.assertEqual(first, second)
+
     def test_get_returns_the_exact_persisted_fact_and_none_for_unknown_id(self):
         from marrow.memory import semantic
         with support.isolated_store():

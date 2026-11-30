@@ -6,6 +6,36 @@ from marrow.tests import support
 
 
 class TestWorldModel(unittest.TestCase):
+    def test_capture_includes_belief_and_budget_consequences(self):
+        from marrow.body import budget
+        from marrow.cognition.world_model import capture
+        from marrow.memory import semantic
+
+        action = {"op": "assert_belief", "args": {
+            "statement": "A durable belief changes modeled knowledge.", "source": "arxiv:2401.01234",
+        }}
+        with support.isolated_store():
+            before = capture(action)
+            semantic.write({"statement": action["args"]["statement"], "confidence": 0.5}, "arxiv:2401.01234")
+            after_belief = capture(action)
+            budget.spend(1)
+            after_budget = capture(action)
+
+        self.assertNotEqual(before["beliefs"], after_belief["beliefs"])
+        self.assertGreater(before["resources"]["budget_units"], after_budget["resources"]["budget_units"])
+
+    def test_filesystem_capture_does_not_rescan_unrelated_internal_stores(self):
+        from marrow.cognition.world_model import capture
+
+        with support.temp_dir() as root, mock.patch.dict(os.environ, {"MARROW_SANDBOX": str(root)}), \
+             mock.patch("marrow.cognition.world_model.semantic.fingerprint", side_effect=AssertionError("belief store read")), \
+             mock.patch("marrow.cognition.world_model.budget.remaining", side_effect=AssertionError("budget store read")):
+            state = capture({"op": "read", "args": {"path": "note.txt"}})
+
+        self.assertEqual(state["paths"]["path"]["kind"], "missing")
+        self.assertNotIn("beliefs", state)
+        self.assertNotIn("resources", state)
+
     def test_live_tick_records_before_action_after_transitions_in_its_episode(self):
         from marrow.body import watchdog
         from marrow.core.tick import run_tick

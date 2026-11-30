@@ -52,6 +52,8 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertEqual(entry["status"], "Emerging")
         self.assertIn("exact state/action", entry["limit"])
         self.assertIn("unseen transitions", entry["limit"])
+        self.assertIn("semantic-store fingerprint", entry["evidence"])
+        self.assertIn("budget state", entry["evidence"])
 
     def test_task_verification_is_emerging_and_limits_its_claim(self):
         from marrow.self.capabilities import scorecard

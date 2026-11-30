@@ -33,6 +33,8 @@ Every module has a real body and its tests are enabled: all of `core/`,
 including explicit Unknown status for subjective-experience claims.
 `test_tasks.py` checks detached inbox task contracts, explicit acceptance
 predicates, FIFO queueing, rejection paths, and tick-level commit or rollback.
+`test_world_model.py` checks confined workspace observations plus observable
+semantic-store and budget changes; this remains local digital state only.
 
 Tick tests drive a whole cycle, so they need both roots:
 `support.temp_dir()` and `support.isolated_store()`.

@@ -34,7 +34,7 @@ marrow/
 ├── memory/
 │   ├── __init__.py
 │   ├── episodic.py       append, tail, range
-│   ├── semantic.py       write, get, query, contains, prune
+│   ├── semantic.py       write, get, query, contains, prune, fingerprint
 │   ├── consolidate.py    sleep_pass
 │   └── index.py          build, lookup
 ├── cognition/
@@ -136,7 +136,7 @@ except `core/tick.py`, which orchestrates everything and is last.
 | 5 | `cognition/goals.py` (state, drives, rng), `cognition/plan.py`, `cognition/verify.py` (independent), `cognition/tasks.py` (verify, sandbox) | layers 1–4 |
 | 6 | `cognition/critic.py` | plan trace, verify verdict |
 | 7 | `hands/exec.py` (sandbox, checkpoint, rollback), `senses/fs.py` (sandbox), `senses/web.py`, `senses/papers.py`, `senses/user.py` | layers 0–6 |
-| 8 | `research/extract.py` (pypdf, papers), `research/beliefs.py` (semantic), `research/explore.py` (papers, beliefs, episodic), `cognition/world_model.py` (sandbox, episodic) | layers 2–7 |
+| 8 | `research/extract.py` (pypdf, papers), `research/beliefs.py` (semantic), `research/explore.py` (papers, beliefs, episodic), `cognition/world_model.py` (sandbox, episodic, semantic, budget) | layers 2–7 |
 | 9 | `self/model.py`, `self/narrative.py`, `self/journal.py`, `self/capabilities.py`, `self/docs.py` | layers 1–8 |
 | 10 | `comms/report.py` (state, read-only) | layers 1–9 |
 | 11 | `core/tick.py` | all of the above |

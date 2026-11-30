@@ -2,7 +2,7 @@
 
 **Purpose:** Store durable facts, each traceable to where it came from.
 
-**Signature:** `write(fact, source) -> fact_id`, `get(fact_id) -> fact | None`, `query(terms, k)`, `contains(statement)`, `prune(threshold)`
+**Signature:** `write(fact, source) -> fact_id`, `get(fact_id) -> fact | None`, `query(terms, k)`, `contains(statement)`, `prune(threshold)`, `fingerprint() -> {count, sha256}`
 
 **Inputs:** `fact` — JSON-native statement; `source` — non-empty source id (episodic entry id, URL, arxiv id, or user message id); `fact_id` — non-empty stored fact id; `terms` — list of search terms; `k` — int > 0 max results; `statement` — exact non-empty fact statement; `threshold` — float confidence floor in [0.0, 1.0].
 
@@ -10,6 +10,10 @@
 
 **Outputs:** `write` returns the stored fact's id; `get` returns a copy of the exact fact with `id`, `statement`, `source`, and `confidence`, or `None` if the id is unknown; `query` returns up to `k` facts ordered by relevance then source confidence; `contains` reports whether an exact statement is already stored; `prune` returns the ids of facts removed (confidence below `threshold`) and the count.
 
-**Failure modes:** `fact` without a usable `source` is rejected — ValueError, nothing stored; `get` with an empty or non-string id (ValueError); `k <= 0` (ValueError); empty or non-string `statement` (ValueError); threshold outside [0.0, 1.0] (ValueError).
+`fingerprint()` returns the fact count and SHA-256 of the canonical JSON encoding of the complete ordered store. It returns no mutable records. The summary is cached while the store file identity, modification time, and size are unchanged; atomic replacement by `write` or `prune` invalidates the cache.
+
+**Failure modes:** `fact` without a usable `source` is rejected — ValueError, nothing stored; `get` with an empty or non-string id (ValueError); `k <= 0` (ValueError); empty or non-string `statement` (ValueError); threshold outside [0.0, 1.0] (ValueError); unreadable or malformed store (OSError/ValueError propagates).
 
 **Invariant:** Every fact carries a source id or is rejected. There is no code path that stores a fact whose `source` is missing, empty, or None, every stored fact can be resolved back to that id, and exact duplicate detection never changes provenance.
+
+`fingerprint()` is a pure observation: it does not rewrite or expose the store.
