@@ -111,7 +111,12 @@ SIGNATURES = {
         "scorecard": (), "render": (), "main": ("argv",),
     },
     "research/extract.py": {"text": ("pdf_bytes",), "claims": ("text",)},
-    "research/beliefs.py": {"assert_": ("claim", "source", "confidence"), "contradict": ("claim",)},
+    "research/beliefs.py": {
+        "assert_": ("claim", "source", "confidence"),
+        "contradict": ("claim",),
+        "resolve": ("fact_id", "outcome", "source", "state"),
+        "calibration": (),
+    },
     "research/explore.py": {"next_question": (), "read": ("question", "tick", "checkpoint_id", "known_sources"), "challenge": ("fact_id", "tick", "checkpoint_id", "known_sources")},
     "comms/report.py": {"digest": ("state",)},
     "config.py": {"settings": ("env",)},

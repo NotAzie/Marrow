@@ -61,6 +61,74 @@ class TestExtract(unittest.TestCase):
 
 
 class TestBeliefs(unittest.TestCase):
+    def test_explicit_independent_outcomes_measure_confidence_calibration(self):
+        from marrow.memory import semantic
+        from marrow.research import beliefs
+
+        with support.isolated_store():
+            state = support.make_state()
+            fact_ids = [
+                beliefs.assert_(support.make_claim(f"Claim {index}."), f"claim-source-{index}", confidence)
+                for index, confidence in enumerate((0.9, 0.8, 0.4), 1)
+            ]
+            for fact_id, outcome, source in zip(
+                fact_ids, (True, False, True), ("review-a", "review-b", "review-c")
+            ):
+                beliefs.resolve(fact_id, outcome, source, state)
+
+            report = beliefs.calibration()
+            self.assertEqual(report["count"], 3)
+            self.assertAlmostEqual(report["brier_score"], (0.01 + 0.64 + 0.36) / 3)
+            self.assertAlmostEqual(report["expected_calibration_error"], (0.35 * 2 + 0.6) / 3)
+            self.assertEqual(semantic.get(fact_ids[0])["confidence"], 0.9)
+
+    def test_resolution_requires_independent_source_and_is_append_only_per_fact(self):
+        from marrow.research import beliefs
+
+        with support.isolated_store():
+            state = support.make_state()
+            fact_id = beliefs.assert_(support.make_claim("Claim."), "claim-source", 0.7)
+            with self.assertRaisesRegex(ValueError, "independent"):
+                beliefs.resolve(fact_id, True, "claim-source", state)
+            beliefs.resolve(fact_id, False, "review-source", state)
+            with self.assertRaisesRegex(ValueError, "already has"):
+                beliefs.resolve(fact_id, True, "second-review", state)
+
+    def test_calibration_resolution_is_checkpointed_and_undoable(self):
+        from marrow.hands import rollback
+        from marrow.research import beliefs
+
+        with support.isolated_store():
+            state = support.make_state()
+            fact_id = beliefs.assert_(support.make_claim("Claim."), "claim-source", 0.7)
+            resolution = beliefs.resolve(fact_id, True, "review-source", state)
+            self.assertEqual(beliefs.calibration()["count"], 1)
+            rollback.undo(resolution["checkpoint_id"])
+            self.assertEqual(beliefs.calibration()["count"], 0)
+
+    def test_calibration_write_failure_rolls_back_checkpoint_and_staging_residue(self):
+        from unittest import mock
+        from marrow.hands import checkpoint
+        from marrow.research import beliefs
+
+        with support.isolated_store():
+            state = support.make_state()
+            fact_id = beliefs.assert_(support.make_claim("Claim."), "claim-source", 0.7)
+            staging = beliefs._resolution_path().with_name("belief_resolutions.json.tmp")
+
+            def leave_staging_then_fail(rows):
+                staging.parent.mkdir(parents=True, exist_ok=True)
+                staging.write_text('{"partial": true}', encoding="utf-8")
+                raise OSError("disk full")
+
+            with mock.patch.object(beliefs, "_save_resolutions", side_effect=leave_staging_then_fail):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    beliefs.resolve(fact_id, True, "review-source", state)
+            self.assertEqual(beliefs.calibration()["count"], 0)
+            self.assertEqual(checkpoint.list(), [])
+            self.assertFalse(beliefs._resolution_path().with_name(
+                "belief_resolutions.json.tmp").exists())
+
     def test_belief_without_a_source_is_invalid(self):
         from marrow.research.beliefs import assert_
         from marrow.memory import semantic

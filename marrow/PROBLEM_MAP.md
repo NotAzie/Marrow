@@ -13,7 +13,7 @@ there is executable behavior; it does not imply the wider capability is solved.
 | P2 behavioral learning | Per-operation measured success statistics bias seeded action choice; two independently accepted structurally matching tasks induce parameterized routines | Learning remains exact and externally demonstrated; routines are not optimized, generalized, or autonomously selected | P0, P1, persistent skill representation | Overfitting to narrow tests; metric gaming |
 | P3 generative world model | Exact-key transitions compose into bounded multi-step branches only when recorded successor states connect | No abstraction, generalization, causal interventions, or counterfactuals beyond observed transition support | P1 and reliable observations | False certainty for unseen states |
 | P4 hypothesis generation | Bounded exact-action hypotheses compare outcome distributions across before-state feature values, with source episodes and a discriminating observation | No causal or generalized explanation, no free-form abductive model, and no autonomous experiment-selection loop | P3, P5, sourced observations | Spurious associations, confounding, selection bias |
-| P5 epistemology | Provenance, exact-target contradiction lookup, targeted counterevidence search for weak sourced beliefs, and chronological Brier/ECE diagnostics for exact-key transition forecasts | Semantic-belief confidence is still uncalibrated; contradiction screening and source coverage remain narrow | P0, P4, reliable source access | Confirmation bias, lexical false positives/negatives, small-sample calibration noise, and source laundering |
+| P5 epistemology | Provenance, exact-target contradiction lookup, targeted counterevidence search, chronological transition diagnostics, and sourced binary belief resolutions with Brier/ECE reports | Resolutions are external and unauthenticated; no confidence revision or broad counterevidence coverage | P0, P4, reliable source access | Confirmation bias, biased resolution samples, lexical false positives/negatives, small-sample calibration noise, and source laundering |
 | P6 conceptual memory | Append-only episodes, sourced facts, deduplication/consolidation | No tested abstraction formation, revision, or concept drift control | P5 and persistence | Provenance loss; false merges |
 | P7 self-model | Operation/prediction statistics and persistent narrative | No predictive model of own capacities, uncertainty, or failure conditions | P2, P3, P6 | Self-description outruns evidence |
 | P8 adaptive drives | Fixed drive vector and homeostatic rules | Values and weights do not adapt from sustained outcomes | P2, P5, P7 | Drive collapse or metric exploitation |
@@ -57,10 +57,17 @@ rolls back its own tick and remains retryable. This is external linear project
 execution, not autonomous project generation, dependency reasoning,
 re-planning, or objective-value evaluation.
 
+P5 now also has an explicit resolution path: a caller records one binary
+assessment per sourced fact using a distinct source id, under a checkpoint.
+Reports include Brier score and five-bin expected calibration error while
+leaving the original confidence untouched. This measures agreement with the
+provided outcomes only; evaluator identity, outcome truth, and sample-selection
+bias are not established.
+
 Absent or not demonstrated: broadly meaningful task acceptance; generalized
 world simulation beyond connected observed transitions; generalized procedural
 learning; causal interventions; free-form abductive hypotheses; calibrated
-semantic-belief confidence; concept learning; adaptive values; autonomous
+automatic semantic-belief confidence updates; concept learning; adaptive values; autonomous
 long-horizon planning; social models; safe autonomous code improvement.
 No implementation evidence establishes subjective emotion, consciousness, or
 sentience.

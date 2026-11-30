@@ -862,3 +862,25 @@ task, whole-life, capability, and conformance tests pass 45 tests; full-suite
 verification passes all 382 tests in 791.481 seconds with the project venv.
 Generated `CAPABILITIES.md` and `STATE.md` from their code-backed renderers;
 compileall and `git diff --check` pass.
+
+## 2026-11-30 — Source-grounded semantic confidence calibration
+
+Added explicit belief-resolution records: each semantic fact can receive one
+binary assessment from a distinct source, and only after a checkpoint of the
+data and sandbox roots. The fact and its original confidence remain unchanged.
+The calibration report computes mean Brier score and fixed five-bin ECE from
+these sourced outcomes and returns the resolution provenance. Tests cover the
+expected scores, duplicate prevention, distinct-source enforcement, checkpoint
+undo, and zero-residue rollback when the atomic store write fails. The first
+acceptance test failed because `resolve` did not exist; the first conformance
+run then caught that the exact-public-signature table needed the newly
+contracted methods listed. A rollback injection exposed that checkpoint
+snapshots intentionally omit `.tmp` files, so calibration now explicitly
+removes its staging path before undo. The failure test creates real staged
+residue and proves cleanup. Updated the capability assertion for the now
+Emerging bounded diagnostic. Focused belief, capability, conformance, and
+lifecycle tests pass 41 tests. The initial restricted full run exposed the
+stale expectation and could not reach live arXiv DNS or bind the local HTTP
+fixture; rerunning with network/loopback access passes all 386 tests in
+1,274.275 seconds. This diagnoses agreement with supplied outcomes, not truth
+or evaluator reliability. `compileall` and `git diff --check` pass.

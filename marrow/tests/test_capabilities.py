@@ -80,7 +80,13 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertIn("Brier", entries["Predictive calibration"]["evidence"])
         self.assertIn("does not calibrate semantic-belief confidence",
                       entries["Predictive calibration"]["limit"])
-        self.assertEqual(entries["Confidence calibration"]["status"], "Absent")
+        self.assertEqual(entries["Confidence calibration"]["status"], "Emerging")
+        self.assertIn("unauthenticated", entries["Confidence calibration"]["limit"])
+        self.assertIn("do not revise future", entries["Confidence calibration"]["limit"])
+        self.assertIn("no internal confidence estimator",
+                      entries["Uncertainty estimation"]["limit"])
+        self.assertIn("independently sourced outcomes",
+                      entries["Uncertainty estimation"]["evidence"])
 
     def test_counterevidence_seeking_is_limited_and_source_linked(self):
         from marrow.self.capabilities import scorecard

@@ -862,3 +862,25 @@ the deduplication check. **Prevention:** serialize each row from the validated
 source JSON fields and inspect its explicit metadata element. Task, whole-life,
 capability, and conformance tests pass; the complete suite passes all 382 tests
 in 791.481 seconds.
+
+## 2026-11-30 — Belief calibration entry points missing from implementation
+
+**Expected acceptance-test red:** The first resolution test raised
+`AttributeError` because `research.beliefs.resolve` did not exist. **Cause:**
+the store retained only asserted facts and had no outcome-recording path.
+**Prevention:** added checkpointed, source-distinct binary resolutions and
+fixed-bin Brier/ECE diagnostics without rewriting beliefs. The first
+conformance rerun then rejected the two newly public functions because the
+signature table still expected only `assert_` and `contradict`; the API table
+now lists the contracted signatures. A failure-injection test then left an
+actual `.tmp` file after a mocked write error. Checkpoint rollback intentionally
+ignores staging files, so `resolve` now removes its staging path explicitly
+before rollback; the test proves no temp residue and no checkpoint remains.
+The capability scorecard test initially still expected calibration to be
+Absent; updated it to Emerging and checks the external-source limits.
+
+The first complete-suite run then failed only on that stale capability
+expectation; it also reported two environment errors because sandbox policy
+blocked arXiv DNS and local HTTP binding. With network and loopback enabled,
+the corrected full suite passes all 386 tests in 1,274.275 seconds. Focused
+belief, capability, conformance, and lifecycle tests pass 41 tests.
