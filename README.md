@@ -48,8 +48,9 @@ documentation is written with `--docs [PATH]`.
 ## Supplying an acceptance-tested task
 
 The inbox accepts ordinary messages and optional JSON task envelopes. A task
-must include an objective, a sandbox action sequence, and acceptance
-predicates that independently cover at least one of those actions. For
+must include an objective, either an explicit sandbox action sequence or a
+reference to an existing learned procedure with bindings, and acceptance
+predicates that independently cover every expanded action. For
 example, put the following message record in `$MARROW_DATA/inbox.json`:
 
 ```json
@@ -67,6 +68,37 @@ and rollback path. A task is accepted only when all its actions succeed and its
 supplied predicates pass. This verifies the stated acceptance contract; it
 does not establish that the objective is worthwhile or that claims in it are
 true. Ordinary autonomous goals still use their narrower operation checks.
+
+After two distinct accepted task examples share the same action and argument
+structure, MARROW stores a parameterized procedure in
+`$MARROW_DATA/self_model.json`. The model description lists its `proc-…` id.
+A later task can invoke it with typed bindings and must provide new acceptance
+predicates for every expanded step; it follows the same checkpoint and
+verification path as explicit steps. The learner only generalizes scalar
+argument values within an otherwise identical sequence. It does not infer
+semantic preconditions, optimize the routine, or decide when to use it. Invoke
+one by replacing the explicit `steps` field with its id and a binding for each
+listed slot:
+
+```json
+{
+  "marrow_task": 1,
+  "id": "note-3",
+  "objective": "Write a new note using the learned routine",
+  "procedure_id": "proc-0123456789abcdef",
+  "bindings": {
+    "step_1_args_path": "three.txt",
+    "step_1_args_text": "third note"
+  },
+  "acceptance": [{
+    "kind": "file_content",
+    "name": "third note matches",
+    "op": "write",
+    "path": "three.txt",
+    "expected": "third note"
+  }]
+}
+```
 
 ## Verify
 

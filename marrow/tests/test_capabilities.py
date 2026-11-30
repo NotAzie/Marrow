@@ -64,6 +64,14 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertIn("verified task success", entry["evidence"])
         self.assertIn("fixed action catalog", entry["limit"])
 
+    def test_procedural_learning_claim_matches_parameterized_task_reuse(self):
+        from marrow.self.capabilities import scorecard
+
+        entry = next(row for row in scorecard() if row["name"] == "Procedural learning")
+        self.assertEqual(entry["status"], "Emerging")
+        self.assertIn("parameterized action-sequence", entry["evidence"])
+        self.assertIn("does not optimize steps", entry["limit"])
+
     def test_predictive_calibration_is_separate_from_belief_confidence(self):
         from marrow.self.capabilities import scorecard
 

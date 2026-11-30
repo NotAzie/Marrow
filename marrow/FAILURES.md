@@ -823,3 +823,30 @@ computed and logged `affect`, while the goal action selector never read it.
 ranked actions and pass them through the seeded RNG. The weights cannot bypass
 the verified-success ranking or exploration floor. Targeted affect and
 competence-selection tests pass; full suite verification is pending.
+
+## 2026-11-30 — No reusable procedure could be formed or invoked
+
+**Expected acceptance-test red:** The initial learner test failed because the
+self-model had no `procedures` record. The end-to-end procedure invocation could
+not resolve any `procedure_id`. **Cause:** successful external tasks were logged
+only as outcomes; their action sequences were not consolidated into procedural
+memory. **Prevention:** persist bounded accepted examples, induce typed scalar
+slots only after two distinct same-structure examples, and resolve invocations
+before normal task validation. Unknown references, incomplete or extra slot
+bindings, and type mismatches are rejected. Focused tests pass 116 tests; the full suite passes 378 tests in 914.053
+seconds.
+
+
+## 2026-11-30 — Ordinary JSON metadata misread as a procedure call
+
+**Expected acceptance-test red:** A plain JSON inbox message with a
+`procedure_id` key was rejected as an invalid procedure request. **Cause:** the
+resolver inspected that field before checking the task discriminator.
+**Prevention:** procedure expansion now requires the explicit `marrow_task`
+marker; unrelated JSON continues through the ordinary observation path. The
+regression test passes; a refreshed full suite is pending.
+
+
+**Resolution verification:** The discriminator fix passes 117 focused
+self-model, task, tick, conformance, and capability tests; the complete suite
+passes all 379 tests in 769.223 seconds.

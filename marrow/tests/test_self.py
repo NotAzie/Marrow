@@ -74,6 +74,56 @@ class TestModel(unittest.TestCase):
             self.assertIn("write", model.describe())
             self.assertIn("goal-curiosity", model.describe())
 
+    def test_procedure_is_learned_from_two_accepted_structurally_matching_tasks(self):
+        from marrow.self import model
+
+        def accepted_task(task_id, source_id, path, text):
+            return {
+                "id": task_id,
+                "source_id": source_id,
+                "objective": "Write a note",
+                "accepted": True,
+                "steps": [{"op": "write", "args": {"path": path, "text": text}}],
+            }
+
+        with support.isolated_store():
+            first = model.update({
+                "kind": "tick", "episode": "ep-1",
+                "external_task": accepted_task("write-one", "in-1", "one.txt", "first"),
+            })
+            self.assertEqual(first["procedures"], [])
+            second = model.update({
+                "kind": "tick", "episode": "ep-2",
+                "external_task": accepted_task("write-two", "in-2", "two.txt", "second"),
+            })
+            procedures = model.procedures()
+            self.assertEqual(len(procedures), 1)
+            procedure = procedures[0]
+            self.assertEqual(procedure["examples"], 2)
+            self.assertEqual(set(procedure["slots"]), {"step_1_args_path", "step_1_args_text"})
+            self.assertEqual({item["source_id"] for item in procedure["sources"]}, {"in-1", "in-2"})
+            self.assertEqual(second["procedures"], procedures)
+            self.assertIn(procedure["id"], model.describe())
+            procedures[0]["template"].clear()
+            self.assertEqual(len(model.procedures()[0]["template"]), 1)
+
+    def test_rejected_task_examples_never_induce_procedures(self):
+        from marrow.self import model
+
+        with support.isolated_store():
+            for index, accepted in enumerate((True, False), 1):
+                model.update({
+                    "kind": "tick", "episode": f"ep-{index}",
+                    "external_task": {
+                        "id": f"task-{index}", "source_id": f"in-{index}",
+                        "accepted": accepted,
+                        "steps": [{"op": "write", "args": {
+                            "path": f"note-{index}.txt", "text": f"value-{index}",
+                        }}],
+                    },
+                })
+            self.assertEqual(model.procedures(), [])
+
     def test_prediction_match_without_task_criterion_does_not_count_as_learning(self):
         from marrow.self import model
 

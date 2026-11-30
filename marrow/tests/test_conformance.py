@@ -103,7 +103,7 @@ SIGNATURES = {
     "body/budget.py": {"spend": ("n",), "remaining": (), "replenish": ()},
     "body/lifecycle.py": {"advance": ("state",), "rest": ("state",)},
     "body/health.py": {"sample": (), "degraded": ()},
-    "self/model.py": {"update": ("observation",), "describe": ()},
+    "self/model.py": {"update": ("observation",), "describe": (), "procedures": ()},
     "self/narrative.py": {"append": ("event",), "read_recent": ()},
     "self/journal.py": {"write": ("entry",)},
     "self/docs.py": {"render": ("state",)},
