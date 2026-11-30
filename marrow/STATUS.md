@@ -27,6 +27,16 @@ generalize or simulate multi-step futures.
 | comms | `report` | DONE | `test_comms` |
 | entry | `config.py`, `main.py` | DONE | `test_entry` |
 
+## Project objective status
+
+The attached P0–P15 objective is not complete. The read-only Phase 1 audit is
+recorded in `PROBLEM_MAP.md`. P0 is the active capability-level priority:
+local operation predicates are implemented, but meaningful externally
+grounded task acceptance is not. The 37-module “DONE” table above means their
+current contracts/tests are implemented; it does not mean the larger P0–P15
+capabilities are solved. No implementation change was made as part of this
+audit step.
+
 Latest verification:
 
 - [x] Full suite after separating verified task progress from effect-prediction accuracy: 334 tests pass in 991.844 seconds; compileall and `git diff --check` pass.
