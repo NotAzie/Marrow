@@ -1,5 +1,7 @@
 # MARROW
 
+[![MARROW CI](https://github.com/NotAzie/Marrow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NotAzie/Marrow/actions/workflows/ci.yml)
+
 MARROW is a persistent, local-first autonomous cognitive system. It tracks
 internal drives, generates goals, acts in a path-confined workspace, records
 outcomes, and can rest and resume from saved state. Its design treats autonomy,
