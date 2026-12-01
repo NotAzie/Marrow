@@ -27,6 +27,13 @@ _EMPTY = {
     "last_prediction_error_tick": None,
     "prediction_error_ticks": [],
     "goal_ledger": {"goals": {}, "counts": {}},
+    "adaptive_values": {
+        "curiosity": 1.0,
+        "competence": 1.0,
+        "safety": 1.0,
+    },
+    "drive_conflict": None,
+    "identity_snapshots": [],
 }
 
 
@@ -38,6 +45,7 @@ def update(observation):
     kind = observation["kind"]
 
     _learn_outcomes(model, observation.get("outcomes", []), observation.get("tick", 0))
+    _learn_values(model, observation.get("outcomes", []))
     _learn_procedure(model, observation.get("external_task"), _provenance(observation))
     _learn_research(model, observation.get("research"))
     visits = observation.get("goal_last_selected")
@@ -46,6 +54,9 @@ def update(observation):
     ledger = observation.get("goal_ledger")
     if isinstance(ledger, dict):
         model["goal_ledger"] = ledger
+    conflict = observation.get("drive_conflict")
+    if isinstance(conflict, dict):
+        model["drive_conflict"] = conflict
 
     model["observations"] += 1
     model["kinds"][kind] = model["kinds"].get(kind, 0) + 1
@@ -103,7 +114,7 @@ def describe():
 
 # Contract signature: procedures() -> list[dict]
 def procedures():
-    """Return detached parameterized routines induced from accepted tasks."""
+    """Return detached routines induced from independently goal-verified tasks."""
     model = _load()
     rows = model.get("procedures", [])
     if not isinstance(rows, list):
@@ -114,10 +125,190 @@ def procedures():
                   and isinstance(row.get("slots"), dict)])
 
 
+# Contract signature: capabilities() -> report
+def capabilities():
+    """Summarize observed capability bounds and prediction uncertainty."""
+    model = _load()
+    skills = model.get("skills", {})
+    rows = []
+    for name in sorted(skills):
+        skill = skills[name]
+        if not isinstance(skill, dict):
+            continue
+        task_attempts = skill.get("task_attempts", 0)
+        task_successes = skill.get("task_successes", 0)
+        rate = (
+            task_successes / task_attempts
+            if isinstance(task_attempts, int)
+            and not isinstance(task_attempts, bool)
+            and task_attempts > 0
+            and isinstance(task_successes, int)
+            and not isinstance(task_successes, bool)
+            else None
+        )
+        rows.append({
+            "operation": name,
+            "prediction_accuracy": skill.get("accuracy", 0.0),
+            "task_attempts": task_attempts,
+            "task_success_rate": rate,
+            "status": (
+                "measured" if rate is not None and task_attempts >= 2
+                else "insufficient_data"
+            ),
+        })
+    return {
+        "status": "measured" if rows else "insufficient_data",
+        "observations": model.get("observations", 0),
+        "capabilities": rows,
+        "limitations": [
+            "Task success is measured only for operations with independent criteria.",
+            "No broad transfer or unseen-domain competence is inferred.",
+        ],
+    }
+
+
+# Contract signature: identity_report() -> report
+def identity_report():
+    """Compare persisted identity claims and commitments without declaring consistency fact."""
+    model = _load()
+    ledger = model.get("goal_ledger", {})
+    ledger_goals = ledger.get("goals", {}) if isinstance(ledger, dict) else {}
+    active = sorted(
+        goal_id
+        for goal_id, row in ledger_goals.items()
+        if isinstance(row, dict) and row.get("status") == "active"
+    )
+    recent = model.get("last", {}).get("tick", {}) if isinstance(model.get("last"), dict) else {}
+    goal = recent.get("goal") if isinstance(recent, dict) else None
+    contradictions = []
+    if isinstance(goal, str) and goal not in active and active:
+        contradictions.append({
+            "kind": "selected_goal_not_active",
+            "goal": goal,
+        })
+    return {
+        "status": "consistent" if not contradictions else "review_required",
+        "observations": model.get("observations", 0),
+        "active_goals": active,
+        "selected_goal": goal,
+        "contradictions": contradictions,
+        "limitations": [
+            "No long-horizon autobiographical identity test establishes coherence.",
+            "A narrative consistency check does not verify truth or subjective continuity.",
+        ],
+    }
+
+
+# Contract signature: identity_snapshot(label="manual") -> snapshot
+def identity_snapshot(label="manual"):
+    """Persist a detached commitment and capability digest."""
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError("identity snapshot label must be a non-empty string")
+    model = _load()
+    ledger = model.get("goal_ledger", {})
+    ledger_goals = ledger.get("goals", {}) if isinstance(ledger, dict) else {}
+    active_goals = sorted(
+        goal_id
+        for goal_id, row in ledger_goals.items()
+        if isinstance(row, dict) and row.get("status") == "active"
+    )
+    procedures = sorted(
+        row["id"]
+        for row in model.get("procedures", [])
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    )
+    skills = sorted(
+        name
+        for name in model.get("skills", {})
+        if isinstance(name, str)
+    )
+    values = model.get("adaptive_values", {})
+    values = dict(sorted(values.items())) if isinstance(values, dict) else {}
+    commitment = {
+        "active_goals": active_goals,
+        "adaptive_values": values,
+        "procedures": procedures,
+        "skill_domains": skills,
+        "updated_tick": model.get("updated"),
+    }
+    digest = hashlib.sha256(
+        json.dumps(
+            commitment,
+            sort_keys=True,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    snapshot = {
+        "label": label.strip(),
+        "observations": model.get("observations", 0),
+        "commitment": commitment,
+        "digest": digest,
+    }
+    snapshots = model.get("identity_snapshots")
+    if not isinstance(snapshots, list):
+        snapshots = []
+    snapshots.append(snapshot)
+    model["identity_snapshots"] = snapshots[-20:]
+    _save(model)
+    return _copy(snapshot)
+
+
+# Contract signature: identity_audit() -> report
+def identity_audit():
+    """Compare persisted identity snapshots for detectable commitment drift."""
+    model = _load()
+    snapshots = model.get("identity_snapshots")
+    if not isinstance(snapshots, list):
+        snapshots = []
+    if len(snapshots) < 2:
+        return {
+            "status": "insufficient_data",
+            "snapshots": len(snapshots),
+            "drifts": [],
+            "limitations": [
+                "No identity continuity or subjective continuity is established.",
+                "One snapshot cannot distinguish stable identity from slow drift.",
+            ],
+        }
+
+    drifts = []
+    for previous, current in zip(snapshots, snapshots[1:]):
+        before = previous.get("commitment")
+        after = current.get("commitment")
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            drifts.append({"kind": "malformed_snapshot", "labels": [previous, current]})
+            continue
+        for field in ("active_goals", "adaptive_values", "procedures", "skill_domains"):
+            if before.get(field) != after.get(field):
+                drifts.append({
+                    "kind": "commitment_drift",
+                    "field": field,
+                    "before": previous.get("label"),
+                    "after": current.get("label"),
+                })
+    return {
+        "status": "drift_detected" if drifts else "no_detected_drift",
+        "snapshots": len(snapshots),
+        "drifts": drifts,
+        "first_digest": snapshots[0].get("digest"),
+        "latest_digest": snapshots[-1].get("digest"),
+        "limitations": [
+            "Detected drift is an operational commitment comparison.",
+            "No autobiographical identity, narrative truth, or subjective continuity is established.",
+        ],
+    }
+
+
 # Contract signature: _learn_procedure(model, task, episode) -> None
 def _learn_procedure(model, task, episode):
-    """Induce only variable action templates repeated in distinct accepted episodes."""
-    if not isinstance(task, dict) or task.get("accepted") is not True:
+    """Induce routines only from verified, catalog-authorized tick records."""
+    if (
+        not isinstance(task, dict)
+        or task.get("goal_verified") is not True
+        or task.get("evaluation_authority") != "curated_catalog"
+    ):
         return
     source_id = task.get("source_id")
     steps = task.get("steps")
@@ -154,7 +345,26 @@ def _learn_procedure(model, task, episode):
     examples.append({"source_id": source_id, "episode": episode, "steps": detached_steps})
     del examples[:-20]
     del groups[:-64]
-    model["procedures"] = _induce_procedures(groups)
+    previous_procedures = {
+        row["id"]: row
+        for row in model.get("procedures", [])
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+    procedures = _induce_procedures(groups)
+    for procedure in procedures:
+        previous = previous_procedures.get(procedure["id"])
+        if isinstance(previous, dict):
+            procedure["verified_uses"] = previous.get("verified_uses", 0)
+            procedure["verified_successes"] = previous.get("verified_successes", 0)
+    procedure_id = task.get("procedure_id")
+    if isinstance(procedure_id, str):
+        for procedure in procedures:
+            if procedure.get("id") == procedure_id:
+                procedure["verified_uses"] = procedure.get("verified_uses", 0) + 1
+                if task.get("goal_verified") is True:
+                    procedure["verified_successes"] = procedure.get("verified_successes", 0) + 1
+                break
+    model["procedures"] = procedures
 
 
 # Contract signature: _value_shape(value) -> shape
@@ -199,6 +409,8 @@ def _induce_procedures(groups):
             "template": template,
             "slots": slots,
             "examples": len(examples),
+            "verified_uses": 0,
+            "verified_successes": 0,
             "sources": [{"source_id": item["source_id"], "episode": item["episode"]}
                         for item in examples],
         })
@@ -387,6 +599,20 @@ def _learn_outcomes(model, outcomes, tick=0):
             error_ticks = model["prediction_error_ticks"]
             error_ticks.append(tick)
             model["prediction_error_ticks"] = error_ticks[-10:]
+
+
+def _learn_values(model, outcomes):
+    """Bounded, experience-gated revision of the adaptive value weights."""
+    from marrow.core import drives
+
+    weights = model.get("adaptive_values")
+    if not isinstance(weights, dict):
+        weights = {
+            "curiosity": 1.0,
+            "competence": 1.0,
+            "safety": 1.0,
+        }
+    model["adaptive_values"] = drives.revise(weights, outcomes)
 
 
 def _learn_research(model, report):

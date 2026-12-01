@@ -61,6 +61,49 @@ class TestExtract(unittest.TestCase):
 
 
 class TestBeliefs(unittest.TestCase):
+    def test_fact_revision_uses_stored_independent_resolution_ledger(self):
+        from marrow.research import beliefs
+        from marrow.tests import support
+
+        with support.isolated_store():
+            fact_id = beliefs.assert_(support.make_claim("Claim."), "source-a", 0.8)
+            beliefs.resolve(
+                fact_id,
+                True,
+                "review-a",
+                support.make_state(),
+            )
+            report = beliefs.revision_for_fact(fact_id)
+
+        self.assertEqual(report["fact_id"], fact_id)
+        self.assertEqual(report["resolution_sources"], ["review-a"])
+        self.assertEqual(report["positives"], 1)
+        self.assertEqual(report["negatives"], 0)
+        self.assertGreater(report["posterior_mean"], report["original_confidence"])
+
+    def test_beta_revision_is_measureable_and_never_mutates_inputs(self):
+        from marrow.research import beliefs
+
+        report = beliefs.revision(0.8, [True, True, False], prior_weight=2.0)
+
+        self.assertEqual(report["status"], "measured")
+        self.assertEqual(report["positives"], 2)
+        self.assertEqual(report["negatives"], 1)
+        self.assertEqual(report["posterior_alpha"], 3.6)
+        self.assertEqual(report["posterior_beta"], 1.4)
+        self.assertAlmostEqual(report["posterior_mean"], 3.6 / 5.0)
+        self.assertIn("does not establish evaluator truth", report["limit"])
+
+    def test_beta_revision_requires_independent_binary_outcomes(self):
+        from marrow.research import beliefs
+
+        with self.assertRaisesRegex(ValueError, "outcomes"):
+            beliefs.revision(0.5, "not-a-list")
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            beliefs.revision(0.5, [True, 1])
+        report = beliefs.revision(0.5, [])
+        self.assertEqual(report["status"], "insufficient_data")
+
     def test_explicit_independent_outcomes_measure_confidence_calibration(self):
         from marrow.memory import semantic
         from marrow.research import beliefs
@@ -186,6 +229,69 @@ class TestBeliefs(unittest.TestCase):
                         assert_(bad, support.SOURCE_ARXIV, 0.5)
                     with self.assertRaises(ValueError):
                         contradict(bad)
+
+
+class TestSocial(unittest.TestCase):
+    def test_social_model_preserves_attribution_limits(self):
+        from marrow.research import social
+        from marrow.tests import support
+
+        with support.isolated_store():
+            report = social.observe(
+                "sender-a",
+                {"type": "goal_claim", "text": "needs the report"},
+                evidence_id="ep-1",
+            )
+            report = social.attribute_goal(
+                "sender-a",
+                {"kind": "file_content", "path": "report.txt"},
+                evidence_id="ep-1",
+            )
+
+            self.assertEqual(report["observations"], 1)
+            self.assertEqual(report["attributed_goals"], 1)
+            self.assertIn("internal state", report["limit"])
+            trust = social.assess_trust(
+                "sender-a",
+                [
+                    {"matched": True, "evidence_id": "claim-1"},
+                    {"matched": False, "evidence_id": "claim-2"},
+                    {"matched": True, "evidence_id": "claim-3"},
+                ],
+            )
+
+        self.assertEqual(trust["trust"]["status"], "measured")
+        self.assertEqual(trust["trust"]["support"], 3)
+        self.assertEqual(trust["trust"]["match_rate"], 0.666667)
+        self.assertEqual(
+            trust["trust"]["evidence_ids"], ["claim-1", "claim-2", "claim-3"],
+        )
+
+    def test_trust_outcomes_require_distinct_source_labels(self):
+        from marrow.research import social
+        from marrow.tests import support
+
+        with support.isolated_store():
+            with self.assertRaisesRegex(ValueError, "evidence_id"):
+                social.assess_trust("sender-a", [{"matched": True}])
+            with self.assertRaisesRegex(ValueError, "unique"):
+                social.assess_trust(
+                    "sender-a",
+                    [
+                        {"matched": True, "evidence_id": "claim-1"},
+                        {"matched": False, "evidence_id": " claim-1 "},
+                    ],
+                )
+
+    def test_unknown_sender_is_explicitly_unknown(self):
+        from marrow.research import social
+        from marrow.tests import support
+
+        with support.isolated_store():
+            report = social.describe("unknown-sender")
+
+        self.assertEqual(report["status"], "unknown")
+        self.assertEqual(report["observations"], 0)
 
 
 class TestExplore(unittest.TestCase):

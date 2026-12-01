@@ -1,7 +1,7 @@
 # MANIFEST
 
 ROOT: `./marrow`
-Status: 38 package modules are implemented against contracts; current behavior
+Status: Package modules are implemented against contracts; current behavior
 and soak results are in `STATUS.md` and `BEHAVIOR.md`. See `BUILD_LOG.md`,
 `DECISIONS.md`, and `FAILURES.md` beside this file.
 
@@ -22,6 +22,7 @@ marrow/
 ├── BEHAVIOR.md          seeded before/after behavior measurements
 ├── PROBLEM_MAP.md       audited P0–P15 gaps, dependencies, and regression risks
 ├── RESEARCH_ROADMAP.md  state-of-the-art survey and MARROW-specific hypotheses for P0–P15
+├── INTEGRATION_MAP.md  capability decomposition, reusable implementations, composition seams, and coverage estimates for P0–P15
 ├── __init__.py
 ├── config.py            settings
 ├── main.py              main
@@ -40,12 +41,18 @@ marrow/
 │   └── index.py          build, lookup
 ├── cognition/
 │   ├── __init__.py
+│   ├── evaluator_catalog.py resolve code-versioned task goals
 │   ├── goals.py          generate, score, queue
 │   ├── plan.py           expand, dry_run
 │   ├── verify.py         Verdict(pass, reason), check
 │   ├── critic.py         review
 │   ├── world_model.py    capture, observe, predict, simulate, rollout, calibrate, hypothesize, evaluate_hypothesis
-│   └── tasks.py          parse/queue external contracts, project milestones, and learned procedures
+│   └── tasks.py          parse/queue typed file-state goals, milestones, and learned procedures
+├── environments/
+│   ├── __init__.py
+│   ├── scienceworld.py   optional adapter and opt-in episodic/world-model bridge
+│   ├── benchmark.py      random-control benchmark and paired comparisons
+│   └── scienceworld_pilot.py  exploratory benchmark-only heuristic baseline
 ├── senses/
 │   ├── __init__.py
 │   ├── fs.py             list, read, stat
@@ -82,7 +89,8 @@ marrow/
 ├── contracts/            one .md per module, same relative path
 │   ├── core/{state,drives,rng,tick,clock}.md
 │   ├── memory/{episodic,semantic,consolidate,index}.md
-│   ├── cognition/{goals,plan,verify,critic,world_model,tasks}.md
+│   ├── cognition/{goals,plan,verify,evaluator_catalog,critic,world_model,tasks}.md
+│   ├── environments/{scienceworld,benchmark,scienceworld_pilot}.md
 │   ├── senses/{fs,web,papers,user}.md
 │   ├── hands/{exec,sandbox,checkpoint,rollback}.md
 │   ├── body/{watchdog,budget,lifecycle,health}.md
@@ -95,9 +103,12 @@ marrow/
     ├── support.py        fixtures, skip marker, reference values
     ├── test_conformance.py   signatures, contracts, stdlib-only, rng funnel
     ├── test_core.py      State, drives, Rng, tick, clock
+    ├── test_evaluator_catalog.py code-versioned task-evaluation goals
     ├── test_memory.py    episodic, semantic, consolidate, index
     ├── test_cognition.py goals, plan, verify, critic
     ├── test_world_model.py empirical sandbox transitions and simulation
+    ├── test_scienceworld.py optional adapter and baseline evaluation
+    ├── test_scienceworld_pilot.py benchmark-only heuristic checks
     ├── test_senses.py    fs, web, papers, user
     ├── test_hands.py     exec, sandbox, checkpoint, rollback
     ├── test_body.py      watchdog, budget, health
@@ -137,8 +148,8 @@ except `core/tick.py`, which orchestrates everything and is last.
 | 5 | `cognition/goals.py` (state, drives, rng), `cognition/plan.py`, `cognition/verify.py` (independent), `cognition/tasks.py` (verify, sandbox, self-model procedure registry) | layers 0–4 |
 | 6 | `cognition/critic.py` | plan trace, verify verdict |
 | 7 | `hands/exec.py` (sandbox, checkpoint, rollback), `senses/fs.py` (sandbox), `senses/web.py`, `senses/papers.py`, `senses/user.py` | layers 0–6 |
-| 8 | `research/extract.py` (pypdf, papers), `research/beliefs.py` (semantic, checkpoint, rollback), `research/explore.py` (papers, beliefs, episodic), `cognition/world_model.py` (sandbox, episodic, semantic, budget) | layers 2–7 |
-| 9 | `self/narrative.py`, `self/journal.py`, `self/capabilities.py`, `self/docs.py` | layers 1–8 |
+| 8 | `research/extract.py` (pypdf, papers), `research/beliefs.py` (semantic, checkpoint, rollback), `research/explore.py` (papers, beliefs, episodic), `research/social.py` (stdlib-only evidence store), `cognition/world_model.py` (sandbox, episodic, semantic, budget), `environments/benchmark.py` (seeded weak-control benchmark), `environments/scienceworld_pilot.py` (optional heuristic benchmark; adapter and core RNG) | layers 2–7 |
+| 9 | `self/narrative.py`, `self/journal.py`, `self/capabilities.py`, `self/docs.py`, `self/improvement.py` (proposal-only stdlib store) | layers 1–8 |
 | 10 | `comms/report.py` (state, read-only) | layers 1–9 |
 | 11 | `core/tick.py` | all of the above |
 | 12 | `body/lifecycle.py` | tick, checkpoint, budget, consolidation, self record |
@@ -158,13 +169,15 @@ Never reordered.
 
 ## Deps
 
-- Python standard library only.
+- Python standard library for the core runtime.
 - `pypdf` — required by `research/extract.py` only. Imported inside `text()`,
-  never at module import time, so every module here imports cleanly without it.
-  Install it in a project-local venv: `python3 -m venv .venv &&
-  .venv/bin/pip install pypdf`, then run the suite with `.venv/bin/python`. The
-  system interpreter is externally managed (PEP 668), so pip will refuse to
-  install there; without pypdf the six `extract` tests are skipped, not failed.
+  never at module import time. Without it, the six `extract` tests are skipped.
+- Optional `scienceworld==1.2.3` — required by `environments/scienceworld.py`
+  and its benchmark-only pilot; imported when an `Episode` is constructed.
+  It runs the Apache-2.0 ScienceWorld simulator in a Java process and needs
+  Java 8 or newer. Install the pinned optional benchmark with
+  `.venv/bin/pip install -r requirements-scienceworld.txt`; its integration
+  tests skip when it is absent.
 - No other third-party packages. No `numpy`, no `requests`: HTTP is stdlib
   (`urllib.request`), randomness is `core/rng.py` over stdlib `random`.
 - Runtime data, not source: memory stores and checkpoints live in
@@ -188,7 +201,7 @@ Never reordered.
 
 ## Implementation status
 
-All 38 package modules have full bodies. Hardening gates cover action and
+All 40 package modules have full bodies. Hardening gates cover action and
 subject variety, seeded replay, loop bounds, goal lifecycle, rest, and watchdog
 recovery. `MARROW_DT_MULTIPLIER` defaults to 1; the accelerated harness sets it
 to 60 and samples all ten gates every 60 work ticks. Current runs and module
@@ -229,8 +242,8 @@ python3 -m unittest discover -s marrow/tests -t .
 
 `tests/test_conformance.py` runs and passes: it pins the signatures above,
 requires every module to have a contract with all six sections, forbids any
-non-stdlib import except `pypdf` inside `research/extract.py`, and keeps
-randomness inside `core/rng.py`.
+non-stdlib import except the lazy `pypdf` and optional ScienceWorld adapters,
+and keeps randomness inside `core/rng.py`.
 
 The tests run against real bodies: state round-trip and rejection of
 non-JSON fields, drive purity and clamping, seeded `Rng` determinism and
@@ -292,6 +305,6 @@ the state alone. The docs and the digest stay pure reads: `render` and `digest`
 write nothing anywhere, and the digest keeps no memory of the previous digest
 because that would mean a write.
 
-`pypdf` is the only non-stdlib dependency and is imported lazily by extraction.
-The venv test run currently reports zero skips. See `STATUS.md` for the latest
-count and any unfinished soak.
+`pypdf` and ScienceWorld are the only optional non-stdlib dependencies and are
+imported lazily by their adapters. The venv test run reports zero skips when
+both are installed. See `STATUS.md` for the latest count and unfinished work.

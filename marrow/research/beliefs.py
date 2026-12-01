@@ -29,6 +29,7 @@ MIN_OVERLAP = 0.6
 # How many held beliefs one contradiction check will look at.
 SEARCH_K = 50
 CALIBRATION_BINS = 5
+DEFAULT_PRIOR_WEIGHT = 2.0
 
 
 def assert_(claim, source, confidence):
@@ -53,6 +54,70 @@ def contradict(claim):
     statement = _statement(claim)
     held = semantic.query(_terms(statement), SEARCH_K)
     return [fact for fact in held if _conflicts(statement, fact["statement"])]
+
+
+# Contract signature: revision(confidence, outcomes, prior_weight=2.0) -> report
+def revision(confidence, outcomes, prior_weight=DEFAULT_PRIOR_WEIGHT):
+    """Return a Beta-Bernoulli posterior for externally sourced binary outcomes."""
+    if (
+        isinstance(confidence, bool)
+        or not isinstance(confidence, (int, float))
+        or not 0.0 <= confidence <= 1.0
+    ):
+        raise ValueError("confidence must be a number between zero and one")
+    if (
+        isinstance(prior_weight, bool)
+        or not isinstance(prior_weight, (int, float))
+        or prior_weight <= 0
+    ):
+        raise ValueError("prior_weight must be a positive number")
+    if not isinstance(outcomes, (list, tuple)):
+        raise ValueError("outcomes must be a list or tuple")
+    for outcome in outcomes:
+        if not isinstance(outcome, bool):
+            raise ValueError("every revision outcome must be boolean")
+
+    clamped = min(1.0 - 1e-6, max(1e-6, float(confidence)))
+    prior_alpha = clamped * float(prior_weight)
+    prior_beta = (1.0 - clamped) * float(prior_weight)
+    positives = sum(outcomes)
+    negatives = len(outcomes) - positives
+    posterior_alpha = prior_alpha + positives
+    posterior_beta = prior_beta + negatives
+    posterior = posterior_alpha / (posterior_alpha + posterior_beta)
+    return {
+        "status": "measured" if outcomes else "insufficient_data",
+        "original_confidence": float(confidence),
+        "prior_weight": float(prior_weight),
+        "positives": positives,
+        "negatives": negatives,
+        "posterior_mean": round(posterior, 6),
+        "posterior_alpha": round(posterior_alpha, 6),
+        "posterior_beta": round(posterior_beta, 6),
+        "limit": (
+            "A Beta-Bernoulli summary; it assumes exchangeable independent "
+            "evaluations and does not establish evaluator truth or source reliability."
+        ),
+    }
+
+
+# Contract signature: revision_for_fact(fact_id, prior_weight=2.0) -> report
+def revision_for_fact(fact_id, prior_weight=DEFAULT_PRIOR_WEIGHT):
+    """Derive a posterior from the independent resolution records for one fact."""
+    if not isinstance(fact_id, str) or not fact_id.strip():
+        raise ValueError("fact_id must be a non-empty string")
+    fact = semantic.get(fact_id)
+    if fact is None:
+        raise ValueError(f"unknown fact id {fact_id!r}")
+    records = _load_resolutions()
+    matching = [row for row in records if row["fact_id"] == fact_id]
+    outcomes = [row["outcome"] for row in matching]
+    report = revision(fact["confidence"], outcomes, prior_weight)
+    report["fact_id"] = fact_id
+    report["resolution_sources"] = [
+        row["resolution_source"] for row in matching
+    ]
+    return report
 
 
 # Contract signature: resolve(fact_id, outcome, source, state) -> resolution

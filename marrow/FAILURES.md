@@ -884,3 +884,83 @@ expectation; it also reported two environment errors because sandbox policy
 blocked arXiv DNS and local HTTP binding. With network and loopback enabled,
 the corrected full suite passes all 386 tests in 1,274.275 seconds. Focused
 belief, capability, conformance, and lifecycle tests pass 41 tests.
+
+## 2026-12-01 — Contradictory task objective and acceptance predicate
+
+**Failure:** A version 1 inbox task could claim “remove every password” while
+writing a password and supplying a byte-level predicate that accepted the
+write. The tick committed it because the verifier correctly checked only the
+sender's predicate.
+
+**Cause:** Free-form objective text and executable acceptance predicates were
+separate sender-controlled fields with no trusted mapping between them.
+
+**Prevention:** Version 2 removes both fields. A narrow typed file-content goal
+generates the verifier predicate, and only one matching file action is
+supported. Version 1 messages and already queued version 1 records are
+rejected. This prevents that dual-specification exploit; it does not determine
+whether the sender's typed goal matches human intent or is worthwhile.
+
+**Verification:** An end-to-end regression confirms the legacy exploit is
+rejected before its write executes. 120 focused task, tick, whole-organism,
+self-model, capability, conformance, and entry tests pass. The full suite was
+not run.
+
+## 2026-12-01 — ScienceWorld close left JVM resources to implicit cleanup
+
+**Failure:** The first adapter integration tests emitted `ResourceWarning` for
+an open Java-process stdin and ScienceWorld's temporary object-tree directory
+after `ScienceWorldEnv.close()`.
+
+**Cause:** The pinned library's public `close()` sends its shutdown signal but
+does not close the child stdin, wait for the JVM, or explicitly clean its
+temporary directory.
+
+**Prevention:** The adapter closes the owned child pipe and temporary directory,
+waits for JVM exit, and terminates/kills only that owned process if it exceeds
+the bounded wait. A cleanup regression checks process exit and directory
+removal; focused tests pass with `ResourceWarning` promoted to an error.
+
+## 2026-12-01 — ScienceWorld gold commands absent from listed legal actions
+
+**Failure:** Training gold-path collection initially stopped on `freeze`
+variation 0 because the gold sequence included `pick up metal pot` when that
+command was absent from the current `valid_actions` list. Submitting that
+train-only command advanced the simulator and produced “You move the metal pot
+to the inventory.”
+
+**Cause:** In this observed case, the simulator accepted a reference command
+that its current legal-action list did not expose. The list is therefore not a
+complete enumeration of commands the simulator parser may accept.
+
+**Prevention:** Train collection counts absent reference commands instead of
+silently assuming list completeness. The heuristic still selects only exact
+actions in the current legal-action list; no simulator-accepted but unlisted
+command is emitted by the policy.
+
+**Verification:** Across successful official training variations, 150
+reference commands were absent from the listed actions. The pilot has separate
+tests for legal-action filtering and completed the preregistered train
+collection. The full train-only finding and its limits are in
+`RESEARCH_ROADMAP.md`.
+
+## 2026-12-01 — ScienceWorld freeze heuristic failed completion gate
+
+**Failure:** On the frozen 27-episode test comparison, the heuristic scored
+better on average than random control but failed the preregistered gate because
+24/27 candidate episodes reached the 100-action limit without simulator
+termination. Only 3/27 candidate episodes terminated, and none scored 100.
+
+**Cause:** The observed policy uses nearest-neighbor retrieval and legal-action
+filtering but has no demonstrated progress or repeated-state detector. This is
+a plausible contributor, not an isolated causal diagnosis; action-trace
+analysis was not preregistered or performed.
+
+**Prevention:** Preserve the failed result and do not tune against this now
+exposed split or report the score gain as task success. Any future confirmatory
+iteration needs a new task/split and a preregistered progress/completion
+criterion before exposure.
+
+**Verification:** The gate recorded 24 step-limit truncations, zero invalid
+actions, 3/27 completions, and a failed overall status despite a passing paired
+score comparison. Every paired outcome is retained in `RESEARCH_ROADMAP.md`.

@@ -1,5 +1,15 @@
 # BUILD_LOG
 
+## 2026-11-30 — capability-level integration decomposition
+
+Expanded the P0–P15 research audit into `INTEGRATION_MAP.md`. Each priority is
+broken into sub-capabilities with established tools or methods, MARROW
+composition boundaries, current implementation limits, and bounded-domain
+coverage estimates. These estimates describe reusable component coverage, not
+implementation progress or a share of the overall vision. Updated the
+manifest, status, and decision record. Documentation-only change; no runtime
+capability is claimed or implemented.
+
 Append-only. Each entry: when, what, why. Newest last.
 
 ## 2026-11-28 — Skeleton
@@ -918,3 +928,171 @@ Python is 3.14. OSWorld has task-specific evaluator scripts but its
 screenshot/GUI interface is not currently exposed by MARROW; an adapter would
 need to add real perception and action support before its benchmark score
 could assess MARROW cognition.
+
+## 2026-12-01 — Replace dual-source inbox task criteria with typed goal
+
+Implemented `marrow_task: 2` as a narrow file-state contract: exactly one
+write/append/compose action and one typed exact-content goal. The verifier
+criterion is generated from that goal; free-form objective prose and
+caller-authored acceptance predicates are rejected. The reproduced version-1
+objective/criterion mismatch now fails closed before execution. Existing
+version-1 records in the durable queue are explicitly rejected, removed, and
+reported instead of blocking subsequent work. External task logs now call the
+result `goal_verified`, not `accepted`, and procedural induction requires this
+evidence. Updated the task and tick contracts, usage documentation, research
+map, status, and capability scorecard. This is a bounded evaluator-boundary
+experiment, not a general evaluator or evidence of P0 completion. Focused
+task, tick, whole-organism, self-model, capability, and conformance tests pass
+(120 focused tests, including entry checks); the full suite was not run for this
+change.
+
+## 2026-12-01 — Gate procedure induction on independent evaluation authority
+
+The typed-goal verifier establishes a file-state postcondition, not that the
+sender's goal is independently authoritative. Inbox task records now carry
+`evaluation_authority="sender_supplied_goal"`, and the self-model refuses to
+induce procedures from them. Induction requires an explicit
+`independent_catalog` authority. No such catalog is integrated, so new
+procedure acquisition is intentionally unavailable through the supported inbox
+path. Tests cover both the model's authority gate and end-to-end non-induction
+from sender-authored tasks. This reduces unsupported learning claims but does
+not add independent evaluation; integrating a separately governed evaluator
+catalog remains the next research/engineering task.
+
+## 2026-12-01 — Add bounded curated evaluator catalog
+
+The OSWorld paper and official repository demonstrate the reusable pattern of
+fixed task definitions paired with execution-based state evaluators; OSWorld
+has broader desktop coverage but requires a VM environment not exposed by this
+local runtime. Rather than install that benchmark or recreate a general
+evaluator, add two code-versioned file-content cases. `tasks.parse` resolves
+the case goal outside inbox content, rejects sender-supplied goal/authority
+overrides, and still accepts only one matching-path file action. The existing
+verifier re-reads actual sandbox bytes; a wrong result rolls back. The tick
+records curated catalog provenance and only those verified records may seed
+the existing exact-structure procedure learner.
+
+This is bounded in-process authority relative to the inbox sender, not an
+independently isolated evaluator process, authenticated sender, or solution to
+open-ended intent/value alignment. Tests cover detached catalog records,
+unknown cases, override attempts, successful full-tick evaluation and routine
+induction, and rollback on a false artifact. The focused run passes 118 tests;
+the full suite has not been run after this change.
+
+## 2026-12-01 — ScienceWorld environment adapter pilot
+
+Compared mature environment options rather than implementing world dynamics:
+Gymnasium supplies a standard API, OSWorld supplies VM-backed desktop tasks,
+and ScienceWorld supplies a controlled scientific text environment with task
+variation and simulator-owned scores. Added an optional, pinned ScienceWorld
+adapter that exposes observations, valid actions, reward, task score, and
+termination separately. The adapter stays outside the tick and persistent
+memory because MARROW has no policy seam for this action space; adding a
+benchmark wrapper is not evidence of environment competence.
+
+The simulator's `boil` gold path reaches its score of 100, which validates the
+environment/scorer integration only—not MARROW behavior. The full suite passes
+427 tests in 1,353.558 seconds, and a subsequent five-test adapter-module run
+passes with `ResourceWarning` treated as an error. The optional package's
+missing-dependency path is covered. P1 remains open pending policy integration,
+held-out variation tests, and evidence of transfer.
+
+## 2026-12-01 — Persist optional environment experience
+
+Connected opt-in ScienceWorld transitions to the existing append-only episodic
+store and exact-key empirical world model rather than creating a parallel
+memory or rebuilding prediction infrastructure. Each record retains the
+simulator package version, task variation/configuration, observation, valid
+actions, reward, task score, move count, and termination. Events mark actions
+as externally supplied rather than implying policy agency. The model's `ok`
+means only that the command was in the simulator's prior valid-action list;
+task success remains the simulator's score, kept separate. Recording is
+disabled by default to avoid silently mixing benchmark traces with durable
+organism history. Tests prove that recording changes future world-model
+predictions while a changed task variation returns `unknown`, default use
+leaves memory untouched, persistence failure is surfaced after the
+irreversible simulator step, and missing/invalid optional configuration fails
+explicitly.
+
+The adapter-only full suite (427 tests) predates this bridge. The affected
+ScienceWorld, world-model, memory, conformance, whole-organism, and capability
+scorecard regression batch passes 87 tests with `ResourceWarning` treated as
+an error; the generated scorecards, `compileall`, and `git diff --check` pass.
+This does not evaluate a MARROW policy or establish transfer; P1 remains open.
+
+## 2026-12-01 — ScienceWorld policy reuse check
+
+Reviewed the official random-agent example and the DRRN and T5 ScienceWorld
+reference repositories before considering a MARROW policy. The official random
+agent is useful only as a weak control. DRRN offers an MIT-licensed,
+task-specific trainable baseline with a Python 3.8 recipe and per-task
+training/GPU cost; T5 supplies BC/DT reference modes and T5-11B checkpoints,
+but documents three A100 GPUs, pins ScienceWorld 1.0.0, and has no verified
+repository license. The 2022 ScienceWorld paper's interactive-learning result
+supports measuring experience against static demonstrations, not claiming
+MARROW competence. No policy was integrated: neither baseline has a
+reproducible, compatible path on the current ScienceWorld 1.2.3 / Python 3.14
+runtime, and the adapter correctly attributes current actions to external
+callers. Keep policy grounding **Absent** until policy-owned action selection
+beats simple controls on held-out variations with independent scores.
+
+## 2026-12-01 — ScienceWorld random-control baseline
+
+Froze a bounded descriptive protocol before the held-out run: official
+random-agent action-selection pattern, `boil`, variations 5–29, 100-step cap,
+seed 20261202; variations 0–4 were the pilot with seed 20261201. All 30
+episodes scored -100 (0/30 scored 100; 30/30 scored -100); held-out mean was
+-100 and terminations occurred after 3–57 moves. This uses the external
+simulator's task score and a uniform valid-action policy; it is not evidence
+for MARROW competence or an inferential comparison. The simulator `done` flag
+does not identify the reason for termination, and this one-run-per-variation
+result is sensitive to the pinned 1.2.3/JVM setup. The variation-0 gold-path
+score of 100 is an oracle ceiling, not a policy comparator.
+
+## 2026-12-01 — Expand P0 evaluator conformance matrix
+
+Added end-to-end coverage across both curated catalog goals and all three
+supported writer operations (`write`, `append`, `compose_file`). Six exact
+outputs commit; six intentionally wrong outputs are rejected and rolled back
+to the previously verified bytes. The focused attack-matrix test passes.
+This tests the existing exact-state evaluator seam against constructed
+false-accept cases; it is not an independent/hidden evaluator, does not
+estimate population false-accept rates, and says nothing about whether a
+catalog goal represents human intent.
+
+## 2026-12-01 — ScienceWorld random-control seed-sensitivity pilot
+
+Repeated the official random-agent action pattern on five preselected held-out
+`boil` variations (5, 10, 15, 20, 25) under three seeds, for 15 episodes.
+Each episode used `look around` once, then uniform valid-action selection, a
+per-episode seed derived from `(seed << 8) | variation`, and a 100-action cap.
+All 15 simulator scores were -100; locally counted actions ranged from 2 to 99
+(mean 28.67). Together with the earlier one-seed batches, 0/45 random-control
+episodes reached score 100. This is descriptive evidence on a small selected
+task/version subset, not a MARROW-policy comparison or transfer result.
+
+The adapter's simulator-reported `moves` value is not the number of calls to
+`step` (one check reported 32 simulator moves after 13 calls). Future reports
+therefore distinguish that simulator field from locally counted actions.
+ScienceWorld's own task score is retained as the bounded external evaluator;
+it does not evaluate arbitrary MARROW goals or prove intent alignment.
+
+## 2026-12-01 — Frozen ScienceWorld freeze heuristic pilot
+
+Added a benchmark-only nearest-neighbor demo policy, public adapter methods
+for official split metadata and gold-action collection, a code/data fingerprint
+gate, and train/dev/test evaluation reports. The frozen protocol and train data
+were fingerprinted before development/test access. Train-only collection
+yielded 342 examples across 12 successful variations; 150 gold commands were
+not present in the simulator's listed legal actions, so the policy continues
+to emit only listed actions and reports the discrepancy.
+
+The preregistered comparison covered 27 paired test episodes. The candidate's
+mean score gain was 85.185185 against a 33.357134 threshold, with zero paired
+score regressions, but 24 episodes failed to terminate at the step limit.
+Candidate completion was 3/27, fallback rate 0, and the overall preregistered
+gate correctly failed. The complete paired results and limitations are in
+`RESEARCH_ROADMAP.md`; this does not demonstrate a MARROW policy or cognition.
+The exposed test split is not reused for confirmatory tuning. The focused
+adapter/pilot/conformance batch passes 33 tests; the empirical world-model
+suite passes 37 tests, and `compileall` plus `git diff --check` pass.

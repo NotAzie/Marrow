@@ -14,6 +14,8 @@ USER_AGENT = "marrow/1.0 (arxiv client; one request at a time)"
 TIMEOUT_SECONDS = 20
 MAX_BYTES = 20_000_000
 MAX_RESULTS = 10
+MAX_HTTP_RETRIES = 3
+HTTP_RETRY_BASE_SECONDS = 1.0
 
 # arXiv asks for at most one request every three seconds.
 RATE_LIMIT_SECONDS = 3.0
@@ -85,10 +87,27 @@ def _get(url, accept):
     if host not in ARXIV_HOSTS:
         raise RuntimeError(f"refusing to contact {host!r}: this module talks to arXiv only")
 
-    _respect_rate_limit()
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-        body = response.read(MAX_BYTES + 1)
+    last_error = None
+    for attempt in range(MAX_HTTP_RETRIES):
+        _respect_rate_limit()
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+                body = response.read(MAX_BYTES + 1)
+            break
+        except urllib.error.HTTPError as exc:
+            last_error = exc
+            if exc.code != 429 or attempt == MAX_HTTP_RETRIES - 1:
+                raise
+            exc.close()
+            elapsed = time.monotonic() - _last_request
+            retry_delay = max(
+                HTTP_RETRY_BASE_SECONDS * (2 ** attempt),
+                RATE_LIMIT_SECONDS - elapsed,
+            )
+            time.sleep(max(0.0, retry_delay))
+    else:
+        raise last_error
 
     if len(body) > MAX_BYTES:
         raise ValueError(f"payload over the {MAX_BYTES}-byte cap; the read was discarded")

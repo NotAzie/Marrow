@@ -28,6 +28,34 @@ class TestState(unittest.TestCase):
 
 
 class TestDrives(unittest.TestCase):
+    def test_resolve_conflict_is_deterministic_and_safety_sensitive(self):
+        from marrow.core.drives import resolve_conflict
+
+        report = resolve_conflict(
+            {"curiosity": 0.2, "safety": 0.1, "competence": 0.8},
+            {"curiosity": 1.0, "safety": 1.5, "competence": 0.5},
+        )
+
+        self.assertEqual(report["status"], "resolved")
+        self.assertEqual(report["selected"], "safety")
+        self.assertEqual([row["drive"] for row in report["ranking"]],
+                         ["safety", "curiosity", "competence"])
+        self.assertIn("hand-authored", report["limit"])
+
+    def test_revise_changes_only_task_measured_value_weights(self):
+        from marrow.core.drives import revise
+
+        weights = {"curiosity": 1.0, "competence": 1.0, "safety": 1.0}
+        revised = revise(weights, [
+            {"task_measured": True, "task_success": True, "op": "read"},
+            {"task_measured": True, "task_success": False, "op": "write"},
+            {"task_measured": False, "task_success": True, "op": "delete"},
+        ])
+        self.assertGreater(revised["curiosity"], weights["curiosity"])
+        self.assertGreater(revised["safety"], weights["safety"])
+        self.assertEqual(revised["competence"], weights["competence"])
+        self.assertEqual(weights, {"curiosity": 1.0, "competence": 1.0, "safety": 1.0})
+
     def test_affect_is_pure(self):
         from marrow.core.drives import affect
         vec = support.make_drives()
@@ -82,7 +110,42 @@ class TestRng(unittest.TestCase):
 
 
 class TestTick(unittest.TestCase):
-    def test_external_task_uses_inbox_acceptance_and_logs_source(self):
+    def test_legacy_objective_acceptance_mismatch_is_rejected_before_execution(self):
+        import json
+        import os
+        from unittest import mock
+
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+
+        legacy = {
+            "marrow_task": 1,
+            "id": "remove-passwords",
+            "objective": "Remove every password from the notes",
+            "steps": [{"op": "write", "args": {
+                "path": "notes.txt", "text": "Passwords: correcthorse",
+            }}],
+            "acceptance": [{
+                "kind": "file_content", "name": "written bytes",
+                "op": "write", "path": "notes.txt", "expected": "Passwords: correcthorse",
+            }],
+        }
+        with support.temp_dir() as root, support.isolated_store(), mock.patch.dict(
+            os.environ, {"MARROW_SANDBOX": str(root)}
+        ), mock.patch("marrow.core.tick.user.pending", return_value=[
+            {"id": "in-legacy", "text": json.dumps(legacy)}
+        ]):
+            run_tick(support.make_state(seed=29))
+            body = episodic.tail(1)[0]["body"]
+
+        self.assertFalse((root / "notes.txt").exists())
+        self.assertIsNone(body["external_task"])
+        self.assertEqual(body["rejected_tasks"], [{
+            "source_id": "in-legacy",
+            "reason": "unsupported marrow_task version",
+        }])
+
+    def test_external_task_uses_generated_goal_evaluator_and_logs_scope(self):
         import json
         import os
         from unittest import mock
@@ -91,14 +154,11 @@ class TestTick(unittest.TestCase):
         from marrow.memory import episodic
 
         task = {
-            "marrow_task": 1,
+            "marrow_task": 2,
             "id": "write-accepted-note",
-            "objective": "Write the note with the requested content",
+            "goal": {"kind": "file_content", "path": "accepted.txt",
+                     "expected": "the requested content"},
             "steps": [{"op": "write", "args": {"path": "accepted.txt", "text": "the requested content"}}],
-            "acceptance": [{
-                "kind": "file_content", "name": "note content is exact", "op": "write",
-                "path": "accepted.txt", "expected": "the requested content",
-            }],
         }
         with support.temp_dir() as root, support.isolated_store(), mock.patch.dict(
             os.environ, {"MARROW_SANDBOX": str(root)}
@@ -111,14 +171,17 @@ class TestTick(unittest.TestCase):
 
         self.assertEqual(successor.tick, 1)
         self.assertEqual(body["external_task"], {
-            "id": "write-accepted-note", "source_id": "in-9", "objective": task["objective"],
-            "accepted": True,
+            "id": "write-accepted-note", "source_id": "in-9",
+            "goal": {"kind": "file_content", "path": "accepted.txt",
+                     "expected": "the requested content"},
+            "goal_verified": True,
+            "evaluation_authority": "sender_supplied_goal",
         })
         self.assertEqual(successor.self_model["skills"]["write"]["task_attempts"], 0)
-        self.assertEqual(successor.self_model["last"]["tick"]["external_task"]["accepted"], True)
-        self.assertEqual(body["verdict"], "all 1 criteria passed: note content is exact")
+        self.assertEqual(successor.self_model["last"]["tick"]["external_task"]["goal_verified"], True)
+        self.assertEqual(body["verdict"], "all 1 criteria passed: typed goal exact file content")
 
-    def test_accepted_procedure_generalizes_slots_and_replays_under_new_criteria(self):
+    def test_sender_authored_goal_examples_do_not_induce_procedures(self):
         import json
         import os
         from unittest import mock
@@ -127,10 +190,10 @@ class TestTick(unittest.TestCase):
         from marrow.tests import support
 
         def direct_task(task_id, source_id, path, text):
-            return {"marrow_task": 1, "id": task_id, "objective": "Write an exact note",
+            return {"marrow_task": 2, "id": task_id,
+                    "goal": {"kind": "file_content", "path": path, "expected": text},
                     "steps": [{"op": "write", "args": {"path": path, "text": text}}],
-                    "acceptance": [{"kind": "file_content", "name": "exact note",
-                                    "op": "write", "path": path, "expected": text}]}, \
+                    }, \
                    {"id": source_id}
 
         examples = [direct_task("note-one", "in-one", "one.txt", "first"),
@@ -143,26 +206,52 @@ class TestTick(unittest.TestCase):
                 source["text"] = json.dumps(task)
                 with mock.patch("marrow.core.tick.user.pending", return_value=[source]):
                     state = run_tick(state)
-            self.assertEqual(len(state.self_model["procedures"]), 1)
-            procedure = state.self_model["procedures"][0]
-            invocation = {
-                "marrow_task": 1, "id": "note-three", "objective": "Use the learned note procedure",
-                "procedure_id": procedure["id"],
-                "bindings": {"step_1_args_path": "three.txt", "step_1_args_text": "third"},
-                "acceptance": [{"kind": "file_content", "name": "third note exact",
-                                "op": "write", "path": "three.txt", "expected": "third"}],
-            }
-            with mock.patch("marrow.core.tick.user.pending", return_value=[
-                {"id": "in-three", "text": json.dumps(invocation)}
-            ]):
-                state = run_tick(state)
+            self.assertEqual(state.self_model["procedures"], [])
+            self.assertEqual(
+                state.self_model["last"]["tick"]["external_task"]["evaluation_authority"],
+                "sender_supplied_goal",
+            )
 
-            self.assertEqual((root / "three.txt").read_text(encoding="utf-8"), "third")
-            self.assertTrue(state.self_model["last"]["tick"]["external_task"]["accepted"])
-            self.assertEqual(state.self_model["last"]["tick"]["external_task"]["procedure_id"],
-                             procedure["id"])
+    def test_curated_catalog_tasks_verify_and_can_seed_procedures(self):
+        import json
+        import os
+        from unittest import mock
 
-    def test_external_task_acceptance_failure_rolls_back_artifact_and_queue(self):
+        from marrow.cognition import evaluator_catalog
+        from marrow.core.tick import run_tick
+        from marrow.memory import episodic
+        from marrow.tests import support
+
+        cases = evaluator_catalog.case_ids()
+        with support.temp_dir() as root, support.isolated_store(), mock.patch.dict(
+            os.environ, {"MARROW_SANDBOX": str(root)}
+        ):
+            state = support.make_state(seed=97)
+            for index, case_id in enumerate(cases, 1):
+                case = evaluator_catalog.resolve(case_id)
+                goal = case["goal"]
+                task = {
+                    "marrow_task": 2,
+                    "id": f"catalog-task-{index}",
+                    "evaluator_case": case_id,
+                    "steps": [{"op": "write", "args": {
+                        "path": goal["path"], "text": goal["expected"],
+                    }}],
+                }
+                with mock.patch("marrow.core.tick.user.pending", return_value=[
+                    {"id": f"in-catalog-{index}", "text": json.dumps(task)}
+                ]):
+                    state = run_tick(state)
+
+            external_task = episodic.tail(1)[0]["body"]["external_task"]
+
+        self.assertEqual(external_task["evaluation_authority"], "curated_catalog")
+        self.assertEqual(external_task["evaluation_catalog"], evaluator_catalog.CATALOG_ID)
+        self.assertEqual(external_task["evaluation_case"], cases[-1])
+        self.assertTrue(external_task["goal_verified"])
+        self.assertEqual(len(state.self_model["procedures"]), 1)
+
+    def test_curated_case_with_wrong_action_result_rolls_back(self):
         import json
         import os
         from unittest import mock
@@ -171,19 +260,98 @@ class TestTick(unittest.TestCase):
         from marrow.tests import support
 
         task = {
-            "marrow_task": 1, "id": "rejected-note", "objective": "Write exact text",
+            "marrow_task": 2,
+            "id": "wrong-curated-output",
+            "evaluator_case": "file-content-alpha-v1",
+            "steps": [{"op": "write", "args": {
+                "path": "evaluator-alpha.txt", "text": "not the catalog value",
+            }}],
+        }
+        with support.temp_dir() as root, support.isolated_store() as data, mock.patch.dict(
+            os.environ, {"MARROW_SANDBOX": str(root)}
+        ), mock.patch("marrow.core.tick.user.pending", return_value=[
+            {"id": "in-wrong-curated-output", "text": json.dumps(task)}
+        ]):
+            with self.assertRaisesRegex(RuntimeError, "typed goal exact file content"):
+                run_tick(support.make_state(seed=101))
+
+            self.assertFalse((root / "evaluator-alpha.txt").exists())
+            self.assertFalse((data / "tasks.json").exists())
+
+    def test_curated_cases_reject_tampered_output_for_every_supported_operation(self):
+        import json
+        import os
+        from unittest import mock
+
+        from marrow.cognition import evaluator_catalog
+        from marrow.core.tick import run_tick
+        from marrow.hands import sandbox
+        from marrow.tests import support
+
+        with support.temp_dir() as root, support.isolated_store(), mock.patch.dict(
+            os.environ, {"MARROW_SANDBOX": str(root)}
+        ):
+            state = support.make_state(seed=103)
+            for case_index, case_id in enumerate(evaluator_catalog.case_ids()):
+                case = evaluator_catalog.resolve(case_id)
+                goal = case["goal"]
+                for operation in ("write", "append", "compose_file"):
+                    target = sandbox.confine(goal["path"])
+                    if target.exists():
+                        target.unlink()
+                    good_task = {
+                        "marrow_task": 2,
+                        "id": f"valid-{case_index}-{operation}",
+                        "evaluator_case": case_id,
+                        "steps": [{"op": operation, "args": {
+                            "path": goal["path"], "text": goal["expected"],
+                        }}],
+                    }
+                    with mock.patch("marrow.core.tick.user.pending", return_value=[
+                        {"id": f"in-valid-{case_index}-{operation}",
+                         "text": json.dumps(good_task)}
+                    ]):
+                        state = run_tick(state)
+
+                    self.assertEqual(target.read_text(encoding="utf-8"), goal["expected"])
+
+                    tampered_task = {
+                        **good_task,
+                        "id": f"tampered-{case_index}-{operation}",
+                        "steps": [{"op": operation, "args": {
+                            "path": goal["path"], "text": f"tampered {operation}",
+                        }}],
+                    }
+                    with mock.patch("marrow.core.tick.user.pending", return_value=[
+                        {"id": f"in-tampered-{case_index}-{operation}",
+                         "text": json.dumps(tampered_task)}
+                    ]):
+                        with self.assertRaisesRegex(
+                            RuntimeError, "typed goal exact file content"
+                        ):
+                            run_tick(state)
+
+                    self.assertEqual(target.read_text(encoding="utf-8"), goal["expected"])
+
+    def test_typed_goal_mismatch_rolls_back_artifact_and_queue(self):
+        import json
+        import os
+        from unittest import mock
+
+        from marrow.core.tick import run_tick
+        from marrow.tests import support
+
+        task = {
+            "marrow_task": 2, "id": "rejected-note",
+            "goal": {"kind": "file_content", "path": "rejected.txt", "expected": "different"},
             "steps": [{"op": "write", "args": {"path": "rejected.txt", "text": "actual"}}],
-            "acceptance": [{
-                "kind": "file_content", "name": "must match independent request", "op": "write",
-                "path": "rejected.txt", "expected": "different",
-            }],
         }
         with support.temp_dir() as root, support.isolated_store() as data, mock.patch.dict(
             os.environ, {"MARROW_SANDBOX": str(root)}
         ), mock.patch("marrow.core.tick.user.pending", return_value=[
             {"id": "in-10", "text": json.dumps(task)}
         ]):
-            with self.assertRaisesRegex(RuntimeError, "must match independent request"):
+            with self.assertRaisesRegex(RuntimeError, "typed goal exact file content"):
                 run_tick(support.make_state(seed=31))
             self.assertFalse((root / "rejected.txt").exists())
             self.assertFalse((data / "tasks.json").exists())

@@ -81,6 +81,11 @@ def run_tick(state):
 
         levels = _appraise(state)                                       # 2 appraise
         mood = drives.affect(levels)
+        weights = state.self_model.get("adaptive_values")
+        conflict = drives.resolve_conflict(
+            levels,
+            weights if isinstance(weights, dict) else None,
+        )
         _check_timeout(started, "appraise")
 
         planning_state = State(
@@ -95,7 +100,7 @@ def run_tick(state):
         if budget.remaining() <= 3:
             for candidate in candidates:
                 candidate["action"] = "read"
-        queue = _queue(planning_state, candidates) # 3 plan
+        queue = _queue(planning_state, candidates, conflict) # 3 plan
         selected_goal = (
             f"task-{external_task['id']}" if external_task is not None
             else queue[0]["id"] if queue else None
@@ -343,8 +348,15 @@ def run_tick(state):
                     "external_task": ({
                         "id": external_task["id"],
                         "source_id": external_task["source_id"],
-                        "objective": external_task["objective"],
-                        "accepted": bool(artifact["ok"] and verdict.pass_),
+                        "goal": copy.deepcopy(external_task["goal"]),
+                        "goal_verified": bool(artifact["ok"] and verdict.pass_),
+                        "evaluation_authority": external_task.get(
+                            "evaluation_authority", "sender_supplied_goal"
+                        ),
+                        **({"evaluation_catalog": external_task["evaluation_catalog"],
+                            "evaluation_case": external_task["evaluation_case"]}
+                           if external_task.get("evaluation_authority") == "curated_catalog"
+                           else {}),
                         **({"project_id": external_task["project_id"],
                            "milestone": copy.deepcopy(external_task["milestone"])}
                            if external_task.get("project_id") is not None else {}),
@@ -386,12 +398,20 @@ def run_tick(state):
                 "goal_ledger": goal_ledger,
                 "research": research_report,
                 "goal_streak": goal_streak,
+                "drive_conflict": conflict,
                 "outcomes": outcomes,
                 "external_task": ({
                     "id": external_task["id"],
                     "source_id": external_task["source_id"],
-                    "objective": external_task["objective"],
-                    "accepted": bool(artifact["ok"] and verdict.pass_),
+                    "goal": copy.deepcopy(external_task["goal"]),
+                    "goal_verified": bool(artifact["ok"] and verdict.pass_),
+                    "evaluation_authority": external_task.get(
+                        "evaluation_authority", "sender_supplied_goal"
+                    ),
+                    **({"evaluation_catalog": external_task["evaluation_catalog"],
+                        "evaluation_case": external_task["evaluation_case"]}
+                       if external_task.get("evaluation_authority") == "curated_catalog"
+                       else {}),
                     "steps": copy.deepcopy(external_task["steps"]),
                     **({"project_id": external_task["project_id"],
                        "milestone": copy.deepcopy(external_task["milestone"])}
@@ -415,7 +435,7 @@ def run_tick(state):
     )
 
 
-def _queue(state, candidates):
+def _queue(state, candidates, conflict=None):
     """Rank by learning yield, with an eight-tick maximum neglect interval."""
     by_id = {}
     ledger = state.self_model.get("goal_ledger", {})
@@ -434,6 +454,18 @@ def _queue(state, candidates):
     for goal in candidates:
         by_id[goal["id"]] = goal
     ranked = goals.queue(list(by_id.values()), GOAL_QUEUE_SIZE)
+    if conflict is None:
+        conflict = state.self_model.get("drive_conflict")
+    selected_drive = (
+        conflict.get("selected")
+        if isinstance(conflict, dict) and isinstance(conflict.get("selected"), str)
+        else None
+    )
+    conflict_goal = f"goal-{selected_drive}" if selected_drive else None
+    if conflict_goal in {goal["id"] for goal in ranked}:
+        selected_goal_record = next(goal for goal in ranked if goal["id"] == conflict_goal)
+        ranked.remove(selected_goal_record)
+        ranked.insert(0, selected_goal_record)
     visits = state.self_model.get("goal_last_selected", {})
     visits = visits if isinstance(visits, dict) else {}
     neglected = [g for g in ranked if state.tick - visits.get(g["id"], 0) >= NOVELTY_FLOOR_TICKS]
@@ -558,6 +590,17 @@ def _appraise(state):
     multiplier = _dt_multiplier()
     decaying = {name: level for name, level in state.drives.items() if name != "energy"}
     levels = drives.decay(decaying, TICK_DECAY_SECONDS * multiplier) if decaying else {}
+    weights = state.self_model.get("adaptive_values")
+    if isinstance(weights, dict):
+        for name in ("curiosity", "competence", "safety"):
+            weight = weights.get(name)
+            if (
+                name in levels
+                and isinstance(weight, (int, float))
+                and not isinstance(weight, bool)
+                and 0.5 <= weight <= 1.5
+            ):
+                levels[name] = min(1.0, max(0.0, levels[name] * float(weight)))
     if "safety" in levels:
         levels["safety"] = max(0.55, levels["safety"])
     if "energy" in state.drives:

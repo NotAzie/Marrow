@@ -2,10 +2,75 @@
 
 ## Research gate
 
-P0–P15 survey is DONE (documentation only). No capability is newly claimed or
-implemented from this audit. Each integration hypothesis requires an
-independent benchmark before code is selected. See `RESEARCH_ROADMAP.md` and
-`PROBLEM_MAP.md`.
+### Current implementation update — 2026-12-01
+
+The external task boundary accepts version 2 one-step file-content tasks and
+rejects caller-authored acceptance predicates. In addition to sender-supplied
+goals, two code-versioned catalog cases provide fixed goals that the inbox
+cannot override. Actual sandbox bytes are independently reread by the
+existing verifier, and wrong outputs roll back. The catalog authority is
+assigned by the parser, not by an inbox field; catalog-verified tasks can seed
+the existing exact-structure procedure learner. This is a bounded, in-process
+curated catalog—not a separately isolated evaluator or a general oracle. It
+does not establish human intent, value, sender identity, or autonomous-goal
+success. Before the P1 adapter, the focused evaluator, task, self, core,
+conformance, capability, and whole-organism suites passed 140 tests; the full
+suite passed 421 tests in 861.663 seconds. After adding the P1 adapter, the
+focused P0/P1 regression, conformance, capability, and whole-organism batch
+passed 213 tests with `ResourceWarning` treated as an error. The adapter-only
+full suite passed 427 tests in 1,353.558 seconds, before opt-in experience
+recording was added. The bridge's affected ScienceWorld, world-model, memory,
+conformance, whole-organism, and capability-scorecard regression batch passes
+87 tests with
+`ResourceWarning` treated as an error.
+
+P0–P15 research decomposition is DONE (documentation only). This adds
+capability-level reuse candidates, integration seams, and bounded-domain
+coverage estimates; it does not mean the priorities are solved or that the
+listed projects have been integrated. Each integration hypothesis requires an
+independent benchmark before code is selected. See `INTEGRATION_MAP.md`,
+
+P0 has a stronger bounded catalog slice after adding catalog release
+`marrow-file-content-v2`: six code-versioned exact-file-content cases, a stable
+case-id list, and a SHA-256 catalog fingerprint propagated into task evidence.
+The catalog now reports separate train and held-out metric counts/rates and
+requires rollback evidence for false acceptance, false rejection, and true
+rejection. Its summary explicitly treats record labels as caller-supplied,
+not independent outcome evidence. Focused catalog tests cover split separation,
+error denominators, and rollback consistency. This remains an in-process
+curated evaluator, not an isolated external suite or evidence of sender
+authentication, human intent, goal value, or general objective alignment. See
+`INTEGRATION_MAP.md`,
+`RESEARCH_ROADMAP.md`, and `PROBLEM_MAP.md`.
+
+P1 research selected ScienceWorld as the best controlled text-environment
+candidate and added an optional pinned episode adapter. Its Python 3.14/Java 27
+runtime smoke test and simulator-owned `boil` gold-path score passed. Opt-in
+event recording now persists sourced transitions for the empirical world
+model, but the adapter is not connected to `run_tick` or a MARROW policy, and
+no held-out transfer result exists. The policy survey found an official random
+control plus legacy DRRN/T5 research baselines, none suitable for direct core
+integration. In an exploratory fixed-seed `boil` baseline, official random
+action selection scored -100 on all 30 variations (including held-out 5–29);
+this is descriptive only, not a learned-policy comparison. See
+`RESEARCH_ROADMAP.md`.
+
+The separate `freeze` nearest-neighbor heuristic remains a benchmark-only
+experiment, not a MARROW policy. Before development/test access, train-only
+collection produced 342 examples from 12/14 successful official training
+variations; 150 reference commands were absent from the state's listed legal
+actions, although one such command was confirmed to execute in train variation
+0. The policy still emits only listed legal actions and reports this mismatch.
+The frozen policy/evaluator/adapter and complete train-data fingerprints are
+recorded in `RESEARCH_ROADMAP.md`; the runner verifies that digest before
+evaluation. Development thresholding and 27 paired test episodes ran with the
+registered digest. The paired score gain was 85.185185 (threshold 33.357134)
+with zero score regressions and fewer score-minus-100 outcomes, but 24/27
+candidate episodes failed to terminate at the step limit. The preregistered
+safety gate therefore failed. Candidate fallback rate was zero, mean actions
+91.666667, and completion 3/27 (control: 25.962963 mean actions, completion
+26/27). The exposed split is exploratory only; no policy rerun on it is
+confirmatory and the result does not measure MARROW policy competence.
 
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
 Latest full suite: 386 tests passed in 1,274.275 seconds with the documented
@@ -30,7 +95,7 @@ it does not generalize or provide calibrated causal counterfactuals.
 | --- | --- | --- | --- |
 | core | `rng`, `clock`, `state`, `drives`, `tick` | DONE | `test_core`, `test_whole_organism` |
 | memory | `episodic`, `semantic`, `index`, `consolidate` | DONE | `test_memory`, `test_whole_organism` |
-| cognition | `goals`, `plan`, `verify`, `critic`, `world_model`, `tasks` | DONE | `test_cognition`, `test_world_model`, `test_tasks`, `behavior/test_patterns` |
+| cognition | `goals`, `plan`, `verify`, `evaluator_catalog`, `critic`, `world_model`, `tasks` | DONE | `test_cognition`, `test_world_model`, `test_evaluator_catalog`, `test_tasks`, `behavior/test_patterns` |
 | senses | `fs`, `web`, `papers`, `user` | DONE | `test_senses`, `test_research` |
 | hands | `sandbox`, `checkpoint`, `rollback`, `exec` | DONE | `test_hands`, `test_lifecycle` |
 | body | `budget`, `health`, `watchdog`, `lifecycle` | DONE | `test_body`, `test_lifecycle`, `test_whole_organism` |
@@ -42,17 +107,112 @@ it does not generalize or provide calibrated causal counterfactuals.
 ## Project objective status
 
 The attached P0–P15 objective is not complete. The Phase 1 audit is recorded in
-`PROBLEM_MAP.md`. P0 is partially implemented: external inbox contracts carry
-task objectives, ordered sandbox actions, and detached acceptance criteria;
-the parser rejects contracts unless every action has matching acceptance
-coverage; regression tests prove partial multi-step contracts are refused. Tasks
-are checkpointed in a bounded FIFO and committed only when
-every action and its supplied predicates pass. External task outcomes are kept separate
-from operation-skill learning. Autonomous drive-generated goals still lack
-external acceptance, and predicate truth does not prove the objective's value.
-The 38-module “DONE” table above means their
+`PROBLEM_MAP.md`. P0 has a narrow typed-goal path plus six fixed catalog cases;
+catalog criteria are not sender-overridable, but the catalog remains in-process
+and limited to exact file-content postconditions. Task outcomes remain
+separate from operation-skill learning except for the bounded catalog's
+procedure examples. Autonomous drive-generated goals still lack external
+evaluation; a goal-verified file state does not establish human intent, goal
+value, or sender authenticity.
+The package-module “DONE” table above means their
 current contracts/tests are implemented; it does not mean the larger P0–P15
 capabilities are solved.
+
+P11/P12/P15 have narrow convergence improvements: exact-before-state
+intervention assessment now reports varying pre-state features without
+identifying causality; the social module stores source-labelled claims,
+attributed goals, and agreement outcomes separately from verified facts; and
+the proposal-only improvement protocol requires a passing independent
+locked-suite evaluation plus authority before promotion status is granted.
+Social agreement labels are caller-supplied references, not verified evidence
+or authenticated identity. These additions are Emerging evidence only. They
+do not establish causal identification, theory of mind, or autonomous code
+change. P12 agreement outcomes now require distinct non-empty source labels
+and retain those labels in the reported summary; the social and conformance
+regression batch passes 15 tests, with compile and diff checks clean. P15
+promotion now requires the latest evaluation to pass and match the authority's
+suite digest; promoted records reject further evaluation. External authority
+and evaluation metadata remain unauthenticated.
+
+P6/P7/P8/P14/P9/P10 now have bounded convergence updates: sleep consolidation
+forms term-co-occurrence concepts, the self-model reports capability bounds and
+goal-identity contradictions, bounded value weights revise from verified
+outcomes, projects validate/topologically order milestone dependencies, and
+learned procedures retain verified-use/success evidence. These remain Emerging
+and do not establish concept formation, value formation, identity continuity,
+autonomous planning, or transferable procedural expertise beyond their stated
+operating domains.
+
+P8/P13 now share a deterministic conflict-arbitration report: deficits,
+adaptive bounded weights, and a safety floor rank competing drives; the tick
+scheduler promotes the selected eligible goal. It is a hand-authored control
+mechanism, not emergent value formation or felt affect.
+
+P0 now exposes a locked train/held-out split and aggregate false-accept,
+false-reject, and abstention metrics for the six-case in-process catalog.
+P5 now has a bounded Beta-Bernoulli revision report for external binary
+outcomes. Neither result establishes independent evaluator integrity,
+sender identity, human intent, goal truth, or evaluator reliability.
+
+P4/P5 integration now ranks discriminating observations and derives
+fact-linked posterior reports from the stored independent-resolution ledger.
+Hypothesis ranking and ledger revision are measurement protocols; neither
+executes experiments, establishes causality, or proves evaluator truth.
+
+P3 now distinguishes unknown keys, low-support keys, and exact-support keys.
+Predictions below three matching observations abstain rather than reporting
+empirical outcomes. Rollout propagates low-support/unknown edges explicitly.
+
+P14 now has bounded commitment snapshots: active goals, adaptive values,
+procedures, skill domains, tick, and a canonical digest. A snapshot audit
+detects operational drift and insufficient-data states. It does not establish
+autobiographical identity or subjective continuity.
+
+P15 promotion is suite-digest-matched and rollback-gated. Only the latest
+passing evaluation can authorize promotion; a subsequent failure or suite
+change invalidates an earlier pass, and promoted records are terminal. Passing
+evaluations must identify a SHA-256 suite, remain independently supplied, and
+record reachable rollback; digest mismatch or unreachable rollback prevents
+promotion. Focused state-machine and conformance checks pass 26 tests. A
+12-process proposal-creation check preserved all 12 proposals, and a
+16-process same-proposal evaluation check retained all 16 evaluation records. This is
+still proposal-only, not autonomous code modification, and authority metadata
+is not authenticated. SHA-256 hex is normalized to lowercase so equivalent
+uppercase/lowercase encodings compare consistently.
+Proposal payloads now use full SHA-256 and are revalidated when loading the
+store; prior 16-hex-character digests remain readable when their prefix
+matches. This detects accidental or partial record edits, not coordinated
+payload-and-digest rewriting. Persisted evaluation records, status transitions,
+and promotion-authority consistency are also checked when loading; this is
+structural consistency validation, not authentication. Proposal allocation
+skips already occupied ids after a stale counter is encountered, preventing
+an existing record from being silently replaced. Each new evaluation is bound
+to the full digest of the evaluated proposal payload, and promotion requires
+that binding to match the current payload. Already-promoted legacy records
+with matching 16-character payload-digest prefixes remain readable when their
+old evaluation lacks a payload binding; this compatibility exception cannot
+authorize a new promotion. Proposal/evaluation/promotion updates are serialized
+by process and OS file locks to prevent cooperating concurrent writers from
+losing each other's updates.
+
+P1/P2 now have a paired held-out comparison primitive: candidate and baseline
+reports must cover identical seed/variation episodes, primary mean-score gain
+must meet a frozen threshold, and every episode-level regression is a failed
+gate. This strengthens evaluation integrity but does not create or train a
+MARROW policy or demonstrate held-out competence.
+
+P0 now also provides a pure snapshot evaluator: a catalog case id, path, and
+byte snapshot produce a detached pass/fail verdict with SHA-256 evidence.
+P2 now rejects corrupt task-success counters before UCB scoring. These close
+bounded implementation gaps, not human-intent, sender-authentication,
+procedure-transfer, or general behavioral-learning gaps.
+
+The pinned ScienceWorld 1.2.3 adapter and benchmark runner pass 23
+ScienceWorld/conformance tests. A reproducible held-out random-control subset
+of 15 episodes across variations 5/10/15/20/25 and seeds 20261203/20261204/
+20261205 scored -100 on all episodes, mean 23.466667 actions. This is
+descriptive weak-control evidence only; no MARROW policy is connected and it
+does not establish P1/P2 environment grounding or policy transfer.
 
 P9 is partially improved: bounded external projects can persist ordered
 milestones through the checkpointed queue. Each milestone is independently
@@ -69,15 +229,16 @@ consequences and broad world grounding are absent.
 
 P2 is partially improved: action choice now adapts to independently verified
 per-operation task-success outcomes with a bounded exposure exploration band.
-Procedural learning now induces parameterized exact-structure routines from two accepted examples and replays them under fresh task criteria. It still learns no step optimization, semantic preconditions, cross-structure transfer, or autonomous routine selection.
+Procedure induction is gated on curated-catalog evidence; sender-authored inbox
+goals cannot induce routines. Two fixed catalog cases demonstrate narrow
+acquisition, not broad transfer or general behavioral learning.
 
-P10 is partially improved: after two distinct accepted task episodes with the
-same operation/argument type structure and varying scalar values, the self-model
-induces a persistent typed-slot routine. Inbox contracts can bind new values;
-expanded actions remain checkpointed and require fresh external acceptance.
-This does not optimize procedures or autonomously select them. End-to-end
-induction, binding, verification, and invalid-reference tests pass; the complete
-378-test suite passes in 914.053 seconds.
+P10 remains an open research problem: typed-slot routines can be induced from
+two curated catalog cases, while sender-supplied v2 tasks cannot train
+procedure memory. The catalog is not isolated and covers only exact
+file-content goals. No evidence establishes skill acquisition from ordinary
+experience, step optimization, semantic precondition learning, transfer, or
+autonomous routine selection.
 
 P13 is partially improved: the pure drive-derived affect label now applies
 deterministic seeded tie weights among equally ranked eligible actions. The
@@ -88,8 +249,10 @@ ranking and exposure exploration remain intact. The full suite passes 373 tests.
 
 P3 is partially improved: dry-run planning can branch through sequences of
 exactly connected observed transitions and report provenance, unknown mass, and
-branch-cap loss. It does not generalize, model interventions, or infer unseen
-futures; most novel plans therefore remain partially or wholly unknown.
+branch-cap loss. Opt-in caller-sourced ScienceWorld steps now feed the same
+transition store; a held-out task variation returns `unknown`. It does not
+generalize, model interventions, or infer unseen futures; most novel plans
+therefore remain partially or wholly unknown.
 
 P4 is partially improved: `world_model.hypothesize(action)` compares outcome
 distributions across sufficiently supported before-state feature values and
@@ -113,16 +276,35 @@ claim truth; unreachable or empty searches are not disproof.
 
 Latest verification:
 
+- [x] Curated P0 evaluator-catalog slice: 140 focused tests and the full 421-test suite pass; scorecards regenerated, `compileall` and `git diff --check` pass. The catalog remains a two-case in-process fixture; P0 is not solved.
+- [x] P0 catalog writer matrix: both catalog cases accept exact output and reject/rollback tampered output across `write`, `append`, and `compose_file` (12 end-to-end trials). The affected core/task/catalog/scorecard suite passes 92 tests; no independent/locked evaluator claim.
+- [x] Optional ScienceWorld 1.2.3 adapter smoke, simulator-owned `boil` score-100 gold path, process/tempdir cleanup, and affected regressions pass 213 focused tests with `ResourceWarning` treated as an error.
+- [x] Adapter-only baseline full suite: 427 tests pass in 1,353.558 seconds; the run predates opt-in experience recording.
+- [x] Opt-in ScienceWorld experience bridge: persistent transition records update the exact-key world model; held-out variation abstains as unknown and the scorecard remains Absent for policy grounding. The final nine-test ScienceWorld module and 87-test affected regression batch pass with `ResourceWarning` treated as an error.
+- [x] Exploratory ScienceWorld `boil` random-control baseline: 30 variations across the pilot/held-out split all scored -100; descriptive only, one seed per split, no MARROW-policy comparison.
+- [x] ScienceWorld random-control seed-sensitivity pilot: 15 episodes across three seeds and five preselected held-out variations all scored -100 (local action count 2–99; mean 28.67); small selected subset, not a MARROW-policy comparison or generalization result.
+- [ ] P1 remains incomplete: no MARROW policy consumes the adapter, and held-out transfer is untested.
 - [x] P1 local-world-state enhancement: 350 tests pass in 969.563 seconds, including behavior gates; five-second tick timeout unchanged.
 - [x] P2 action-selection adaptation: full 352-test suite passes in 793.465 seconds; all 11 seeded behavior checks pass in 854.977 seconds; five-second timeout unchanged.
 - [x] P3 bounded transition rollout: 358-test full suite passes in 859.746 seconds; planner output exposes exact-support branches, unknown mass, and branch-cap loss; five-second timeout unchanged.
-- [x] P4 observational hypothesis generation: exact-action candidate generation, episode provenance, discriminating observation, and singleton rejection pass the full 369-test suite in 951.141 seconds.
+- [x] P4 bounded observational hypotheses: candidate statistics are checked against cited episodes before later-episode evaluation; focused regressions cover tampering, missing sources, chronology, and paired Brier scoring. This improves evidence integrity, not confirmatory validation.
+- [x] P3 support hardening: `predict()` and `scope()` count at most one exact-key transition per episode toward the three-episode threshold; repeated same-episode records stay low-support. Regression test added; distinct episodes are not assumed statistically independent.
+- [x] P4 sampling hardening: candidate generation, source-evidence verification, and held-out scoring use at most one matching action transition per episode. Duplicate same-episode transitions cannot multiply candidate support or test weight; distinct episodes are not assumed independent.
+- [x] P4 ranking hardening: experiment selection validates candidate count/probability/source consistency and recomputes information gain from reported counts; inflated caller-provided gains are rejected. The P3/P4/conformance/task/capability focused batch passes 74 tests; compileall and diff checks pass.
+- [x] P4 discriminator validation: selected observation action and feature must match the candidate; unsupported measure text or a non-unit additional-per-value requirement is rejected.
+- [x] P11 support hardening: intervention summaries count at most one matching transition per episode; duplicated same-episode records cannot satisfy `min_support`. Causal status remains not identified.
+- [x] P11 reporting precision: varying pre-state features are no longer labeled confounders or assigned “high” confound risk; reports say `confounding_status="not_assessed"` and expose observed variation only.
+- [x] P3 calibration sampling: prequential calibration uses at most one transition per exact state/action key per episode, reports the sampling unit, and has a duplicate-within-episode regression.
+- [x] P3 evidence integrity: all world-model consumers recompute stored transition keys from before-state and normalized action, rejecting key/action tampering; regression and focused suite pass.
+- [x] P3 legacy compatibility: older action-less transition records remain in append-only history but are excluded from model evidence; they no longer break planner reads or inflate support.
+- [x] P3 legacy validation: action-less records are skipped only after their stored key, before/after states, effect, and success flag pass structural validation; malformed legacy-shaped records raise `ValueError`. World-model, planner, and conformance regression batch passes 71 tests.
+- [x] P3 replay labeling: `simulate()` and planner dry-run identify indexed historical successors as `observed_replay`, distinct from forecasts; a one-sample dry-run test confirms predictive abstention remains intact.
 - [x] P5 predictive calibration: chronological Brier/ECE diagnostics pass; semantic-belief outcomes now also have separate source-linked Brier/ECE diagnostics (386-test suite verified below).
 - [x] P5 targeted counterevidence search: exact-target sourced challenges and autonomous weak-belief selection pass focused checks; full 366-test suite passes in 744.142 seconds.
 - [x] P5 semantic-belief calibration: independent source-linked outcomes yield Brier/ECE; injected write failure removes staged temporary residue and rolls back its checkpoint; 386-test full suite passes in 1,274.275 seconds.
 
 - [x] Full suite after separating verified task progress from effect-prediction accuracy: 334 tests pass in 991.844 seconds; compileall and `git diff --check` pass.
-- [x] External inbox contracts execute through the fixed tick path; acceptance failure rolls back workspace changes and the FIFO task queue, and accepted task results do not alter operation-skill task rates.
+- [x] Historical version 1 inbox contracts executed through the fixed tick path; the 2026-12-01 version 2 update rejects them and replaces their separate objective/predicate fields with a derived typed file-state goal.
 - [x] Final full suite for external task acceptance integration: 346 tests pass in 1,082.284 seconds.
 - [x] Task-success rate requires operation-specific criterion coverage; first measured success remains in the self-model but does not regulate curiosity until a repeated attempt establishes an observed rate change.
 - [x] Whole-organism five-tick coverage and ten-tick novelty-floor tests pass after the revised curiosity gate.

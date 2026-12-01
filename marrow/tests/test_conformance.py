@@ -29,9 +29,13 @@ MODULES = (
     "cognition/goals.py",
     "cognition/plan.py",
     "cognition/verify.py",
+    "cognition/evaluator_catalog.py",
     "cognition/critic.py",
     "cognition/world_model.py",
     "cognition/tasks.py",
+    "environments/scienceworld.py",
+    "environments/benchmark.py",
+    "environments/scienceworld_pilot.py",
     "senses/fs.py",
     "senses/web.py",
     "senses/papers.py",
@@ -52,6 +56,8 @@ MODULES = (
     "research/extract.py",
     "research/beliefs.py",
     "research/explore.py",
+    "research/social.py",
+    "self/improvement.py",
     "comms/report.py",
     "config.py",
     "main.py",
@@ -64,6 +70,8 @@ SIGNATURES = {
         "decay": ("vec", "dt"),
         "satisfy": ("vec", "drive", "amount"),
         "affect": ("vec",),
+        "revise": ("weights", "outcomes"),
+        "resolve_conflict": ("vec", "weights"),
         "demote_stalled": ("goals", "n"),
     },
     "core/rng.py": {"Rng": ("seed",)},
@@ -79,6 +87,28 @@ SIGNATURES = {
         "Verdict": ("pass_", "reason"), "check": ("artifact", "criteria"),
         "validate": ("criteria",),
     },
+    "cognition/evaluator_catalog.py": {
+        "resolve": ("case_id",),
+        "case_ids": (),
+        "fingerprint": (),
+        "evaluate": ("records",),
+        "evaluate_case": ("case_id", "path", "observed_bytes"),
+    },
+    "environments/scienceworld.py": {
+        "Episode": ("step_limit", "server_path", "record_experience"),
+    },
+    "environments/benchmark.py": {
+        "manifest": ("task_name",),
+        "random_control": ("task_name", "variations", "seeds", "step_limit"),
+        "summarize": ("task_name", "episodes"),
+        "compare": ("candidate", "baseline", "minimum_mean_score_gain"),
+    },
+    "environments/scienceworld_pilot.py": {
+        "manifest": (),
+        "collect_training_demonstrations": (),
+        "run_pilot": (),
+        "NearestNeighborPolicy": ("demonstrations", "seed"),
+    },
     "cognition/tasks.py": {"parse": ("message",), "dequeue": ("messages",)},
     "cognition/critic.py": {"review": ("trace", "outcome")},
     "cognition/world_model.py": {
@@ -87,9 +117,12 @@ SIGNATURES = {
         "predict": ("before", "action"),
         "simulate": ("before", "action", "sample"),
         "rollout": ("before", "actions", "max_branches"),
+        "scope": ("before", "action"),
         "calibrate": (),
         "hypothesize": ("action", "min_support"),
+        "select_experiment": ("hypothesis_report",),
         "evaluate_hypothesis": ("hypothesis",),
+        "assess_intervention": ("action", "min_support"),
     },
     "senses/fs.py": {"list": ("p",), "read": ("p",), "stat": ("p",)},
     "senses/web.py": {"fetch": ("url",)},
@@ -103,7 +136,15 @@ SIGNATURES = {
     "body/budget.py": {"spend": ("n",), "remaining": (), "replenish": ()},
     "body/lifecycle.py": {"advance": ("state",), "rest": ("state",)},
     "body/health.py": {"sample": (), "degraded": ()},
-    "self/model.py": {"update": ("observation",), "describe": (), "procedures": ()},
+    "self/model.py": {
+        "update": ("observation",),
+        "describe": (),
+        "procedures": (),
+        "capabilities": (),
+        "identity_report": (),
+        "identity_snapshot": ("label",),
+        "identity_audit": (),
+    },
     "self/narrative.py": {"append": ("event",), "read_recent": ()},
     "self/journal.py": {"write": ("entry",)},
     "self/docs.py": {"render": ("state",)},
@@ -114,10 +155,24 @@ SIGNATURES = {
     "research/beliefs.py": {
         "assert_": ("claim", "source", "confidence"),
         "contradict": ("claim",),
+        "revision": ("confidence", "outcomes", "prior_weight"),
+        "revision_for_fact": ("fact_id", "prior_weight"),
         "resolve": ("fact_id", "outcome", "source", "state"),
         "calibration": (),
     },
     "research/explore.py": {"next_question": (), "read": ("question", "tick", "checkpoint_id", "known_sources"), "challenge": ("fact_id", "tick", "checkpoint_id", "known_sources")},
+    "research/social.py": {
+        "observe": ("sender", "claim", "evidence_id"),
+        "attribute_goal": ("sender", "goal", "evidence_id"),
+        "assess_trust": ("sender", "outcomes"),
+        "describe": ("sender",),
+    },
+    "self/improvement.py": {
+        "propose": ("title", "mechanism", "experiment"),
+        "evaluate": ("proposal_id", "evaluation"),
+        "promote": ("proposal_id", "authority"),
+        "get": ("proposal_id",),
+    },
     "comms/report.py": {"digest": ("state",)},
     "config.py": {"settings": ("env",)},
     "main.py": {"main": ("argv",)},
@@ -132,9 +187,25 @@ METHODS = {
         "weighted": ("self", "items", "weights"),
     },
     ("cognition/verify.py", "Verdict"): {"__init__": ("self", "pass_", "reason")},
+    ("environments/scienceworld.py", "Episode"): {
+        "reset": ("self", "task_name", "variation", "simplifications"),
+        "benchmark_metadata": ("self", "task_name"),
+        "gold_action_sequence": ("self", "task_name", "variation", "simplifications"),
+        "actions": ("self",),
+        "step": ("self", "action"),
+        "close": ("self",),
+        "__enter__": ("self",),
+        "__exit__": ("self", "exc_type", "exc_value", "traceback"),
+    },
+    ("environments/scienceworld_pilot.py", "NearestNeighborPolicy"): {
+        "select_action": ("self", "observation", "valid_actions"),
+    },
 }
 
-NON_STDLIB_ALLOWED = {("research/extract.py", "pypdf")}
+NON_STDLIB_ALLOWED = {
+    ("research/extract.py", "pypdf"),
+    ("environments/scienceworld.py", "scienceworld"),
+}
 
 RANDOMNESS_MARKERS = (
     "import random",
@@ -222,7 +293,7 @@ class TestContracts(unittest.TestCase):
 
 
 class TestStandingRules(unittest.TestCase):
-    def test_imports_are_stdlib_except_pypdf_in_extract(self):
+    def test_imports_are_stdlib_except_documented_optional_dependencies(self):
         stdlib = set(sys.stdlib_module_names)
         for rel in MODULES:
             for name in imports_of(ROOT / rel):
@@ -241,6 +312,21 @@ class TestStandingRules(unittest.TestCase):
                 continue
             with self.subTest(module=rel):
                 self.assertNotIn("pypdf", (ROOT / rel).read_text())
+
+    def test_scienceworld_is_only_imported_when_constructing_episode(self):
+        tree = ast.parse(
+            (ROOT / "environments/scienceworld.py").read_text(),
+            filename="environments/scienceworld.py",
+        )
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                imported = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                imported = [(node.module or "").split(".")[0]]
+            else:
+                imported = []
+            with self.subTest(node=type(node).__name__):
+                self.assertNotIn("scienceworld", imported)
 
     def test_only_rng_touches_randomness(self):
         for rel in MODULES:

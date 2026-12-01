@@ -32,6 +32,7 @@ def _entropy(values):
 class TestBehaviorPatterns(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        watchdog.arm()
         cls._sandbox = support.temp_dir(prefix="marrow-behavior-sandbox-")
         cls._store = support.isolated_store()
         cls.sandbox = cls._sandbox.__enter__()

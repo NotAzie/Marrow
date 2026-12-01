@@ -6,11 +6,13 @@
 - `decay(vec, dt) -> vec`
 - `satisfy(vec, drive, amount) -> vec`
 - `affect(vec) -> str`
+- `revise(weights, outcomes) -> weights`
+- `resolve_conflict(vec, weights=None) -> report`
 - `demote_stalled(goals, n) -> goals`
 
 **Inputs:** `vec` = dict[str, float] drive levels; `dt` = seconds elapsed, float >= 0; `drive` = key present in `vec`; `amount` = float > 0; `goals` = ordered list of goal records with a per-goal last-progress tick; `n` = int, ticks without progress that counts as stalled.
 
-**Outputs:** A new dict for `decay`/`satisfy` (input not mutated); `affect` returns one label from a fixed closed vocabulary; `demote_stalled` returns a new ordered list where goals stalled for `n` or more ticks are moved behind the others, their content unchanged.
+**Outputs:** A new dict for `decay`/`satisfy`/`revise` (input not mutated); `affect` returns one label from a fixed closed vocabulary; `demote_stalled` returns a new ordered list where goals stalled for `n` or more ticks are moved behind the others, their content unchanged.
 
 **Model:** `decay` multiplies each level by `exp(-0.1 * dt)` and clamps. `satisfy` subtracts `amount` from the named drive — a met need lowers the level — and clamps. The affect vocabulary is closed: `content`, `curious`, `anxious`, `frustrated`, `bored`, chosen by mean level and spread (mean >= 0.75 -> `frustrated`; spread >= 0.5 -> `anxious`; mean >= 0.5 -> `curious`; mean >= 0.25 -> `content`; else `bored`). `demote_stalled` has no tick parameter, so the newest `last_progress` in the batch stands in for the current tick.
 
