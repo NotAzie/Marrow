@@ -177,12 +177,13 @@ class TestLifecycle(unittest.TestCase):
             self.assertEqual(checkpoint.list(), [])
 
     def test_advance_charges_before_the_tick_and_returns_its_checkpoint(self):
-        from marrow.body import budget, lifecycle
+        from marrow.body import budget, lifecycle, watchdog
         from marrow.hands import checkpoint
         from marrow.hands.exec import _CHARGED_OPS
         from marrow.memory import episodic
 
         with support.temp_dir(), support.isolated_store():
+            watchdog.arm()
             state = support.make_state()
             result = lifecycle.advance(state)
             self.assertEqual(result["kind"], "tick")

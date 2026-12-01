@@ -1,6 +1,7 @@
 """Contract tests for cognition/. One TestCase per module; contracts/cognition/."""
 
 import hashlib
+import math
 import os
 import unittest
 from unittest import mock
@@ -9,6 +10,19 @@ from marrow.tests import support
 
 
 class TestGoals(unittest.TestCase):
+    def test_verified_success_ucb_rejects_corrupt_counters(self):
+        from marrow.cognition.goals import _verified_success_ucb
+
+        for skill in (
+            None,
+            {"task_attempts": True, "task_successes": True},
+            {"task_attempts": -1, "task_successes": 0},
+            {"task_attempts": 2, "task_successes": 3},
+        ):
+            with self.subTest(skill=skill):
+                score = _verified_success_ucb(skill, attempts=2, total_attempts=10)
+                self.assertAlmostEqual(score, 1 / 2 + math.sqrt(2.0 * math.log(11.0) / 3.0))
+
     def test_tired_goal_selector_does_not_substitute_an_action_for_real_rest(self):
         from marrow.cognition.goals import _least_attempted_action
 
@@ -133,6 +147,27 @@ class TestGoals(unittest.TestCase):
                       goal_queue=[stale, sharp], tick=20, seed=8)
         ranked = _queue(state, [])
         self.assertEqual(ranked[0]["id"], "stale")
+
+    def test_scheduler_uses_resolved_drive_conflict_for_priority(self):
+        from marrow.core.tick import _queue
+        from marrow.tests.support import make_goal
+        from marrow.core.state import State
+
+        curiosity = make_goal("goal-curiosity", progress=0.2)
+        safety = make_goal("goal-safety", progress=0.9)
+        state = State(
+            drives={"curiosity": 0.8, "safety": 0.2},
+            memory_ref="mem:conflict",
+            self_model={
+                "goal_last_selected": {},
+                "drive_conflict": {"selected": "safety"},
+            },
+            goal_queue=[curiosity, safety],
+            tick=5,
+            seed=8,
+        )
+        ranked = _queue(state, [curiosity, safety])
+        self.assertEqual(ranked[0]["id"], "goal-safety")
 
     def test_generated_progress_comes_from_measured_action_success_delta(self):
         from marrow.cognition.goals import generate
@@ -260,6 +295,8 @@ class TestPlan(unittest.TestCase):
             one = observe(initial, first, middle, {"effect": "file created", "ok": True})
             two = observe(middle, second, final, {"effect": "file updated", "ok": True})
             episodic.append({"t": 1, "kind": "tick", "body": {"world_transitions": [one, two]}})
+            episodic.append({"t": 2, "kind": "tick", "body": {"world_transitions": [one, two]}})
+            episodic.append({"t": 3, "kind": "tick", "body": {"world_transitions": [one, two]}})
 
             before_budget = budget.remaining()
             trace = dry_run([first, second], support.make_state())
@@ -301,6 +338,37 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(trace[0]["world_prediction"]["samples"], 3)
         self.assertEqual(trace[0]["predicted_effect"], "learned read transition")
         self.assertEqual(trace[0]["simulated_successor"]["status"], "known")
+        self.assertEqual(trace[0]["simulated_successor"]["kind"], "observed_replay")
+
+    def test_dry_run_labels_low_support_replay_as_example_not_forecast(self):
+        import os
+        from unittest import mock
+
+        from marrow.cognition.plan import dry_run
+        from marrow.cognition.world_model import capture, observe
+        from marrow.memory import episodic
+
+        with support.temp_dir() as root, support.isolated_store(), mock.patch.dict(
+            os.environ, {"MARROW_SANDBOX": str(root)}
+        ):
+            target = root / "note.txt"
+            target.write_text("stable state", encoding="utf-8")
+            step = {"op": "read", "args": {"path": "note.txt"}}
+            before = capture(step)
+            transition = observe(
+                before, step, before,
+                {"effect": "historically read", "ok": True},
+            )
+            episodic.append({
+                "t": 1, "kind": "tick", "body": {"world_transitions": [transition]},
+            })
+
+            trace = dry_run([step], support.make_state())
+
+        self.assertEqual(trace[0]["world_prediction"]["status"], "low_support")
+        self.assertEqual(trace[0]["predicted_effect"], "file read")
+        self.assertEqual(trace[0]["simulated_successor"]["kind"], "observed_replay")
+        self.assertEqual(trace[0]["simulated_successor"]["samples"], 1)
 
     def test_composed_review_is_grounded_in_recorded_action_outcomes(self):
         from marrow.cognition.plan import expand

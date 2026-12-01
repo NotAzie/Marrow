@@ -14,6 +14,7 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertIn("Emerging", report)
         self.assertIn("Robust", report)
         self.assertIn("Not demonstrated; no behavioral test", report)
+        self.assertIn("metaphysical free will are not established", report)
 
     def test_each_capability_has_evidence_and_a_limit(self):
         from marrow.self.capabilities import scorecard
@@ -30,9 +31,35 @@ class TestCapabilityScorecard(unittest.TestCase):
         from marrow.self.capabilities import scorecard
 
         entries = {entry["name"]: entry for entry in scorecard()}
-        for name in ("Qualia", "Phenomenal consciousness", "Sentience"):
+        for name in ("Qualia", "Phenomenal consciousness", "Sentience", "Free will",
+                     "Lived empathy"):
             self.assertEqual(entries[name]["status"], "Unknown")
             self.assertIn("not established", entries[name]["limit"].lower())
+
+    def test_scorecard_covers_unproven_functional_analogues_without_overclaiming(self):
+        from marrow.self.capabilities import scorecard
+
+        entries = {entry["name"]: entry for entry in scorecard()}
+        expected = {
+            "Internal state representation": "Emerging",
+            "Intentionality": "Emerging",
+            "Operational autonomous choice": "Emerging",
+            "Tacit knowledge": "Absent",
+            "Autopoiesis": "Absent",
+            "Drive conflict resolution": "Emerging",
+            "Value formation": "Emerging",
+            "Reflection": "Emerging",
+            "Robustness against self-delusion": "Emerging",
+            "Environmental adaptation": "Emerging",
+            "Social reasoning": "Emerging",
+        }
+        for name, status in expected.items():
+            with self.subTest(capability=name):
+                self.assertEqual(entries[name]["status"], status)
+                self.assertTrue(entries[name]["evidence"].strip())
+                self.assertTrue(entries[name]["limit"].strip())
+        self.assertIn("objective/criterion mismatch",
+                      entries["Robustness against self-delusion"]["limit"])
 
     def test_scorecard_distinguishes_functional_affect_from_felt_emotion(self):
         from marrow.self.capabilities import scorecard
@@ -55,6 +82,8 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertIn("bounded multi-step scenarios", entry["evidence"])
         self.assertIn("semantic-store fingerprint", entry["evidence"])
         self.assertIn("budget state", entry["evidence"])
+        self.assertIn("opt-in ScienceWorld records", entry["evidence"])
+        self.assertIn("variation abstains as unknown", entry["evidence"])
 
     def test_behavioral_adaptation_is_emerging_and_bounded_to_verified_operations(self):
         from marrow.self.capabilities import scorecard
@@ -69,7 +98,8 @@ class TestCapabilityScorecard(unittest.TestCase):
 
         entry = next(row for row in scorecard() if row["name"] == "Procedural learning")
         self.assertEqual(entry["status"], "Emerging")
-        self.assertIn("parameterized action-sequence", entry["evidence"])
+        self.assertIn("code-versioned catalog", entry["evidence"])
+        self.assertIn("not an isolated evaluator", entry["limit"])
         self.assertIn("does not optimize steps", entry["limit"])
 
     def test_predictive_calibration_is_separate_from_belief_confidence(self):
@@ -82,7 +112,7 @@ class TestCapabilityScorecard(unittest.TestCase):
                       entries["Predictive calibration"]["limit"])
         self.assertEqual(entries["Confidence calibration"]["status"], "Emerging")
         self.assertIn("unauthenticated", entries["Confidence calibration"]["limit"])
-        self.assertIn("do not revise future", entries["Confidence calibration"]["limit"])
+        self.assertIn("exchangeability", entries["Confidence calibration"]["limit"])
         self.assertIn("no internal confidence estimator",
                       entries["Uncertainty estimation"]["limit"])
         self.assertIn("independently sourced outcomes",
@@ -109,10 +139,24 @@ class TestCapabilityScorecard(unittest.TestCase):
 
         entry = next(row for row in scorecard() if row["name"] == "Task-specific verification")
         self.assertEqual(entry["status"], "Emerging")
-        self.assertIn("file splits against pre-action source bytes", entry["evidence"])
-        self.assertIn("externally authored task contracts", entry["evidence"])
-        self.assertIn("fact-id and counterevidence snapshots", entry["evidence"])
-        self.assertIn("autonomous goals still lack externally grounded task specifications", entry["limit"])
+        self.assertIn("derives criteria from typed goals", entry["evidence"])
+        self.assertIn("goals cannot be overridden by inbox content", entry["evidence"])
+        self.assertIn("not an isolated evaluator service", entry["limit"])
+        self.assertIn("not open-ended intent", entry["limit"])
+        self.assertIn("multi-step tasks", entry["limit"])
+
+    def test_environment_adapter_is_not_claimed_as_policy_grounding(self):
+        from marrow.self.capabilities import scorecard
+
+        entry = next(row for row in scorecard() if row["name"] == "Interactive environment grounding")
+        self.assertEqual(entry["status"], "Absent")
+        self.assertIn("simulator's gold path reached full score", entry["evidence"])
+        self.assertIn("caller-sourced experience can be recorded", entry["evidence"])
+        self.assertIn("random control scored -100 on all 30 exploratory boil variations", entry["evidence"])
+        self.assertIn("15 follow-up episodes across three seeds", entry["evidence"])
+        self.assertIn("external-caller recording", entry["limit"])
+        self.assertIn("No MARROW policy is connected", entry["limit"])
+        self.assertIn("Held-out policy transfer", entry["limit"])
 
 
 if __name__ == "__main__":

@@ -7,6 +7,8 @@ DECAY_PER_SECOND = 0.1
 
 # The closed vocabulary `affect` returns; see contracts/core/drives.md.
 AFFECT_LABELS = ("content", "curious", "anxious", "frustrated", "bored")
+MIN_VALUE_WEIGHT = 0.5
+MAX_VALUE_WEIGHT = 1.5
 
 
 def _is_number(value):
@@ -59,6 +61,97 @@ def affect(vec):
     if mean >= 0.25:
         return "content"
     return "bored"
+
+
+# Contract signature: revise(weights, outcomes) -> weights
+def revise(weights, outcomes):
+    """Revise bounded value weights from independently measured task outcomes."""
+    if not isinstance(weights, dict) or not weights:
+        raise ValueError("weights must be a non-empty dict")
+    if not isinstance(outcomes, list):
+        raise ValueError("outcomes must be a list")
+    revised = {}
+    for name, weight in weights.items():
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or isinstance(weight, bool)
+            or not isinstance(weight, (int, float))
+            or not math.isfinite(weight)
+        ):
+            raise ValueError("value weights must be named finite numbers")
+        revised[name] = min(
+            MAX_VALUE_WEIGHT,
+            max(MIN_VALUE_WEIGHT, float(weight)),
+        )
+
+    for outcome in outcomes:
+        if not isinstance(outcome, dict):
+            raise ValueError("outcome must be a dict")
+        if outcome.get("task_measured") is not True:
+            continue
+        success = outcome.get("task_success")
+        if not isinstance(success, bool):
+            continue
+        op = outcome.get("op")
+        target = None
+        if success:
+            if op in {"read", "grep", "diff", "run_test", "search_papers", "fetch_paper"}:
+                target = "curiosity"
+            elif op in {"write", "append", "compose_file", "split_file"}:
+                target = "competence"
+        else:
+            target = "safety"
+        if target in revised:
+            delta = 0.05 if success else 0.02
+            revised[target] = min(
+                MAX_VALUE_WEIGHT,
+                max(MIN_VALUE_WEIGHT, revised[target] + delta),
+            )
+    return revised
+
+
+# Contract signature: resolve_conflict(vec, weights=None) -> report
+def resolve_conflict(vec, weights=None):
+    """Arbitrate competing unmet needs using deficits, weights, and safety floor."""
+    _check_vec(vec)
+    if weights is None:
+        weights = {name: 1.0 for name in vec}
+    if not isinstance(weights, dict):
+        raise ValueError("weights must be a dict")
+
+    safety_floor = 0.55
+    ranked = []
+    for name, level in vec.items():
+        weight = weights.get(name, 1.0)
+        if (
+            isinstance(weight, bool)
+            or not isinstance(weight, (int, float))
+            or not math.isfinite(weight)
+        ):
+            raise ValueError("value weights must be finite numbers")
+        weight = min(MAX_VALUE_WEIGHT, max(MIN_VALUE_WEIGHT, float(weight)))
+        deficit = 1.0 - level
+        priority = deficit * weight
+        if name == "safety":
+            priority = max(priority, (safety_floor - level) * 2.0)
+        ranked.append({
+            "drive": name,
+            "level": level,
+            "deficit": round(deficit, 6),
+            "weight": round(weight, 6),
+            "priority": round(priority, 6),
+        })
+    ranked.sort(
+        key=lambda row: (-row["priority"], row["drive"]),
+    )
+    return {
+        "status": "resolved",
+        "selected": ranked[0]["drive"] if ranked else None,
+        "ranking": ranked,
+        "safety_floor": safety_floor,
+        "limit": "This is a bounded hand-authored arbitration policy, not adaptive value formation or subjective affect.",
+    }
 
 
 def demote_stalled(goals, n):

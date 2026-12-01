@@ -178,8 +178,10 @@ def isolated_store():
     or it would see records from the previous run.
     """
     previous = os.environ.get("MARROW_DATA")
+    previous_budget = os.environ.get("MARROW_BUDGET")
     with tempfile.TemporaryDirectory(prefix="marrow-data-") as path:
         os.environ["MARROW_DATA"] = path
+        os.environ["MARROW_BUDGET"] = "100"
         try:
             yield Path(path)
         finally:
@@ -187,3 +189,7 @@ def isolated_store():
                 os.environ.pop("MARROW_DATA", None)
             else:
                 os.environ["MARROW_DATA"] = previous
+            if previous_budget is None:
+                os.environ.pop("MARROW_BUDGET", None)
+            else:
+                os.environ["MARROW_BUDGET"] = previous_budget

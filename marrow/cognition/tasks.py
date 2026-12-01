@@ -1,22 +1,14 @@
-"""Externally authored task contracts. Contract: contracts/cognition/tasks.md"""
+"""Typed inbox task contracts. Contract: contracts/cognition/tasks.md"""
 
 import json
 import os
 from pathlib import Path
 
-from marrow.cognition import verify
+from marrow.cognition import evaluator_catalog, verify
 from marrow.hands import sandbox
 
 _TASK_MARKER = "marrow_task"
 MAX_PENDING_TASKS = 100
-_ARTIFACT_CRITERIA = frozenset({
-    "file_content",
-    "filesystem_effect",
-    "filesystem_observation",
-    "source_claims",
-    "file_split",
-    "filesystem_checks",
-})
 
 
 # Contract signature: parse(message) -> task | None
@@ -38,22 +30,39 @@ def parse(message):
         return None
     if not isinstance(document, dict) or _TASK_MARKER not in document:
         return None
-    if document.get(_TASK_MARKER) != 1 or isinstance(document.get(_TASK_MARKER), bool):
+    if document.get(_TASK_MARKER) != 2 or isinstance(document.get(_TASK_MARKER), bool):
         raise ValueError("unsupported marrow_task version")
+    if "objective" in document or "acceptance" in document:
+        raise ValueError("version 2 uses a typed goal; objective and acceptance are not accepted")
 
     task_id = document.get("id")
-    objective = document.get("objective")
     if "milestones" in document:
-        milestones = _parse_project(source_id, task_id, objective, document.get("milestones"))
+        if set(document) != {_TASK_MARKER, "id", "milestones"}:
+            raise ValueError("project envelope has unsupported fields")
+        milestones = _parse_project(source_id, task_id, document.get("milestones"))
         return milestones[0]
-    steps = document.get("steps")
-    acceptance = document.get("acceptance")
     if not isinstance(task_id, str) or not task_id.strip():
         raise ValueError("task id must be a non-empty string")
-    if not isinstance(objective, str) or not objective.strip():
-        raise ValueError("task objective must be a non-empty string")
-    if not isinstance(steps, list) or not steps:
-        raise ValueError("task steps must be a non-empty list")
+    catalog_case = None
+    if "evaluator_case" in document:
+        if set(document) != {_TASK_MARKER, "id", "evaluator_case", "steps"}:
+            raise ValueError(
+                "evaluator-case tasks cannot supply their own goal or unsupported fields"
+            )
+        catalog_case = evaluator_catalog.resolve(document["evaluator_case"])
+        goal = catalog_case["goal"]
+    else:
+        if not set(document).issubset({_TASK_MARKER, "id", "goal", "steps"}):
+            raise ValueError("task envelope has unsupported fields")
+        goal = document.get("goal")
+    steps = document.get("steps")
+    if not isinstance(steps, list) or len(steps) != 1:
+        raise ValueError("version 2 requires exactly one step")
+    if (not isinstance(goal, dict) or set(goal) != {"kind", "path", "expected"}
+            or goal.get("kind") != "file_content"
+            or not isinstance(goal.get("path"), str) or not goal["path"].strip()
+            or not isinstance(goal.get("expected"), str)):
+        raise ValueError("goal must be file_content with a path and string expected content")
     detached_steps = []
     for index, step in enumerate(steps):
         if not isinstance(step, dict) or set(step) != {"op", "args"}:
@@ -65,71 +74,36 @@ def parse(message):
             raise ValueError(f"task step {index} args must be an object")
         detached_steps.append({"op": op, "args": _json_copy(args, f"step {index} args")})
 
-    if not isinstance(acceptance, list) or not acceptance:
-        raise ValueError("task acceptance must be a non-empty list")
-    detached_acceptance = _json_copy(acceptance, "acceptance")
-    for criterion in detached_acceptance:
-        if isinstance(criterion, dict) and criterion.get("kind") == "file_content":
-            expected = criterion.get("expected")
-            if isinstance(expected, str):
-                criterion["expected"] = expected.encode("utf-8")
-        elif (isinstance(criterion, dict) and criterion.get("kind") == "filesystem_effect"
-              and criterion.get("op") == "move" and isinstance(criterion.get("expected"), str)):
-            criterion["expected"] = criterion["expected"].encode("utf-8")
+    step = detached_steps[0]
+    if step["op"] not in {"write", "append", "compose_file"}:
+        raise ValueError("file_content goals support only write, append, or compose_file")
+    if step["args"].get("path") != goal["path"]:
+        raise ValueError("step path must match the typed goal path")
+    detached_goal = _json_copy(goal, "goal")
+    detached_acceptance = [{
+        "kind": "file_content",
+        "name": "typed goal exact file content",
+        "op": step["op"],
+        "path": detached_goal["path"],
+        "expected": detached_goal["expected"].encode("utf-8"),
+    }]
     verify.validate(detached_acceptance)
-    kinds = {criterion.get("kind") for criterion in detached_acceptance
-             if isinstance(criterion, dict)}
-    if not kinds.intersection(_ARTIFACT_CRITERIA):
-        raise ValueError("task acceptance needs a non-generic artifact or environment criterion")
-    covered = [
-        any(_criterion_covers(criterion, [step]) for criterion in detached_acceptance)
-        for step in detached_steps
-    ]
-    if not any(covered):
-        raise ValueError("task acceptance does not cover any task action")
-    for index, is_covered in enumerate(covered, 1):
-        if not is_covered:
-            raise ValueError(f"task acceptance does not cover task step {index} ({detached_steps[index - 1]['op']})")
 
-    return {
+    task = {
         "id": task_id,
         "source_id": source_id,
-        "objective": objective,
+        "goal": detached_goal,
         "steps": detached_steps,
         "acceptance": detached_acceptance,
     }
-
-
-# Contract signature: _criterion_covers(criterion, steps) -> bool
-def _criterion_covers(criterion, steps):
-    """Require at least one acceptance predicate to cover a declared step."""
-    kind = criterion.get("kind") if isinstance(criterion, dict) else None
-    for step in steps:
-        op = step["op"]
-        args = step["args"]
-        if kind in {"file_content", "filesystem_effect", "filesystem_observation"}:
-            if criterion.get("op") != op:
-                continue
-            keys = {
-                "file_content": ("path",),
-                "filesystem_effect": ("path",) if op in {"delete", "mkdir"} else ("source", "destination"),
-                "filesystem_observation": ("path", "pattern") if op == "grep" else
-                    ("left", "right") if op == "diff" else ("path",),
-            }[kind]
-            if all(criterion.get(key) == args.get(key) for key in keys):
-                return True
-        elif kind == "source_claims" and op == "extract_claims":
-            if criterion.get("path") == args.get("path"):
-                return True
-        elif kind == "file_split" and op == "split_file":
-            if (criterion.get("source") == args.get("path")
-                    and criterion.get("directory") == args.get("directory")
-                    and criterion.get("lines_per_file", 20) == args.get("lines_per_file", 20)):
-                return True
-        elif kind == "filesystem_checks" and op == "run_test":
-            if criterion.get("checks") == args.get("checks"):
-                return True
-    return False
+    if catalog_case is not None:
+        task.update({
+            "evaluation_authority": "curated_catalog",
+            "evaluation_catalog": catalog_case["catalog_id"],
+            "evaluation_fingerprint": evaluator_catalog.fingerprint(),
+            "evaluation_case": catalog_case["case_id"],
+        })
+    return task
 
 
 # Contract signature: dequeue(messages) -> (task | None, rejected)
@@ -137,8 +111,7 @@ def dequeue(messages):
     """Enqueue valid inbox contracts and pop one in FIFO order."""
     if not isinstance(messages, (list, tuple)):
         raise ValueError("messages must be an inbox message list")
-    queue, source = _load_queue()
-    rejected = []
+    queue, source, rejected = _load_queue()
     known_sources = {entry["id"] for entry in queue}
     for message in messages:
         project_rows = None
@@ -207,36 +180,78 @@ def _json_copy(value, label):
         raise ValueError(f"{label} must contain only finite JSON values: {exc}") from exc
 
 
-# Contract signature: _parse_project(source_id, task_id, objective, milestones) -> list[task]
-def _parse_project(source_id, task_id, objective, milestones):
+# Contract signature: _parse_project(source_id, task_id, milestones) -> list[task]
+def _parse_project(source_id, task_id, milestones):
     """Validate every milestone independently and retain original provenance."""
     if not isinstance(task_id, str) or not task_id.strip():
         raise ValueError("project id must be a non-empty string")
-    if not isinstance(objective, str) or not objective.strip():
-        raise ValueError("project objective must be a non-empty string")
     if not isinstance(milestones, list) or not 2 <= len(milestones) <= MAX_PENDING_TASKS:
         raise ValueError("project must contain 2 through 100 milestones")
     parsed = []
     for index, milestone in enumerate(milestones, 1):
-        if not isinstance(milestone, dict) or set(milestone) != {"name", "steps", "acceptance"}:
-            raise ValueError(f"project milestone {index} must contain name, steps, and acceptance")
+        if (
+            not isinstance(milestone, dict)
+            or not {"name", "goal", "steps"} <= set(milestone)
+            or not set(milestone) <= {"name", "goal", "steps", "depends_on"}
+        ):
+            raise ValueError(f"project milestone {index} must contain name, goal, and steps")
         name = milestone.get("name")
         if not isinstance(name, str) or not name.strip():
             raise ValueError(f"project milestone {index} name must be non-empty")
+        dependencies = milestone.get("depends_on", [])
+        if not isinstance(dependencies, list):
+            raise ValueError(f"project milestone {index} depends_on must be a list")
+        if any(
+            isinstance(dependency, bool)
+            or not isinstance(dependency, int)
+            or dependency < 1
+            or dependency > len(milestones)
+            or dependency == index
+            for dependency in dependencies
+        ):
+            raise ValueError(f"project milestone {index} has an invalid dependency")
+        if len(set(dependencies)) != len(dependencies):
+            raise ValueError(f"project milestone {index} has duplicate dependencies")
         subtask = {
-            "marrow_task": 1,
+            "marrow_task": 2,
             "id": f"{task_id}-milestone-{index}",
-            "objective": f"{objective.strip()} — {name.strip()}",
+            "goal": milestone["goal"],
             "steps": milestone["steps"],
-            "acceptance": milestone["acceptance"],
         }
         internal_source = f"{source_id}::milestone-{index}"
         task = parse({"id": internal_source, "text": json.dumps(subtask)})
         task["source_id"] = source_id
         task["project_id"] = task_id
-        task["milestone"] = {"index": index, "count": len(milestones), "name": name.strip()}
+        task["milestone"] = {
+            "index": index,
+            "count": len(milestones),
+            "name": name.strip(),
+        }
+        if dependencies:
+            task["milestone"]["depends_on"] = list(dependencies)
         parsed.append(task)
-    return parsed
+    order = _validate_project_dependencies(parsed)
+    by_index = {row["milestone"]["index"]: row for row in parsed}
+    return [by_index[index] for index in order]
+
+
+def _validate_project_dependencies(parsed):
+    remaining = {
+        row["milestone"]["index"]: row["milestone"].get("depends_on", [])
+        for row in parsed
+    }
+    completed = set()
+    order = []
+    while remaining:
+        ready = sorted(index for index, dependencies in remaining.items()
+                       if set(dependencies).issubset(completed))
+        if not ready:
+            raise ValueError("project milestone dependencies contain a cycle")
+        for index in ready:
+            completed.add(index)
+            order.append(index)
+            del remaining[index]
+    return order
 
 
 # Contract signature: _project_rows(message) -> rows | None
@@ -250,19 +265,26 @@ def _project_rows(message):
         return None
     if not isinstance(document, dict) or _TASK_MARKER not in document or "milestones" not in document:
         return None
-    if document.get(_TASK_MARKER) != 1 or isinstance(document.get(_TASK_MARKER), bool):
+    if document.get(_TASK_MARKER) != 2 or isinstance(document.get(_TASK_MARKER), bool):
         raise ValueError("unsupported marrow_task version")
+    if "objective" in document or "acceptance" in document:
+        raise ValueError("version 2 uses typed milestone goals, not objective or acceptance fields")
+    if set(document) != {_TASK_MARKER, "id", "milestones"}:
+        raise ValueError("project envelope has unsupported fields")
     parsed = _parse_project(message.get("id"), document.get("id"),
-                            document.get("objective"), document.get("milestones"))
+                            document.get("milestones"))
     rows = []
-    for task, source_milestone in zip(parsed, document["milestones"]):
+    milestones_by_index = {
+        index: milestone for index, milestone in enumerate(document["milestones"], 1)
+    }
+    for task in parsed:
         index = task["milestone"]["index"]
+        source_milestone = milestones_by_index[index]
         normalized = {
-            "marrow_task": 1,
+            "marrow_task": 2,
             "id": task["id"],
-            "objective": task["objective"],
+            "goal": source_milestone["goal"],
             "steps": source_milestone["steps"],
-            "acceptance": source_milestone["acceptance"],
         }
         queue_id = f"{message['id']}::milestone-{index}"
         rows.append((task, json.dumps(normalized, allow_nan=False), {
@@ -276,7 +298,7 @@ def _project_rows(message):
 def _load_queue():
     path = _store_path()
     if not path.exists():
-        return [], []
+        return [], [], []
     try:
         with path.open("r", encoding="utf-8") as stream:
             rows = json.load(stream)
@@ -285,6 +307,7 @@ def _load_queue():
     if not isinstance(rows, list):
         raise ValueError(f"task queue {path} must contain a list")
     queue = []
+    rejected = []
     for row in rows:
         if (not isinstance(row, dict) or not isinstance(row.get("id"), str)
                 or not isinstance(row.get("text"), str)):
@@ -294,7 +317,22 @@ def _load_queue():
             not isinstance(procedure_id, str) or not procedure_id.startswith("proc-")
         ):
             raise ValueError(f"task queue {path} contains a malformed procedure id")
-        parse(row)
+        try:
+            parse(row)
+        except ValueError as exc:
+            try:
+                document = json.loads(row["text"])
+            except json.JSONDecodeError:
+                document = None
+            if (isinstance(document, dict)
+                    and document.get(_TASK_MARKER) == 1
+                    and not isinstance(document.get(_TASK_MARKER), bool)):
+                rejected.append({
+                    "source_id": row.get("source_id", row["id"]),
+                    "reason": f"legacy queued task rejected: {exc}",
+                })
+                continue
+            raise
         stored = {"id": row["id"], "text": row["text"],
                   **({"procedure_id": procedure_id} if procedure_id is not None else {})}
         project_id = row.get("project_id")
@@ -304,7 +342,8 @@ def _load_queue():
             if (not isinstance(project_id, str) or not project_id.strip()
                     or not isinstance(source_id, str) or not source_id.strip()
                     or not isinstance(milestone, dict)
-                    or set(milestone) != {"index", "count", "name"}
+                    or not set(milestone) <= {"index", "count", "name", "depends_on"}
+                    or not {"index", "count", "name"} <= set(milestone)
                     or not isinstance(milestone.get("index"), int)
                     or isinstance(milestone.get("index"), bool)
                     or not isinstance(milestone.get("count"), int)
@@ -313,12 +352,21 @@ def _load_queue():
                     or not isinstance(milestone.get("name"), str)
                     or not milestone["name"].strip()):
                 raise ValueError(f"task queue {path} contains malformed project metadata")
+            dependencies = milestone.get("depends_on", [])
+            if (
+                not isinstance(dependencies, list)
+                or any(isinstance(item, bool) or not isinstance(item, int)
+                       or item < 1 or item > milestone["count"]
+                       or item == milestone["index"] for item in dependencies)
+                or len(set(dependencies)) != len(dependencies)
+            ):
+                raise ValueError(f"task queue {path} contains malformed project dependencies")
             stored.update({"project_id": project_id, "source_id": source_id,
                            "milestone": _json_copy(milestone, "stored milestone")})
         elif source_id is not None or milestone is not None:
             raise ValueError(f"task queue {path} contains incomplete project metadata")
         queue.append(stored)
-    return queue, _json_copy(queue, "stored task queue")
+    return queue, _json_copy(rows, "stored task queue"), rejected
 
 
 def _store_path():
@@ -364,6 +412,7 @@ def _resolve_procedure(message):
         if not isinstance(metadata, dict) or _value_type(detached_bindings[slot]) != metadata.get("type"):
             raise ValueError(f"procedure binding {slot!r} has the wrong value type")
     document["steps"] = _fill_template(template, detached_bindings)
+    del document["procedure_id"]
     del document["bindings"]
     expanded = dict(message)
     expanded["text"] = json.dumps(document, sort_keys=True, ensure_ascii=False, allow_nan=False)

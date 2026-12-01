@@ -4,6 +4,8 @@ One line each: the choice, the alternative rejected, and why. Append-only.
 
 ## Process
 
+- Decompose P0–P15 into reusable capability components and estimate mature-component coverage — rejected: one implementation or one percentage claiming a whole priority solved, because bounded tools solve only particular subproblems and leave composition/ground-truth gaps.
+
 - Contract first, body second — rejected: code first and document after, because the tests encode the contract and would drift from it within a day.
 - Assertions are never weakened to make a body pass; the contract changes instead — rejected: bending the test, which would have made every later test untrustworthy.
 - Stdlib `unittest` — rejected: pytest, because the MANIFEST dep rule is stdlib plus `pypdf` and a test runner is not worth an exception.
@@ -111,3 +113,7 @@ One line each: the choice, the alternative rejected, and why. Append-only.
 - Let the drive-derived affect label bias seeded action ties only after verified-success ranking and exploration-floor filtering — rejected allowing mood to override measured competence or starve actions, because affect should shape arbitration without becoming an ungrounded reward signal.
 - Induce a reusable routine only after two distinct independently accepted episodes match in operation sequence, argument keys, and scalar types, then expose changed scalar leaves as typed slots — rejected one-shot memorization and operation-sequence-only matching because neither distinguishes a reusable procedure from a stored trace or checks structural safety; invocations still require new acceptance predicates.
 - 2026-11-30 — Survey mature methods and benchmark before implementing P0–P15 — rejected building each roadmap label directly, because that duplicates established work and confuses features with demonstrated capabilities; implement only measured MARROW-specific gaps.
+- 2026-12-01 — External task version 2 uses one typed file-state goal as the source for its verifier predicate — rejected free-form objective plus caller-authored acceptance because contradictory representations let the old parser certify the wrong result; this closes that mismatch path only and does not establish intent, value, or sender identity.
+- 2026-12-01 — Curated evaluator cases resolve goals from a code-versioned catalog, while the inbox may supply only a matching-path action — rejected caller-selected goals as learning evidence because a passing predicate authored with the action is not independent outcome evidence; the catalog was later strengthened to six cases and retained the limitation that this in-process catalog is not an isolated general evaluator.
+- 2026-12-01 — Add a pinned optional ScienceWorld adapter, preserve the simulator's score separately from `done`, and keep it outside the core tick until an environment policy seam exists — rejected reimplementing environment dynamics or equating episode termination with success; benchmark gold-path performance is not MARROW competence.
+- 2026-12-01 — Make ScienceWorld transition persistence explicit opt-in and reuse the append-only episodic store plus exact-key world model — rejected default writes into MARROW's durable memory because benchmark sessions must be isolatable; recorded experience changes predictive evidence but does not show policy competence.

@@ -1,8 +1,15 @@
 """Sleep pass. Contract: contracts/memory/consolidate.md"""
 
+import json
+import os
+import re
+from collections import defaultdict
+from pathlib import Path
+
 # Episodes read per pass, and the confidence floor below which facts are pruned.
 BATCH = 50
 PRUNE_FLOOR = 0.2
+_WORD = re.compile(r"[a-z0-9]+")
 
 
 def sleep_pass(episodic, semantic):
@@ -41,6 +48,7 @@ def sleep_pass(episodic, semantic):
                 skipped.append({"statement": statement, "reason": str(exc)})
 
     pruned, _ = semantic.prune(PRUNE_FLOOR)
+    concepts_written = _extract_concepts(episodes)
     return {
         "checkpoint_id": checkpoint_id,
         "episodes_read": len(episodes),
@@ -48,6 +56,7 @@ def sleep_pass(episodic, semantic):
         "fact_ids": written,
         "facts_skipped": skipped,
         "pruned": pruned,
+        "concepts_written": concepts_written,
     }
 
 
@@ -75,3 +84,73 @@ def _claims(episode):
 
 def _already_stored(semantic, statement):
     return semantic.contains(statement)
+
+
+def _extract_concepts(episodes):
+    """Form bounded term co-occurrence concepts from repeated grounded claims."""
+    claim_terms = defaultdict(set)
+    claim_count = 0
+    for episode in episodes:
+        source = episode.get("id")
+        if not isinstance(source, str) or not source:
+            continue
+        for claim in _claims(episode):
+            statement = claim.get("statement")
+            if not isinstance(statement, str) or not statement.strip():
+                continue
+            terms = set(_WORD.findall(statement.lower()))
+            if len(terms) < 2:
+                continue
+            claim_count += 1
+            for term in terms:
+                claim_terms[term].update(terms - {term})
+
+    concepts = []
+    for term in sorted(claim_terms):
+        peers = sorted(claim_terms[term])
+        if len(peers) < 2:
+            continue
+        concepts.append({
+            "name": term,
+            "peers": peers[:32],
+            "support": len(peers),
+            "kind": "observational_term_concept",
+        })
+
+    if not concepts:
+        return 0
+
+    root = Path(os.environ.get("MARROW_DATA", str(Path(__file__).resolve().parents[1] / "data")))
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "concepts.json"
+    existing = []
+    if path.exists():
+        try:
+            existing_value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"concept store is unreadable: {exc}") from exc
+        if not isinstance(existing_value, list):
+            raise ValueError("concept store has an invalid shape")
+        existing = existing_value
+
+    by_name = {row["name"]: row for row in existing if isinstance(row, dict) and isinstance(row.get("name"), str)}
+    added = 0
+    for concept in concepts:
+        previous = by_name.get(concept["name"])
+        if previous == concept:
+            continue
+        if previous is None:
+            added += 1
+        by_name[concept["name"]] = concept
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        json.dumps(
+            [by_name[name] for name in sorted(by_name)],
+            sort_keys=True,
+            ensure_ascii=False,
+            allow_nan=False,
+        ),
+        encoding="utf-8",
+    )
+    os.replace(temporary, path)
+    return added

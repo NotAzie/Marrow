@@ -180,17 +180,14 @@ class TestAWholeLife(unittest.TestCase):
         from marrow.memory import episodic
 
         project = {
-            "marrow_task": 1, "id": "durable-project",
-            "objective": "Create a verified project artifact",
+            "marrow_task": 2, "id": "durable-project",
             "milestones": [
-                {"name": "draft", "steps": [{"op": "write", "args": {
-                    "path": "project.txt", "text": "draft"}}], "acceptance": [
-                    {"kind": "file_content", "name": "draft is exact", "op": "write",
-                     "path": "project.txt", "expected": "draft"}]},
-                {"name": "finalize", "steps": [{"op": "append", "args": {
-                    "path": "project.txt", "text": "-final"}}], "acceptance": [
-                    {"kind": "file_content", "name": "final is exact", "op": "append",
-                     "path": "project.txt", "expected": "draft-final"}]},
+                {"name": "draft",
+                 "goal": {"kind": "file_content", "path": "project.txt", "expected": "draft"},
+                 "steps": [{"op": "write", "args": {"path": "project.txt", "text": "draft"}}]},
+                {"name": "finalize",
+                 "goal": {"kind": "file_content", "path": "project.txt", "expected": "draft-final"},
+                 "steps": [{"op": "append", "args": {"path": "project.txt", "text": "-final"}}]},
             ],
         }
         with support.temp_dir() as sandbox, support.isolated_store() as store:
@@ -221,17 +218,14 @@ class TestAWholeLife(unittest.TestCase):
         from marrow.memory import episodic
 
         project = {
-            "marrow_task": 1, "id": "rollback-project",
-            "objective": "Create a verified project artifact",
+            "marrow_task": 2, "id": "rollback-project",
             "milestones": [
-                {"name": "draft", "steps": [{"op": "write", "args": {
-                    "path": "project.txt", "text": "draft"}}], "acceptance": [
-                    {"kind": "file_content", "name": "draft is exact", "op": "write",
-                     "path": "project.txt", "expected": "draft"}]},
-                {"name": "finalize", "steps": [{"op": "append", "args": {
-                    "path": "project.txt", "text": "-final"}}], "acceptance": [
-                    {"kind": "file_content", "name": "deliberately false acceptance", "op": "append",
-                     "path": "project.txt", "expected": "not-the-result"}]},
+                {"name": "draft",
+                 "goal": {"kind": "file_content", "path": "project.txt", "expected": "draft"},
+                 "steps": [{"op": "write", "args": {"path": "project.txt", "text": "draft"}}]},
+                {"name": "finalize",
+                 "goal": {"kind": "file_content", "path": "project.txt", "expected": "not-the-result"},
+                 "steps": [{"op": "append", "args": {"path": "project.txt", "text": "-final"}}]},
             ],
         }
         with support.temp_dir() as sandbox, support.isolated_store() as store:

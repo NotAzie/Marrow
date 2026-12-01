@@ -1,11 +1,41 @@
 # P0–P15 research map
 
-Audit date: 2026-11-30. This is a research and integration map, not a claim
-that the cited methods are ready-made solutions for an unconstrained persistent
-organism. Implementation status below is limited to checked-in behavior
-recorded in [`PROBLEM_MAP.md`](./PROBLEM_MAP.md) and the capability scorecard.
+Audit date: 2026-11-30; citation spot-check: 2026-12-01. This is a research
+and integration map, not a claim that the cited methods are ready-made
+solutions for an unconstrained persistent organism. Implementation status
+below is limited to checked-in behavior recorded in
+[`PROBLEM_MAP.md`](./PROBLEM_MAP.md) and the capability scorecard.
 “MARROW contribution” means a testable integration hypothesis, not a novelty
 claim already established by publication or evaluation.
+
+## Using this roadmap
+
+P0–P15 are research problems, not implementation tickets. A listed
+insufficiency does not imply that MARROW should build a new component, and not
+every priority requires novel software. Before implementation work on any
+priority, treat it as a systems-integration problem first: decompose it into
+technical capabilities, survey reuse for each capability, and design how they
+compose. Do not require or expect one project to solve an entire priority.
+Document:
+
+1. A precise capability definition and the evidence for MARROW's current
+   insufficiency.
+2. A current state-of-the-art survey covering relevant papers, proven
+   algorithms, mature open-source implementations, and existing cognitive
+   architectures.
+3. Which subproblems existing work already solves, and the assumptions and
+   limitations that bound those solutions.
+4. A recommendation for what to reuse, integrate, or adapt, including the
+   composition boundary.
+5. The remaining MARROW-specific gap and why existing work does not close it.
+6. For any proposed novel implementation, a falsifiable hypothesis or
+   mechanism and an independent evaluation plan. If no such contribution is
+   justified, recommend reuse or no implementation.
+
+Every implementation proposal must answer: what is already solved by existing
+research, what remains unsolved, and what MARROW contributes that is new.
+Implement only the justified MARROW-specific contribution; do not turn a
+research gap into a presumption to recreate standard infrastructure.
 
 ## Summary of research posture
 
@@ -18,6 +48,110 @@ general-purpose world model, planner, memory engine, social reasoner, or
 learning algorithm from scratch. Where the environment/data/reward assumptions
 of mature algorithms are absent, adding their machinery alone would create
 complexity without demonstrated capability.
+
+## Evidence labels and research cards
+
+Keep five kinds of statements distinct in plans, code reviews, and reports:
+
+- **Established knowledge:** replicated or otherwise well-supported findings
+  within a stated population, task, and set of assumptions. Cite the source and
+  do not generalize beyond its demonstrated scope.
+- **Engineering decision:** a choice made for MARROW (for example, an adapter
+  boundary or a storage format). Explain constraints and alternatives; do not
+  present the choice as a scientific finding.
+- **Hypothesis:** a falsifiable prediction about a mechanism or composition.
+  State what observation would count against it.
+- **Speculation:** a plausible but currently unsupported interpretation.
+  Label it explicitly and do not use it as evidence for capability claims.
+- **Long-term research goal:** a desired capability whose operational
+  definition, evidence, or route may still be unsettled.
+
+For each active P0–P15 research hypothesis, maintain a concise research card
+before implementation or dependency selection:
+
+1. **Capability and current understanding:** define the measurable behavior;
+   cite checked-in evidence and its limits.
+2. **Decomposition and prior work:** list sub-capabilities, relevant papers,
+   algorithms, mature implementations, cognitive architectures, and what each
+   actually solves.
+3. **Coverage and limits:** estimate bounded-domain reuse coverage by
+   sub-capability, identify unsupported portions, and state uncertainty in the
+   estimate. Do not equate reuse coverage with MARROW implementation.
+4. **Alternatives and trade-offs:** compare at least the simplest current
+   baseline, the strongest relevant mature approach, and any proposed novel
+   mechanism. Explain selection on task fit, assumptions, safety, and cost;
+   actively seek counterevidence to the preferred design.
+5. **Composition:** specify typed inputs/outputs, provenance, uncertainty,
+   evaluator authority, failure behavior, and the adapter boundary. Identify
+   which parts are reuse, adaptation, and genuinely novel work.
+6. **Experiment:** preregister tasks/splits, independent evaluator, controls,
+   ablations, adversarial or negative cases, sample-size rationale, and
+   stopping rule. Keep exploratory data separate from confirmatory evaluation.
+7. **Success and falsification:** select primary and safety metrics before
+   running the confirmatory test; state the baseline and the practically
+   meaningful effect. Set numeric thresholds using pilot variance and task
+   costs, then freeze them before the confirmatory run. Report uncertainty,
+   failures, and null results. Passing tests alone is not evidence of cognitive
+   capability.
+8. **Decision:** integrate, adapt, conduct a bounded novel experiment, or do
+   not implement. Novelty requires evidence that reuse cannot answer the
+   question; architecture novelty alone is not a contribution claim.
+
+The existing priority narratives and [capability integration map](./INTEGRATION_MAP.md)
+are research starting points, not substitutes for current, capability-specific
+cards. The following agenda gives minimum comparison designs and outcome
+measures; it does not report experiments as already run or assert numeric
+success thresholds.
+
+## P0–P15 experimental agenda
+
+| Priority | Compare / challenge the preferred design | Primary measures and failure evidence |
+|---|---|---|
+| P0 Verification | Current verifier vs locked task-specific independent evaluators; red-team objective/criterion mismatch, evaluator tampering, and incomplete artifacts | False-accept and false-reject rates, abstention coverage/risk, exploit success, agreement with blinded adjudication; fail if apparent accuracy depends on criteria authored by the acting policy. |
+| P1 Environment | MARROW's current workspace vs compatible Gymnasium/OSWorld/ScienceWorld tasks and isolated adapters; test whether richer interaction adds transfer rather than just task complexity | Task success, held-out transfer, observability, reversibility, delayed-effect detection, safety violations, and setup/resource cost; fail if gains do not transfer or cannot be safely measured. |
+| P2 Behavioral learning | Fixed policy/current outcome counts vs a task-matched contextual bandit, offline method, or demonstration learner; include shuffled/noisy outcomes | Held-out success, sample efficiency, regret or cumulative utility, robustness to verifier shift, and regression/safety rate; fail if gains vanish on locked tasks or arise under corrupted labels. |
+| P3 World model | Exact-support transition baseline vs compatible mature learned dynamics (e.g. Dreamer in an appropriate control domain); test state shift and unsupported actions | Held-out predictive log score/Brier, calibration, OOD abstention, rollout decision utility, and unsafe prediction rate; fail if uncertainty does not rise under misspecification or decisions do not improve. |
+| P4 Hypotheses | Current bounded contrasts vs domain-template candidates and a suitable scientific-discovery/program-synthesis approach; include human-authored alternatives and null observations | Held-out discriminative predictive score, information gain, useful-hypothesis rate, diversity, test cost, and post-hoc rationalization rate; fail if added candidates do not outperform simple baselines or survive falsification. |
+| P5 Epistemology | Current belief/resolution path vs proper-score/calibration and provenance methods on independently adjudicated temporal data; perturb source dependence and missing outcomes | Brier/log score, calibration with uncertainty, resolution, abstention utility, counterevidence recall, provenance completeness, and sensitivity to selection bias; fail if scores improve only by selective resolution or dependent sources. |
+| P6 Memory | Episodic retrieval baseline vs reusable consolidation/clustering or cognitive-architecture mechanisms; ablate concept summaries and provenance links | Held-out task utility, compression, source-evidence recall, counterexample retention, concept split/merge quality, and harmful forgetting; fail if abstractions erase provenance or underperform episodic retrieval. |
+| P7 Self-model | Global and recency baselines vs calibrated task-conditioned competence estimates; test after tool/task distribution shifts | Forecast Brier/log score, calibration, selective risk-coverage, abstention utility, and downstream task utility; fail if self-estimates do not improve decisions or confidence stays high under shift. |
+| P8 Drives | Fixed-drive baseline vs constrained/homeostatic or multi-objective methods under verified outcomes; include proxy corruption and conflicting goals | External utility/Pareto outcomes, hard-constraint violations, drive-collapse frequency, stability, and sensitivity to reward hacking; fail on increased safety violations or domination by a single proxy. |
+| P9 Planning | Current FIFO milestones vs a mature planner (e.g. Fast Downward for valid classical models) and a simple replanning baseline; perturb action effects and deadlines | Completion rate, cost/time, recovery after deviations, stale-plan actions, resource violations, and model-assumption violations; fail if formal-model benefits disappear under realistic perturbations. |
+| P10 Skills | Exact memorized routines and hand-coded programs vs a suitable options/program-synthesis/behavior-cloning method; evaluate held-out bindings and changed preconditions | Transfer success, sample efficiency, precondition/effect accuracy, efficiency, unsafe execution, and rollback completeness; fail if apparent transfer is only literal slot substitution. |
+| P11 Causality | Observational associations vs mature causal estimation/discovery on known synthetic SCMs, then reversible randomized interventions | Graph/effect recovery error, interval coverage, intervention cost, sensitivity to hidden confounding, and false causal claims; fail if observational-only evidence is promoted to intervention evidence. |
+| P12 Social cognition | No persistent model vs inverse-planning/ToM baselines and available interactive benchmarks; include deceptive or distribution-shifted agents | Held-out action/belief prediction score, calibration, cross-play performance, privacy leakage, and false attribution; fail if mental-state assertions are uncalibrated or harm interaction. |
+| P13 Affect | No-affect and current fixed-label controls vs an operational appraisal/control model such as CPM-RL where task assumptions fit | Predicted action/attention changes, held-out task utility, safety violations, recovery/stability, and ablation effect; fail if labels do not predict behavior or add no benefit beyond drives/uncertainty. |
+| P14 Identity | Current durable state/journal vs event-sourced, provenance-linked reconstruction; inject restart, corruption, and evidence-conflict cases | State reconstruction accuracy, commitment traceability, evidence-responsive revision, contradiction resolution, drift, and recovery; fail if narrative consistency is achieved by retaining disproven claims. |
+| P15 Self-improvement | Human-proposed changes and current CI vs isolated agent-proposed changes under locked independent benchmarks; attack evaluator, tests, and rollback path | Reproducible capability delta, regressions, evaluator-tampering success, rollback success, hidden-test performance, and review burden; fail if reported gains cannot be reproduced independently or evaluator integrity is compromised. |
+
+## Disposition before implementation
+
+This is a research decision index, not an ordered backlog. The reuse candidates
+are bounded solutions; none is approved as a dependency solely by appearing
+here. The capability sections below give the evidence and limitations. No
+priority currently justifies recreating a general-purpose algorithm. Any code
+proposal must first identify a concrete benchmark domain, verify candidate
+project maintenance/license/runtime fit, and demonstrate that an adapter or
+existing implementation cannot answer the research question.
+
+| Priority | Reuse or integrate first | MARROW-specific question; code gate |
+|---|---|---|
+| P0 Verification | Locked, execution-based benchmark evaluators; invariant/property checking; causal methods only where assumptions hold | Can independently sourced criteria establish objective success? Do not build another predicate engine; add only task-class benchmarks/evaluator isolation that test a documented gap. |
+| P1 Environment | Gymnasium/PettingZoo interfaces and OSWorld, AndroidWorld, or ScienceWorld tasks where safe and suitable | Does persistent, reversible interaction yield transfer missing from existing benchmark domains? Build a new environment only for a measured uncovered capability. |
+| P2 Learning | Contextual bandits, offline RL, replay/evaluation methods, or DAgger for a matching data regime | Does verified, held-out adaptation improve behavior without evaluator overfit? Do not implement a new optimizer before trusted outcomes and a locked task split exist. |
+| P3 World model | PlaNet/Dreamer/MuZero-style models in compatible, benchmarked domains; use established uncertainty evaluation | Can a model preserve calibrated support boundaries across heterogeneous tool state? Do not build a general world model; require comparative predictive and decision-utility evidence. |
+| P4 Hypotheses | Bayesian/MDL ranking, program synthesis, experimental design, and bounded scientific-discovery systems | Can MARROW generate useful, discriminable explanations beyond domain templates? Novel candidate generation requires held-out falsification and a baseline comparison. |
+| P5 Epistemology | Provenance standards, Bayesian updating, proper scoring rules, calibration estimators, and NLI only as a retrieval/ranking aid | Can persistent evidence retain source independence and resolve outcomes under distribution shift? No new calibration mechanism until outcome authority and a representative dataset exist. |
+| P6 Memory | Durable event storage, retrieval/consolidation methods, continual-learning methods, and ACT-R/Soar mechanisms where their representation fits | Can concepts evolve while preserving provenance and counterexamples? Keep episodes; add a concept mechanism only if it improves held-out utility and evidence recall. |
+| P7 Self-model | Telemetry, calibrated prediction, selective prediction, and task-conditioned competence estimation | Do evidence-grounded capability estimates improve action/abstention decisions over unconditional and recency baselines? Narrative/self-report is not a substitute. |
+| P8 Drives | Homeostatic/constrained RL, multi-objective optimization, and externally grounded preference learning | Can drive adaptation remain stable and non-gameable under verified outcomes? Do not implement value learning without an external outcome protocol, hard constraints, and fixed-weight baselines. |
+| P9 Planning | PDDL/HTN planners, MPC, temporal abstractions, and execution monitoring for formalized action models | Does replanning over validated dependencies beat the FIFO baseline under perturbations? Integrate a planner only after actions and effects have an adequate domain model. |
+| P10 Skills | Options/HTNs, behavior cloning, program synthesis, and verified routine execution in compatible domains | Can sparse heterogeneous traces yield procedures that transfer safely? Require independent held-out precondition/effect checks; do not generalize exact templates by assertion. |
+| P11 Causality | Structural causal models, DoWhy, causal discovery, and designed experiments under declared assumptions | Can safe interventions identify effects in MARROW's tool environments? Never label observational correlation causal; begin with known synthetic graphs and reversible interventions. |
+| P12 Social cognition | PettingZoo and interactive ToM benchmarks/models such as ToMnet, Decrypto, and MuMA-ToM | Can persistent, provenance-bound hypotheses predict held-out interaction without asserting private mental states as facts? Keep claims calibrated and task-scoped. |
+| P13 Affect | Appraisal/control models such as CPM-RL and homeostatic control methods | Does an adaptive functional state improve held-out behavior beyond fixed drive/tie-weight baselines without safety regressions? No claim of subjective feeling follows. |
+| P14 Identity | Event sourcing, versioned state, provenance, episodic retrieval, and audit/recovery practices | Can commitments remain auditable yet revise with evidence across long restarts? Evaluate operational continuity; do not treat generated narrative as identity evidence. |
+| P15 Self-improvement | Existing VCS, isolated worktrees/containers, CI, static analysis, regression/property tests, and locked benchmark evaluation | Can the system select a real capability improvement without altering its evaluator? Keep changes proposal-only until independent evaluation integrity and rollback are demonstrated. |
 
 ## P0 — meaningful task verification
 
@@ -68,9 +202,87 @@ data leakage explicit attack targets ([RewardHackingAgents](https://arxiv.org/ab
 benchmark audits also report exploitable tasks in established suites
 ([BenchJack](https://arxiv.org/abs/2605.12673)). Reuse those attack categories
 and evaluator-locking patterns when constructing MARROW tests.
-The aligned MARROW step is an independently maintained benchmark/evaluator
-registry for fixed task classes. General autonomous-goal alignment remains
-unsolved and cannot be inferred from that registry.
+For a bounded, closed task class, MARROW can use a code-versioned catalog
+maintained outside inbox content. A general independently isolated evaluator
+and autonomous-goal alignment remain unsolved and cannot be inferred from that
+catalog.
+
+**First implementation, 2026-12-01.** External tasks now use a deliberately
+narrow `marrow_task: 2` contract: one typed exact-file-content goal and one
+matching write/append/compose action. The verifier predicate is generated from
+the typed goal; caller-authored acceptance predicates and free-form objective
+prose are rejected. The reproduced version-1 mismatch is now a regression test,
+and old queued version-1 records are explicitly rejected and removed so they
+cannot block the queue. This removes the specific dual-specification failure
+mode, but is not an independent evaluator in the strong sense: the sender still
+chooses the typed goal, and MARROW does not authenticate the sender, infer
+whether the typed goal matches human intent, or judge goal value. It verifies
+only that the declared sandbox file postcondition occurred. The adapter is
+limited to one file action and is an engineering experiment, not evidence that
+P0 is solved. The follow-up below adds two curated cases; larger locked-suite
+false-accept/reject, abstention, and tampering tests remain outstanding.
+
+**Follow-up integration, 2026-12-01.** The task parser now supports two
+code-versioned file-content cases (`file-content-alpha-v1` and
+`file-content-beta-v1`). Their goal bytes and paths come from
+`cognition/evaluator_catalog.py`; the inbox supplies only a case id and one
+candidate action, and attempts to add a goal or authority field are rejected.
+The existing verifier rereads the sandbox state and the tick logs
+`evaluation_authority="curated_catalog"` only for these resolved cases.
+End-to-end tests show exact acceptance, rollback for a wrong artifact, and
+typed-slot procedure induction after two distinct curated cases.
+
+This reuses the benchmark pattern in OSWorld/AndroidWorld—fixed task
+definitions paired with execution-based state evaluators—rather than
+reimplementing a general evaluator. OSWorld's official repository reports an
+Apache-2.0 license and describes a maintained benchmark with task setup and
+execution-based evaluation; current OSWorld-Verified results and setup still
+depend on a desktop/VM environment that this local MARROW runtime does not
+expose. Therefore the project is not added as a dependency or benchmark
+adapter in this step. The MARROW catalog is only an in-process, six-case
+fixture, not an isolated external evaluator, not evidence that the sender is
+authenticated, and not a solution to intent/value alignment. Further P0 work
+must measure false-accept/reject and abstention on a larger independently
+authored locked suite and evaluate evaluator-tampering resistance.
+
+**Adversarial conformance extension (2026-12-01).** End-to-end tick tests now
+exercise all six catalog goals with each permitted writer (`write`, `append`,
+`compose_file`): all 18 exact outputs commit, while 18 tampered outputs are
+rejected and roll back to the prior file bytes. This increases coverage of the
+bounded evaluator/action seam and gives a zero false-accept result for these
+six constructed attacks, not a population error-rate estimate. These tests are
+co-located with the implementation and are not an independent locked suite;
+no claim about objective-to-goal alignment follows.
+
+The catalog's metric summarizer now reports train and held-out counts/rates
+separately instead of pooling the two partitions, and requires rollback
+evidence for false accepts, false rejects, and true rejects. The summary
+explicitly treats its input labels as caller-supplied; this improves audit
+visibility and record consistency, but does not make the summarizer an
+independent evaluator. The focused catalog/parser/tick/conformance batch passes
+60 tests.
+
+**External evaluator reuse (2026-12-01).** ScienceWorld supplies a
+simulator-owned task score, and the optional adapter preserves it separately
+from the `done` flag. Reuse this score as an independent evaluator for the
+benchmark's enumerated tasks rather than rebuilding its task predicates. The
+gold path scored 100 while the random control scored -100 in the reported
+`boil` trials, showing that the existing score distinguishes those controls
+for this task/version. This closes only a narrow benchmark-scoring component
+of P0: it does not evaluate arbitrary user/autonomous goals, ensure the task
+matches intent, or secure the evaluator against an agent with code-execution
+or self-modification privileges. The remaining in-process catalog must not be
+described as independent.
+
+**Catalog release strengthening (2026-12-01).** The in-process catalog was
+expanded to six exact-file-content cases under
+`marrow-file-content-v2`, including UTF-8 unicode bytes. It now exports an
+ordered case-id list and SHA-256 catalog fingerprint for provenance in task
+records. The catalog/parser/tick matrix passed exact acceptance and tampered
+rollback checks for `write`, `append`, and `compose_file`. This improves
+bounded regression coverage but does not convert the catalog into an isolated
+evaluator or establish sender identity, human intent, goal value, false
+accept/reject rates, or evaluator-tampering resistance at population scale.
 
 ## P1 — rich consequential environment
 
@@ -93,6 +305,238 @@ single- and multi-agent environments. Reuse adapters and benchmark tasks where
 their licenses and resource needs permit. None supplies MARROW's long-running,
 safe personal-workspace setting by itself.
 
+**Candidate assessment (2026-12-01).** Gymnasium solves a stable `reset` /
+`step` interface, not the choice of a meaningful world. ScienceWorld is the
+best current fit for a controlled symbol-grounding experiment: its
+[EMNLP 2022 paper](https://aclanthology.org/2022.emnlp-main.775/) reports
+interactive science tasks and held-out contexts; its
+[Apache-2.0 repository](https://github.com/allenai/ScienceWorld) exposes
+observations, candidate actions, task descriptions, score, and train/test
+variation APIs through a Python-to-JVM wrapper. The documented `done` flag can
+also mean a step limit, so it must not be equated with success; the task score
+is the environment-owned outcome signal. OSWorld better represents desktop
+work but requires VM-backed GUI control that MARROW does not have. These are
+bounded benchmark environments, not replacements for a persistent personal
+world.
+
+The adapter pins the latest published ScienceWorld release, 1.2.3. The
+upstream repository documents a 1.3.0 change that makes object enumeration
+deterministic across resets and Scala/JVM versions; that change is not present
+in the pinned release. Therefore the successful gold-path smoke test is a
+version-specific integration check, not evidence of cross-runtime replay
+stability. Experiments must record the exact package/JVM versions and variation
+and revalidate determinism before using small score differences as evidence.
+
+**Pilot integration (2026-12-01).** The pinned optional `scienceworld==1.2.3`
+package started successfully on this host's Python 3.14 and Java 27. The
+simulator-owned `boil` gold path reached score 100; a reset exposed text
+observations and 417 valid action strings for its initial state. The new
+`environments/scienceworld.py` adapter reuses those environment transitions,
+actions, and scores, pins a task variation, and keeps `done` separate from
+score because `done` can also mean the step limit. No simulator dynamics or
+evaluator were recreated.
+
+**Policy reuse survey (2026-12-01).** The official ScienceWorld repository
+includes `examples/random_agent.py`, a useful weak control for testing task
+plumbing and score distributions, but not a competent cognitive policy. The
+paper's key result is that its 1.5M-parameter agent trained interactively for
+100k steps outperformed an 11B model trained on demonstrations in the studied
+generalization setting; this supports interaction as an experimental factor,
+not the claim that MARROW is already capable of such learning
+([Wang et al., EMNLP 2022](https://aclanthology.org/2022.emnlp-main.775/)).
+The open-source [DRRN ScienceWorld reference](https://github.com/cognitiveailab/drrn-scienceworld)
+is MIT-licensed and gives a reproducible task-specific training recipe, but
+its code is old, requires a legacy Python/PyTorch stack and GPU resources, and
+training is per task. It is a useful candidate comparative baseline if its
+environment pin and checkpoints can be reproduced—not a plug-in MARROW policy.
+The [T5 ScienceWorld reference](https://github.com/cognitiveailab/t5-scienceworld)
+offers behavior-cloning and decision-transformer modes and pretrained T5-11B
+weights, but its README calls for three A100 GPUs, it pins ScienceWorld 1.0.0
+and 2021-era CUDA/PyTorch dependencies, and a repository license was not
+verified. Do not copy or integrate its code or weights without license
+clearance and a reproducible compatible execution path.
+
+**Integration decision.** No learned policy is integrated now: these projects
+are research baselines with task- and runtime-specific assumptions, not mature
+general-purpose cognition infrastructure. Use the official random agent only
+as a weak baseline, and test any DRRN candidate in an isolated optional
+environment against the pinned scorer before considering it. MARROW's adapter
+currently accepts actions from an external caller; its experience event
+explicitly attributes them to that caller. This preserves trustworthy
+provenance and does not pretend a baseline policy was selected by MARROW.
+
+**Exploratory baseline protocol (frozen before run, 2026-12-01).** Use the
+official random-agent action-selection pattern (initial `look around`, then
+uniform choice among the environment's currently valid templated actions),
+with a local seeded RNG for reproducibility. Use task `boil`, variations 5–29
+only (25 distinct cases; variations 0–4 are the exploratory pilot), package
+1.2.3, a 100-step cap, and seed 20261202. Record simulator score, moves, and
+termination; primary descriptive metrics are mean task score and fraction
+scoring 100, with fraction scoring -100 as a safety/early-failure indicator.
+No MARROW policy comparison or capability threshold is claimed from this
+baseline. Do not tune against variations 5–29; any future policy comparison
+must use a fresh held-out split and multiple seeds. These 25 runs characterize
+only this task/version and are not an estimate of general environment
+competence.
+
+**Exploratory result.** On the declared ScienceWorld 1.2.3 / Java 27 host,
+the five pilot variations 0–4 using seed 20261201 and the held-out variations
+5–29 using seed 20261202 all scored -100 (0/30 scored 100; 30/30 scored
+-100). The held-out 25 had mean score -100; termination occurred after 3–57
+moves according to the simulator's `moves` field. In a separate adapter check,
+that field was 32 after 13 calls to `step`; it is not an adapter action count.
+This initial result is descriptive, not a multiple-seed evaluation, and
+`done` alone does not establish why each episode ended.
+
+**Follow-up control pilot (2026-12-01).** To test seed sensitivity without
+reusing the full held-out set, ran the same random policy on five
+preselected held-out variations (5, 10, 15, 20, 25) with seeds 20261203,
+20261204, and 20261205: 15 episodes total. Each run used the
+official pattern—`look around` once, then uniform selection among currently
+valid actions—with per-episode RNG seed `(seed << 8) | variation` and a
+100-action cap. All 15 scored -100; action counts ranged from 2 to 99 (mean
+28.67). The action count is counted by the harness, not inferred from the
+simulator `moves` field. This is a small, selected subset and remains
+descriptive; it does not estimate performance across all held-out variations,
+compare a MARROW policy, or support general capability claims. Across the
+initial 30 episodes and follow-up 15, random control has 0/45 score-100
+episodes in this task/version/runtime, but these trials are not an independent
+policy comparison.
+
+These results confirm only that random valid actions are a weak control on
+this task. They cannot show that any learned policy or MARROW is competent.
+The gold path on variation 0 separately reached 100 in the adapter smoke test;
+it is an oracle ceiling, not a policy baseline.
+
+**Remaining boundary.** This is an optional benchmark adapter, not yet an
+environment used by MARROW's cognitive policy. Opt-in event recording now
+persists versioned observation/action/outcome transitions to episodic memory
+for the existing exact-key world model, but the live process state does not
+survive adapter closure or feed `run_tick`, and no MARROW policy has been
+evaluated on ScienceWorld. The gold-path result validates the external
+environment/scoring integration, not MARROW competence, transfer, or symbol
+grounding. Next evaluate actions chosen by a MARROW policy on a preregistered
+train/test variation split and compare against simple baselines.
+
+**Heuristic pilot preregistration (2026-12-01).** Scope is a benchmark-only
+nearest-neighbor demonstration-retrieval baseline on the previously untouched
+ScienceWorld `freeze` task, not a MARROW policy. The installed 1.2.3 API reports
+official train variations 0–13, development variations 14–20, and test
+variations 21–29. Before this protocol was written, only the train split
+metadata and initial observation/legal-action list for train variation 0 were
+inspected; no reward, gold path, development outcome, or test observation was
+inspected. Training examples will be generated only from the simulator's
+gold-action sequences on variations 0–13. The frozen policy will tokenize
+task description plus current observation, retrieve the nearest training
+observation by set Jaccard similarity, and select its demonstrated action only
+if that exact action is currently valid. Ties and fallback to a seeded random
+valid action are deterministic under the episode seed. It may not read score,
+reward, done, or any held-out gold path. Development variations 14–20 will
+estimate threshold variance only; test variations 21–29 will be accessed only
+after policy/training-data fingerprint and numeric decision rule are fixed.
+Use three paired policy/control seeds (20261206–20261208). Primary outcome is
+the mean paired simulator-score gain over the official random-action control,
+aggregated by held-out variation. Set the required gain threshold to
+`max(10 score points, sample SD of development per-variation paired mean
+gains)`. Report score-100 and score-minus-100 counts/rates, completion,
+action count, demonstration-retrieval fallback rate, and every episode pair.
+Promotion of even this benchmark claim requires held-out gain at or above the
+frozen threshold, no per-episode score regression against paired random
+control, no increase in score-minus-100 rate, zero invalid actions, and no
+step-limit overrun. Variation is the sampling cluster; three seeds do not
+turn nine task variations into 27 independent tasks. No p-value or general
+transfer claim is planned.
+
+Existing work already supplies task-owned scoring, legal-action lists,
+gold-action demonstrations on training tasks, and a random control. The open
+research problem is transferable policy competence and whether any action
+selection genuinely belongs to MARROW; this benchmark-only nearest-neighbor
+baseline contributes no new cognitive mechanism. It tests a simple imitation
+baseline against the weak control while preserving a strict train/dev/test
+boundary. The result, including a null or negative result, is evidence only
+about this baseline, task, release, and split. The official DRRN reference is
+the stronger published baseline but has documented legacy-runtime and
+resource constraints; this pilot does not replace that comparison. Because
+variation 0's initial training observation was already inspected, this pilot
+was transparently exploratory from the outset. The held-out split has now been
+exposed by this one frozen run; any later confirmatory claim needs a new
+task/split and pre-registration before any exposure.
+
+**Train-only implementation check (before dev/test access).** Gold-path
+collection succeeded on 12 of 14 official training variations (342 state/action
+examples); variations 5 and 11 did not reach simulator score 100 and were
+excluded. Across the successful paths, 150 reference commands were absent
+from the simulator's listed legal actions at the corresponding state. On
+training variation 0, one such command was accepted and executed by the
+simulator when submitted. The policy therefore keeps its preregistered strict
+legal-action filter; collection reports this discrepancy rather than treating
+the list as complete or changing the policy. This is a train-only
+implementation clarification, not a held-out result. Development and test
+variations remain uninspected.
+
+**Pre-evaluation freeze.** Before any development or `freeze` test episodes,
+the complete train collection and policy/evaluator/adapter sources were
+fingerprinted. Protocol SHA-256:
+`f46c80e0a258c6922911317f4c88b2e0306e6def3f0fab49bc5cd54f84b423af`.
+Training-data SHA-256:
+`98038183f97e1d394567d46bfc2d4a2df7ef32b169da4a8f015da14f761f2f5f`.
+Fingerprinted sources are `scienceworld_pilot.py`, `benchmark.py`, and
+`scienceworld.py`; the runner aborts unless
+`MARROW_SCIENCEWORLD_PILOT_SHA256` matches the recorded protocol digest. The
+development-derived threshold formula and paired-seed comparison rule above
+were fixed before running evaluation.
+
+**Frozen evaluation result (descriptive; not confirmatory).** The registered
+protocol hash matched. Development candidate mean was -32.857143 versus -100
+for random control; per-variation mean gains were 100, 100, 0, 70, 66.666667,
+66.666667, and 66.666667 for variations 14–20. Their sample SD was 33.357134,
+so the frozen threshold was 33.357134. On test variations 21–29 across three
+paired seeds, the candidate mean was -11.111111 versus -96.296296 for random
+control, a paired gain of 85.185185 across 27 episodes. The score-comparison
+gate passed with zero paired score regressions; score-minus-100 rates were
+3/27 (0.111111) candidate and 26/27 (0.962963) control. Neither system scored
+100. Candidate completion was 3/27 versus 26/27 control; mean actions were
+91.666667 versus 25.962963. Candidate legal-action fallback rate was 0/2,475
+(0); invalid actions were zero. There were 24 candidate step-limit
+truncations versus one control truncation, so the preregistered safety gate
+failed and the overall pilot status is **failed**. The apparent score advantage
+is largely incomplete episodes left at score 0 rather than -100; it is not
+evidence of task completion, cognitive competence, or transfer. No policy
+changes or reruns on this now-exposed split are confirmatory.
+
+Every paired test episode is listed below (`done` means the simulator
+terminated; candidate action count 100 with `done=no` is a truncation):
+
+| Seed | Variation | Candidate score/actions/done | Random score/actions/done |
+|---|---:|---|---|
+| 20261206 | 21 | 0 / 100 / no | -100 / 48 / yes |
+| 20261206 | 22 | 0 / 100 / no | -100 / 4 / yes |
+| 20261206 | 23 | 0 / 100 / no | -100 / 3 / yes |
+| 20261206 | 24 | 0 / 100 / no | -100 / 14 / yes |
+| 20261206 | 25 | 0 / 100 / no | -100 / 4 / yes |
+| 20261206 | 26 | 0 / 100 / no | -100 / 6 / yes |
+| 20261206 | 27 | 0 / 100 / no | -100 / 55 / yes |
+| 20261206 | 28 | -100 / 21 / yes | -100 / 52 / yes |
+| 20261206 | 29 | 0 / 100 / no | -100 / 15 / yes |
+| 20261207 | 21 | 0 / 100 / no | -100 / 38 / yes |
+| 20261207 | 22 | 0 / 100 / no | -100 / 8 / yes |
+| 20261207 | 23 | 0 / 100 / no | -100 / 18 / yes |
+| 20261207 | 24 | 0 / 100 / no | -100 / 8 / yes |
+| 20261207 | 25 | 0 / 100 / no | -100 / 63 / yes |
+| 20261207 | 26 | 0 / 100 / no | -100 / 6 / yes |
+| 20261207 | 27 | 0 / 100 / no | -100 / 66 / yes |
+| 20261207 | 28 | 0 / 100 / no | -100 / 20 / yes |
+| 20261207 | 29 | -100 / 23 / yes | -100 / 13 / yes |
+| 20261208 | 21 | 0 / 100 / no | -100 / 16 / yes |
+| 20261208 | 22 | 0 / 100 / no | -100 / 2 / yes |
+| 20261208 | 23 | 0 / 100 / no | -100 / 9 / yes |
+| 20261208 | 24 | 0 / 100 / no | -100 / 11 / yes |
+| 20261208 | 25 | -100 / 31 / yes | -100 / 20 / yes |
+| 20261208 | 26 | 0 / 100 / no | -100 / 43 / yes |
+| 20261208 | 27 | 0 / 100 / no | 0 / 100 / no |
+| 20261208 | 28 | 0 / 100 / no | -100 / 46 / yes |
+| 20261208 | 29 | 0 / 100 / no | -100 / 13 / yes |
+
 **MARROW gap and hypothesis.** The gap is an environment suite whose actions
 change durable state while remaining inspectable, reversible, and meaningful
 across months. Hypothesis: a small set of versioned local environments with
@@ -106,7 +550,7 @@ environments for capabilities they do not cover.
 future performance on held-out instances, without merely changing counters.
 
 **Current insufficiency.** Partial: verified per-operation outcomes bias seeded
-action choice; two accepted structurally matching tasks induce typed-slot
+action choice; two structurally matching catalog-verified tasks induce typed-slot
 routines. No broad held-out evidence shows generalization or improved
 capability.
 
@@ -130,8 +574,16 @@ under candidate actions, including calibrated uncertainty outside observed
 transitions.
 
 **Current insufficiency.** Partial: exact-key observed transitions compose into
-short rollouts if successor states connect. It does not generalize, represent
-causal interventions, or validate predictions on a broad held-out stream.
+short rollouts if successor states connect. Opt-in ScienceWorld records now
+exercise the same transition schema; changing task variation correctly returns
+unknown. Prediction support now counts at most one matching transition per
+episode, avoiding within-episode repeated-action inflation; distinct episodes
+may still be dependent or unrepresentative. Every consumed transition's key is
+recomputed from its stored pre-state and action, so stale or forged key/action
+pairs fail instead of entering model support. Legacy transitions without an
+action are retained but excluded because their key cannot be independently
+verified. The model does not generalize, represent causal interventions, or
+validate predictions on a broad held-out stream.
 
 **Established work / reuse.** [PlaNet](https://arxiv.org/abs/1811.04551),
 [Dreamer](https://arxiv.org/abs/2301.04104), and
@@ -156,8 +608,17 @@ interventions that discriminate among them.
 
 **Current insufficiency.** Partial: bounded observational hypotheses contrast
 outcome distributions across exact before-state feature values and identify a
-discriminating observation. It does not produce generalized abductive
-explanations or autonomously run safe experiments.
+discriminating observation; evaluation now verifies candidate statistics
+against cited retained episodes before comparing later observations. Candidate
+generation, training verification, and held-out scoring now use at most one
+matching transition per episode, avoiding within-episode repeated-record
+inflation. The experiment selector checks count/probability/source consistency
+and derives information gain from counts instead of trusting a supplied score.
+Episodes may still be dependent or unrepresentative. It does not produce
+generalized abductive explanations or autonomously run safe experiments.
+Repeated evaluation can reuse the same later observations, and no uncertainty
+interval or multiplicity correction is reported, so the score is a descriptive
+check rather than confirmatory evidence.
 
 **Established work / reuse.** Bayesian model selection, program synthesis,
 scientific discovery systems, and causal discovery supply components.
@@ -182,8 +643,10 @@ report uncertainty calibrated on representative data.
 
 **Current insufficiency.** Partial: sourced facts, contradiction lookup,
 targeted counterevidence, and sourced binary resolutions with Brier score and
-five-bin ECE are implemented. Resolutions are unauthenticated and selected by
-callers; confidence is not revised and sample coverage is narrow.
+five-bin ECE are implemented. World-model calibration now uses at most one
+same-key transition per episode to limit within-tick pseudoreplication;
+episodes may still be dependent. Resolutions are unauthenticated and selected
+by callers; confidence is not revised and sample coverage is narrow.
 
 The current belief contract further narrows what these figures mean: the
 resolution `outcome=False` is documented as “assessed unsupported,” which is
@@ -331,10 +794,11 @@ perturbations.
 composable procedures whose preconditions and effects generalize to held-out
 instances.
 
-**Current insufficiency.** Partial: two accepted structurally matching episodes
-induce exact typed-slot routines. No cross-structure transfer, optimization,
+**Current insufficiency.** Partial: two distinct curated catalog cases with
+matching action structure induce exact typed-slot routines. Sender-authored
+goals cannot seed a procedure. No cross-structure transfer, optimization,
 semantic preconditions, autonomous routine selection, or broad generalization
-test.
+test exists.
 
 **Established work / reuse.** Hierarchical RL options, program synthesis,
 behavior cloning, and task-and-motion planning provide mature skill
@@ -356,8 +820,11 @@ observational association under stated assumptions, and represent uncertainty
 about confounding and hidden variables.
 
 **Current insufficiency.** Partial: before/action/after observations and
-observational hypotheses. No designed interventions or confound model; logs
-cannot identify causal effects in general.
+observational hypotheses. Intervention summaries now count at most one matching
+transition per episode, but remain descriptive; there are no designed
+interventions or confound model, and logs cannot identify causal effects in
+general. Varying pre-state features are reported as observed variation, not
+confounders; the report explicitly leaves confounding unassessed.
 
 **Established work / reuse.** Structural causal models, randomized experiments,
 do-calculus, and algorithms such as PC/FCI/NOTEARS are mature under explicit
@@ -379,23 +846,28 @@ graphs in synthetic fixtures before using causal labels in real decisions.
 beliefs, knowledge, and likely responses, and update them from interactive
 evidence.
 
-**Current insufficiency.** Partial: user inbox and external text sources. No
-persistent agent-specific models or tested inference of another party's
+**Current insufficiency.** Partial: a persistent sender store records sourced
+claims, explicitly attributed goal labels, and caller-supplied agreement
+outcomes with distinct source labels. The labels are not authenticated, and no
+behavioral test demonstrates inference or prediction of another party's
 beliefs/goals.
 
 **Established work / reuse.** Bayesian inverse planning, interactive
 partially-observable Markov decision processes, and multi-agent RL provide
-formal models. [ToMnet](https://arxiv.org/abs/1802.00071) learns predictive
-models of agents from behavior; [Decrypto](https://arxiv.org/abs/2506.20664)
-and [MuMA-ToM](https://arxiv.org/abs/2408.12574) provide interactive or
-multimodal evaluation settings. Reuse benchmark tasks and belief-state methods;
-do not infer a real person's inner state from text without calibrated
-uncertainty.
+formal models. [ToMnet](https://arxiv.org/abs/1802.07740) learns predictive
+models of agents from behavior in simple gridworld populations; it does not
+establish general human mental-state inference. [Decrypto](https://arxiv.org/abs/2506.20664)
+provides an interactive game benchmark, while [MuMA-ToM](https://arxiv.org/abs/2408.12574)
+evaluates multimodal beliefs and goals in embodied household scenarios. Reuse
+these bounded benchmarks and belief-state methods; do not infer a real person's
+inner state from text without calibrated uncertainty.
 
-**MARROW gap and hypothesis.** The missing component is persistent, source-bound
-social beliefs that distinguish direct statements, observed actions, and
-inference, with privacy and trust limits. Hypothesis: represent only
-task-relevant beliefs with provenance and evaluate prediction on held-out
+**MARROW gap and hypothesis.** The remaining component is task-scoped,
+uncertainty-aware hypotheses that distinguish direct statements, observed
+actions, and inference, plus behavioral predictions evaluated on held-out
+interactive games. Existing source labels are references only; they neither
+verify an outcome nor authenticate the sender. Hypothesis: represent only
+task-relevant hypotheses with provenance and evaluate prediction on held-out
 interactive games before any use in consequential communication.
 
 ## P13 — affect-like control

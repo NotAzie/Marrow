@@ -149,7 +149,13 @@ class TestMain(unittest.TestCase):
                 tick=prior.tick,
                 seed=prior.seed,
             )
-            expected = _queue(planning, goals.generate(planning))
+            from marrow.core import drives
+            weights = prior.self_model.get("adaptive_values")
+            conflict = drives.resolve_conflict(
+                levels,
+                weights if isinstance(weights, dict) else None,
+            )
+            expected = _queue(planning, goals.generate(planning), conflict)
             self.assertEqual(resumed["goal_queue"], expected)
 
     def test_restart_refuses_a_different_explicit_seed(self):

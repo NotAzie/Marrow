@@ -167,6 +167,72 @@ class _FakeResponse:
 
 
 class TestPapers(unittest.TestCase):
+    def test_http_429_retries_only_the_rate_limited_status(self):
+        import io
+        import urllib.error
+        from unittest import mock
+        from marrow.senses import papers
+
+        request = urllib.request.Request(
+            "https://export.arxiv.org/api/query",
+            headers={"User-Agent": papers.USER_AGENT},
+        )
+        errors = [
+            urllib.error.HTTPError(
+                request.full_url,
+                429,
+                "Too Many Requests",
+                {},
+                io.BytesIO(b"rate limited"),
+            )
+            for _ in range(2)
+        ]
+        clock = [0.0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with mock.patch.object(papers.time, "monotonic", side_effect=lambda: clock[0]), \
+             mock.patch.object(papers.time, "sleep", side_effect=sleep) as sleep_mock, \
+             mock.patch("marrow.senses.papers.urllib.request.urlopen",
+                        side_effect=[*errors, mock.MagicMock(
+                            __enter__=mock.MagicMock(
+                                return_value=mock.MagicMock(read=mock.MagicMock(return_value=b"<feed/>"))
+                            )
+                        )]):
+            with mock.patch.object(papers, "_last_request", None):
+                body = papers._get(
+                    "https://export.arxiv.org/api/query",
+                    "application/atom+xml",
+                )
+
+        self.assertEqual(body, b"<feed/>")
+        self.assertEqual([call.args[0] for call in sleep_mock.call_args_list], [3.0, 3.0])
+        self.assertTrue(all(error.fp.closed for error in errors))
+
+    def test_http_errors_other_than_429_are_not_retried(self):
+        import io
+        import urllib.error
+        from unittest import mock
+        from marrow.senses import papers
+
+        request = urllib.request.Request("https://export.arxiv.org/api/query")
+        error = urllib.error.HTTPError(
+            request.full_url, 503, "Unavailable", {}, io.BytesIO(b"try later"),
+        )
+        with mock.patch.object(papers, "_last_request", None), \
+             mock.patch.object(papers, "_respect_rate_limit"), \
+             mock.patch.object(papers.time, "sleep") as sleep, \
+             mock.patch.object(papers.urllib.request, "urlopen", side_effect=error) as urlopen:
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                papers._get(request.full_url, "application/atom+xml")
+
+        self.assertIs(caught.exception, error)
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+        self.assertEqual(caught.exception.read(), b"try later")
+        caught.exception.close()
+
     def test_search_page_requests_the_requested_offset(self):
         from urllib.parse import parse_qs, urlparse
         from unittest import mock

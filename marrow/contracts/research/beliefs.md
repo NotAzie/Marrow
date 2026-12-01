@@ -4,6 +4,10 @@
 
 **Signature:** `assert(claim, source, confidence)`; `contradict(claim) -> [fact]`
 
+`revision(confidence, outcomes, prior_weight=2.0) -> report` summarizes a
+Beta-Bernoulli posterior for exchangeable independent binary outcomes.
+`revision_for_fact(fact_id, prior_weight=2.0) -> report` derives a report from
+the fact's stored independent resolution ledger without rewriting confidence.
 `resolve(fact_id, outcome, source, state) -> resolution` records one explicit
 binary outcome from an independent source after checkpointing the data root.
 `calibration() -> report` computes a fixed-bin reliability report over the
@@ -12,6 +16,8 @@ append-only resolution records.
 **Inputs:** `claim` — claim dict from `research/extract.py`; `source` — non-empty source id (arXiv id or URL); `confidence` — float in [0.0, 1.0]; `claim` (in `contradict`) — the claim to test against held beliefs; `fact_id` — an existing semantic fact id; `outcome` — bool where true means the statement was independently assessed as supported and false means it was assessed as unsupported; `state` — the organism state to checkpoint before resolution writes.
 
 **Outputs:** `assert_` returns the stored belief id; `contradict` returns facts that conflict with the claim, each with its source id and confidence. `resolve` returns the fact id, predicted confidence, binary outcome, both source ids, and checkpoint id. `calibration` returns count, mean Brier score, expected calibration error, and five fixed confidence bins with counts, mean prediction, and observed positive rate. Empty evidence reports count 0 and null score fields.
+`revision` returns original confidence, prior weight, positive/negative outcome counts,
+posterior mean and Beta parameters, plus an explicit exchangeability limitation.
 
 **Model:** a belief *is* a source-cited fact, so `assert_` stores through `memory/semantic.py`'s `write` and inherits its rule — no fact without a non-empty source id — and returns that fact's id (`fact-1`, `fact-2`, ...). Only `statement` and `confidence` are stored; the semantic store owns its record shape, so a claim's `span` is not carried into the belief.
 

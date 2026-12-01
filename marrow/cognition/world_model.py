@@ -11,6 +11,7 @@ from marrow.memory import episodic, semantic
 
 MAX_HISTORY = 2000
 MAX_DIRECTORY_ENTRIES = 128
+MIN_RELIABLE_SUPPORT = 3
 PATH_FIELDS = ("path", "source", "destination", "left", "right", "directory")
 KNOWLEDGE_STATE_OPS = frozenset({"assert_belief", "contradict_belief", "rest"})
 RESOURCE_STATE_OPS = frozenset({
@@ -101,10 +102,19 @@ def predict(before, action):
     before = _json_object(before, "before")
     op, args = _action(action)
     key = _key(before, {"op": op, "args": args})
-    matches = _matching_transitions(key)
+    matches = _matching_episode_transitions(key)
     if not matches:
         return {"status": "unknown", "samples": 0, "outcomes": [], "outcome_entropy_bits": None}
 
+    samples = len(matches)
+    if samples < MIN_RELIABLE_SUPPORT:
+        return {
+            "status": "low_support",
+            "samples": samples,
+            "outcomes": [],
+            "outcome_entropy_bits": None,
+            "minimum_support": MIN_RELIABLE_SUPPORT,
+        }
     grouped = {}
     for source, transition in matches:
         identity = _canonical({
@@ -150,11 +160,18 @@ def simulate(before, action, sample=0):
     op, args = _action(action)
     matches = _matching_transitions(_key(before, {"op": op, "args": args}))
     if not matches:
-        return {"status": "unknown", "samples": 0, "next_state": None, "source": None}
+        return {
+            "kind": "observed_replay",
+            "status": "unknown",
+            "samples": 0,
+            "next_state": None,
+            "source": None,
+        }
     if sample >= len(matches):
         raise ValueError(f"sample {sample} outside {len(matches)} observed transitions")
     source, transition = matches[sample]
     return {
+        "kind": "observed_replay",
         "status": "known",
         "samples": len(matches),
         "next_state": _copy(transition["after"]),
@@ -193,9 +210,10 @@ def rollout(before, actions, max_branches=64):
                 expanded.append(branch)
                 continue
             prediction = predict(branch["state"], action)
-            if prediction["status"] == "unknown":
+            if prediction["status"] in {"unknown", "low_support"}:
                 stopped = _copy(branch)
                 stopped["status"] = "unknown"
+                stopped["abstention"] = prediction["status"]
                 stopped["stopped_at"] = index
                 expanded.append(stopped)
                 continue
@@ -262,6 +280,30 @@ def rollout(before, actions, max_branches=64):
     }
 
 
+# Contract signature: scope(before, action) -> report
+def scope(before, action):
+    """Describe exact-key support and abstention without predicting unseen states."""
+    before = _json_object(before, "before")
+    op, args = _action(action)
+    key = _key(before, {"op": op, "args": args})
+    matches = _matching_episode_transitions(key)
+    samples = len(matches)
+    if samples == 0:
+        status = "unknown"
+    elif samples < MIN_RELIABLE_SUPPORT:
+        status = "low_support"
+    else:
+        status = "exact_support"
+    return {
+        "status": status,
+        "samples": samples,
+        "minimum_support": MIN_RELIABLE_SUPPORT,
+        "generalizes": False,
+        "counterfactuals": False,
+        "limit": "Exact-key evidence only; no abstraction or causal intervention support.",
+    }
+
+
 # Contract signature: calibrate() -> report
 def calibrate():
     """Score historical forecasts prequentially, never training on the event being scored."""
@@ -272,19 +314,18 @@ def calibrate():
         transitions = body.get("world_transitions", []) if isinstance(body, dict) else []
         if not isinstance(transitions, list):
             continue
+        episode_keys = set()
         for transition in transitions:
-            if not isinstance(transition, dict):
-                raise ValueError("stored world transition must be a dict")
-            key = transition.get("key")
-            effect = transition.get("effect")
-            ok = transition.get("ok")
-            after = transition.get("after")
-            if (
-                not isinstance(key, str) or not key
-                or not isinstance(effect, str) or not effect.strip()
-                or not isinstance(ok, bool) or not isinstance(after, dict)
-            ):
-                raise ValueError("stored world transition has invalid key/effect/ok/after")
+            stored = _validate_stored_transition(transition)
+            if stored is None:
+                continue
+            key = stored["key"]
+            effect = stored["effect"]
+            ok = stored["ok"]
+            after = stored["after"]
+            if key in episode_keys:
+                continue
+            episode_keys.add(key)
             identity = _canonical({"effect": effect, "ok": ok, "after": after})
             counts = counts_by_key.setdefault(key, {})
             if counts:
@@ -315,6 +356,7 @@ def calibrate():
     if not forecasts:
         return {
             "status": "insufficient_data",
+            "sampling_unit": "episode_per_state_action_key",
             "forecasts": 0,
             "brier_score": None,
             "top_label_ece": None,
@@ -347,6 +389,7 @@ def calibrate():
         })
     return {
         "status": "measured",
+        "sampling_unit": "episode_per_state_action_key",
         "forecasts": len(forecasts),
         "brier_score": round(math.fsum(item["brier"] for item in forecasts) / len(forecasts), 6),
         "top_label_ece": round(ece, 6),
@@ -371,29 +414,19 @@ def hypothesize(action, min_support=2):
         if not isinstance(transitions, list):
             continue
         for transition in transitions:
-            if not isinstance(transition, dict):
-                raise ValueError("stored world transition must be a dict")
-            stored_action = transition.get("action")
-            if not isinstance(stored_action, dict):
+            stored = _validate_stored_transition(transition)
+            if stored is None:
                 continue
-            stored_op, stored_args = _action(stored_action)
-            if _canonical({"op": stored_op, "args": stored_args}) != _canonical(normalized_action):
+            if _canonical(stored["action"]) != _canonical(normalized_action):
                 continue
-            effect = transition.get("effect")
-            ok = transition.get("ok")
-            before = transition.get("before")
-            if (
-                not isinstance(effect, str) or not effect.strip()
-                or not isinstance(ok, bool) or not isinstance(before, dict)
-            ):
-                raise ValueError("stored hypothesis transition is malformed")
             records.append({
                 "source": entry.get("id"),
-                "before": before,
-                "outcome": _canonical({"effect": effect, "ok": ok}),
-                "effect": effect,
-                "ok": ok,
+                "before": stored["before"],
+                "outcome": _canonical({"effect": stored["effect"], "ok": stored["ok"]}),
+                "effect": stored["effect"],
+                "ok": stored["ok"],
             })
+            break
 
     if len(records) < min_support * 2:
         return _hypothesis_report("insufficient_evidence", normalized_action, records, [])
@@ -464,6 +497,97 @@ def hypothesize(action, min_support=2):
     return _hypothesis_report(status, normalized_action, records, candidates, baseline_entropy)
 
 
+# Contract signature: select_experiment(hypothesis_report) -> report
+def select_experiment(hypothesis_report):
+    """Select the highest-information discriminating observation without executing it."""
+    if not isinstance(hypothesis_report, dict):
+        raise ValueError("hypothesis_report must be a dict")
+    hypotheses = hypothesis_report.get("hypotheses")
+    if not isinstance(hypotheses, list):
+        raise ValueError("hypothesis_report hypotheses must be a list")
+    ranked = []
+    for hypothesis in hypotheses:
+        if not isinstance(hypothesis, dict):
+            raise ValueError("hypothesis candidate must be a dict")
+        try:
+            validated = _validate_hypothesis(hypothesis)
+        except ValueError as exc:
+            raise ValueError(f"malformed hypothesis candidate: {exc}") from exc
+        gain = hypothesis.get("information_gain_bits")
+        if (
+            isinstance(gain, bool)
+            or not isinstance(gain, (int, float))
+            or not math.isfinite(gain)
+            or gain < 0
+        ):
+            raise ValueError("hypothesis information_gain_bits must be non-negative")
+        values = validated["values"]
+        derived_gain = _hypothesis_information_gain(
+            values, validated["baseline_outcomes"],
+        )
+        if not math.isclose(gain, derived_gain, rel_tol=0.0, abs_tol=1e-6):
+            raise ValueError("hypothesis information gain does not match reported counts")
+        discriminator = _validate_discriminating_observation(
+            hypothesis.get("discriminating_observation"),
+            validated["action"],
+            validated["feature"],
+        )
+        support = [row["support"] for row in values]
+        weakest_support = min(support)
+        ranked.append({
+            "rank": 0,
+            "feature": validated["feature"],
+            "action": validated["action"],
+            "information_gain_bits": derived_gain,
+            "weakest_value_support": weakest_support,
+            "discriminating_observation": discriminator,
+            "sources": list(validated["sources"]),
+        })
+    ranked.sort(
+        key=lambda row: (
+            -row["information_gain_bits"],
+            row["weakest_value_support"],
+            row["feature"],
+        )
+    )
+    for index, row in enumerate(ranked, 1):
+        row["rank"] = index
+    return {
+        "status": "experiment_ready" if ranked else "insufficient_evidence",
+        "selected": ranked[0] if ranked else None,
+        "ranked": ranked[:32],
+        "limit": (
+            "Ranking prioritizes observations, not truth; it does not execute "
+            "experiments or establish causality."
+        ),
+    }
+
+
+def _validate_discriminating_observation(observation, action, feature):
+    if not isinstance(observation, dict):
+        raise ValueError("hypothesis requires a discriminating observation")
+    try:
+        op, args = _action(observation.get("action"))
+    except ValueError as exc:
+        raise ValueError("discriminating observation action is malformed") from exc
+    expected_action = _canonical(action)
+    if _canonical({"op": op, "args": args}) != expected_action:
+        raise ValueError("discriminating observation action must match hypothesis action")
+    if observation.get("feature") != feature:
+        raise ValueError("discriminating observation feature must match hypothesis feature")
+    if observation.get("measure") != "the before-state feature and observed effect/ok outcome":
+        raise ValueError("discriminating observation measure is unsupported")
+    minimum = observation.get("minimum_additional_per_value")
+    if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum != 1:
+        raise ValueError("discriminating observation minimum must be one per value")
+    return {
+        "action": _copy(action),
+        "feature": feature,
+        "measure": "the before-state feature and observed effect/ok outcome",
+        "minimum_additional_per_value": 1,
+    }
+
+
 # Contract signature: evaluate_hypothesis(hypothesis) -> report
 def evaluate_hypothesis(hypothesis):
     """Compare a candidate and its unconditional baseline on later episodes."""
@@ -476,10 +600,23 @@ def evaluate_hypothesis(hypothesis):
         for row in candidate["values"]
     }
     baseline = _probability_map(candidate["baseline_outcomes"])
+    history = episodic.tail(MAX_HISTORY)
+    if not _matches_training_evidence(candidate, action_key, history):
+        return {
+            "status": "insufficient_data",
+            "reason": "training_evidence_unavailable",
+            "training_sources": list(candidate["sources"]),
+            "held_out_sources": [],
+            "held_out_samples": 0,
+            "candidate_brier": None,
+            "baseline_brier": None,
+            "improvement": None,
+            "supported": None,
+        }
     candidate_scores = []
     baseline_scores = []
     held_out_sources = []
-    for entry in episodic.tail(MAX_HISTORY):
+    for entry in history:
         source = entry.get("id")
         if not isinstance(source, str) or not source.startswith("ep-"):
             continue
@@ -492,28 +629,23 @@ def evaluate_hypothesis(hypothesis):
             continue
         source_used = False
         for transition in transitions:
-            if not isinstance(transition, dict):
-                raise ValueError("stored world transition must be a dict")
-            stored_action = transition.get("action")
-            if not isinstance(stored_action, dict):
+            stored = _validate_stored_transition(transition)
+            if stored is None:
                 continue
-            stored_op, stored_args = _action(stored_action)
-            if _canonical({"op": stored_op, "args": stored_args}) != action_key:
+            if _canonical(stored["action"]) != action_key:
                 continue
-            before = transition.get("before")
-            effect = transition.get("effect")
-            ok = transition.get("ok")
-            if not isinstance(before, dict) or not isinstance(effect, str) or not isinstance(ok, bool):
-                raise ValueError("stored hypothesis transition is malformed")
+            before = stored["before"]
+            effect = stored["effect"]
+            ok = stored["ok"]
             features = _flatten_features(before)
             value_key = _canonical(features[candidate["feature"]]) if candidate["feature"] in features else None
             predicted = value_distributions.get(value_key)
-            if predicted is None:
-                continue
-            actual = _canonical({"effect": effect, "ok": ok})
-            candidate_scores.append(_brier(predicted, actual))
-            baseline_scores.append(_brier(baseline, actual))
-            source_used = True
+            if predicted is not None:
+                actual = _canonical({"effect": effect, "ok": ok})
+                candidate_scores.append(_brier(predicted, actual))
+                baseline_scores.append(_brier(baseline, actual))
+                source_used = True
+            break
         if source_used and source not in held_out_sources:
             held_out_sources.append(source)
 
@@ -539,6 +671,93 @@ def evaluate_hypothesis(hypothesis):
     }
 
 
+# Contract signature: assess_intervention(action, min_support=2) -> report
+def assess_intervention(action, min_support=2):
+    """Summarize episode-level observational evidence without identifying causality."""
+    op, args = _action(action)
+    if (
+        isinstance(min_support, bool)
+        or not isinstance(min_support, int)
+        or not 2 <= min_support <= 50
+    ):
+        raise ValueError("min_support must be an int from 2 through 50")
+    normalized = {"op": op, "args": args}
+    records = []
+    for entry in episodic.tail(MAX_HISTORY):
+        body = entry.get("body", {})
+        transitions = body.get("world_transitions", []) if isinstance(body, dict) else []
+        if not isinstance(transitions, list):
+            continue
+        for transition in transitions:
+            stored = _validate_stored_transition(transition)
+            if stored is None:
+                continue
+            if _canonical(stored["action"]) != _canonical(normalized):
+                continue
+            records.append({
+                "source": entry.get("id"),
+                "before": stored["before"],
+                "ok": stored["ok"],
+            })
+            break
+
+    if len(records) < min_support:
+        return {
+            "status": "insufficient_data",
+            "action": normalized,
+            "samples": len(records),
+            "causal_status": "not_identified",
+            "support": "observational",
+            "confounding_status": "not_assessed",
+            "varying_before_features": [],
+            "limitations": [
+                "The records are not a randomized or explicitly controlled intervention.",
+                "No causal effect is identified from correlated action outcomes.",
+            ],
+        }
+
+    exact_states = {}
+    for record in records:
+        state_key = _canonical(record["before"])
+        row = exact_states.setdefault(state_key, {"before": record["before"], "ok": [], "sources": []})
+        row["ok"].append(record["ok"])
+        if record["source"] not in row["sources"]:
+            row["sources"].append(record["source"])
+
+    controlled = [
+        {
+            "before": row["before"],
+            "samples": len(row["ok"]),
+            "success_rate": round(sum(row["ok"]) / len(row["ok"]), 6),
+            "sources": row["sources"],
+        }
+        for row in exact_states.values()
+        if len(row["ok"]) >= min_support
+    ]
+    feature_support = {}
+    for record in records:
+        for feature, value in _flatten_features(record["before"]).items():
+            feature_support.setdefault(feature, set()).add(_canonical(value))
+    varying_features = sorted(
+        feature for feature, values in feature_support.items() if len(values) >= 2
+    )
+    return {
+        "status": "assessed",
+        "action": normalized,
+        "samples": len(records),
+        "causal_status": "not_identified",
+        "support": "observational",
+        "confounding_status": "not_assessed",
+        "varying_before_features": varying_features[:64],
+        "controlled_before_states": controlled,
+        "limitations": [
+            "Repeated outcomes at the same exact before-state are descriptive support only.",
+            "Alternative explanations and hidden confounders have not been ruled out.",
+            "No randomized intervention or matched no-action counterfactual was measured.",
+        ],
+    }
+
+
 def _validate_hypothesis(hypothesis):
     if not isinstance(hypothesis, dict) or hypothesis.get("kind") != "observational_association":
         raise ValueError("hypothesis must be an observational_association candidate")
@@ -552,21 +771,91 @@ def _validate_hypothesis(hypothesis):
         raise ValueError("hypothesis requires source episode ids")
     if any(not isinstance(source, str) or not source.startswith("ep-") or not source[3:].isdigit() for source in sources):
         raise ValueError("hypothesis sources must be episodic ids")
+    if len(set(sources)) != len(sources):
+        raise ValueError("hypothesis sources must be unique")
     seen = set()
+    total_support = 0
     for row in values:
-        if not isinstance(row, dict) or "value" not in row or row.get("support", 0) <= 0:
+        if not isinstance(row, dict) or "value" not in row:
+            raise ValueError("hypothesis values require a value and positive support")
+        support = row.get("support")
+        if isinstance(support, bool) or not isinstance(support, int) or support <= 0:
             raise ValueError("hypothesis values require a value and positive support")
         key = _canonical(row["value"])
         if key in seen:
             raise ValueError("hypothesis feature values must be unique")
         seen.add(key)
         _probability_map(row.get("outcomes"))
+        if sum(_validated_outcome_counts(row["outcomes"], support).values()) != support:
+            raise ValueError("hypothesis outcome counts must match value support")
+        total_support += support
+    if total_support != len(sources):
+        raise ValueError("hypothesis source count must match supported observations")
     _probability_map(hypothesis.get("baseline_outcomes"))
     return {
         "action": {"op": op, "args": args}, "feature": feature,
         "values": values, "sources": sources,
         "baseline_outcomes": hypothesis["baseline_outcomes"],
     }
+
+
+def _matches_training_evidence(candidate, action_key, history):
+    entries = {
+        entry.get("id"): entry
+        for entry in history
+        if isinstance(entry.get("id"), str)
+    }
+    if any(source not in entries for source in candidate["sources"]):
+        return False
+
+    expected_values = {
+        _canonical(row["value"]): row for row in candidate["values"]
+    }
+    grouped = {key: [] for key in expected_values}
+    represented_sources = set()
+    for source in candidate["sources"]:
+        entry = entries[source]
+        body = entry.get("body", {})
+        transitions = body.get("world_transitions", []) if isinstance(body, dict) else []
+        if not isinstance(transitions, list):
+            continue
+        for transition in transitions:
+            stored = _validate_stored_transition(transition)
+            if stored is None:
+                continue
+            if _canonical(stored["action"]) != action_key:
+                continue
+            before = stored["before"]
+            effect = stored["effect"]
+            ok = stored["ok"]
+            features = _flatten_features(before)
+            feature = candidate["feature"]
+            if feature not in features:
+                break
+            value_key = _canonical(features[feature])
+            if value_key in grouped:
+                grouped[value_key].append({
+                    "outcome": _canonical({"effect": effect, "ok": ok}),
+                    "effect": effect,
+                    "ok": ok,
+                })
+                represented_sources.add(source)
+            break
+
+    if represented_sources != set(candidate["sources"]):
+        return False
+    supported_records = []
+    for value_key, records in grouped.items():
+        expected = expected_values[value_key]
+        if (
+            len(records) != expected["support"]
+            or _canonical(_distribution(records)) != _canonical(expected["outcomes"])
+        ):
+            raise ValueError("hypothesis values do not match their source episodes")
+        supported_records.extend(records)
+    if _canonical(_distribution(supported_records)) != _canonical(candidate["baseline_outcomes"]):
+        raise ValueError("hypothesis baseline does not match its source episodes")
+    return True
 
 
 def _probability_map(outcomes):
@@ -584,6 +873,43 @@ def _probability_map(outcomes):
     if not math.isclose(math.fsum(probabilities.values()), 1.0, rel_tol=0.0, abs_tol=1e-5):
         raise ValueError("outcome probabilities must sum to one")
     return probabilities
+
+
+def _validated_outcome_counts(outcomes, expected_total):
+    counts = {}
+    for row in outcomes:
+        count = row.get("count")
+        probability = row["probability"]
+        if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+            raise ValueError("outcome count must be a positive int")
+        if not math.isclose(
+            probability, count / expected_total, rel_tol=0.0, abs_tol=1e-5,
+        ):
+            raise ValueError("outcome probability does not match its count")
+        identity = _canonical({"effect": row["effect"], "ok": row["ok"]})
+        if identity in counts:
+            raise ValueError("outcome distribution contains duplicate outcomes")
+        counts[identity] = count
+    return counts
+
+
+def _hypothesis_information_gain(values, baseline_outcomes):
+    total = sum(row["support"] for row in values)
+    baseline_counts = _validated_outcome_counts(baseline_outcomes, total)
+    grouped_counts = []
+    pooled_counts = {}
+    for row in values:
+        counts = _validated_outcome_counts(row["outcomes"], row["support"])
+        grouped_counts.append((row["support"], counts))
+        for outcome, count in counts.items():
+            pooled_counts[outcome] = pooled_counts.get(outcome, 0) + count
+    if pooled_counts != baseline_counts:
+        raise ValueError("hypothesis baseline counts do not match value counts")
+    gain = _entropy_counts(pooled_counts) - math.fsum(
+        support / total * _entropy_counts(counts)
+        for support, counts in grouped_counts
+    )
+    return round(max(0.0, gain), 6)
 
 
 def _brier(probabilities, actual):
@@ -650,6 +976,39 @@ def _hypothesis_report(status, action, records, hypotheses, baseline_entropy=0.0
     }
 
 
+def _validate_stored_transition(transition):
+    if not isinstance(transition, dict):
+        raise ValueError("stored world transition must be a dict")
+    key = transition.get("key")
+    before = transition.get("before")
+    after = transition.get("after")
+    effect = transition.get("effect")
+    ok = transition.get("ok")
+    if not isinstance(key, str) or not key:
+        raise ValueError("stored world transition has invalid key")
+    if not isinstance(effect, str) or not effect.strip():
+        raise ValueError("stored world transition has invalid effect")
+    if not isinstance(ok, bool):
+        raise ValueError("stored world transition has invalid ok")
+    before = _json_object(before, "stored transition before")
+    after = _json_object(after, "stored transition after")
+    if "action" not in transition:
+        return None
+    op, args = _action(transition.get("action"))
+    action = {"op": op, "args": args}
+    expected_key = _key(before, action)
+    if key != expected_key:
+        raise ValueError("stored world transition key does not match before state and action")
+    return {
+        "key": key,
+        "action": action,
+        "before": before,
+        "after": after,
+        "effect": effect,
+        "ok": ok,
+    }
+
+
 def _matching_transitions(key):
     found = []
     for entry in episodic.tail(MAX_HISTORY):
@@ -658,8 +1017,29 @@ def _matching_transitions(key):
         if not isinstance(transitions, list):
             continue
         for transition in transitions:
-            if isinstance(transition, dict) and transition.get("key") == key:
-                found.append((entry["id"], transition))
+            stored = _validate_stored_transition(transition)
+            if stored is None:
+                continue
+            if stored["key"] == key:
+                found.append((entry["id"], stored))
+    return found
+
+
+def _matching_episode_transitions(key):
+    """Use at most one matching transition per episode for support estimates."""
+    found = []
+    for entry in episodic.tail(MAX_HISTORY):
+        body = entry.get("body", {})
+        transitions = body.get("world_transitions", []) if isinstance(body, dict) else []
+        if not isinstance(transitions, list):
+            continue
+        for transition in transitions:
+            stored = _validate_stored_transition(transition)
+            if stored is None:
+                continue
+            if stored["key"] == key:
+                found.append((entry["id"], stored))
+                break
     return found
 
 

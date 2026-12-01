@@ -6,7 +6,7 @@
 
 **Inputs:** `episodic` — a `memory/episodic.py` store; `semantic` — a `memory/semantic.py` store. Both are already checkpointed by the caller.
 
-**Outputs:** A report dict: `episodes_read`, `facts_written`, `fact_ids`, `facts_skipped` (each with statement and reason), `pruned` (ids), and `checkpoint_id`.
+**Outputs:** A report dict: `episodes_read`, `facts_written`, `fact_ids`, `facts_skipped` (each with statement and reason), `pruned` (ids), `concepts_written`, and `checkpoint_id`.
 
 **Model:** the pass reads the last `BATCH` (50) episodes, and promotes claims an episode states outright — a `claims` list in `body`, or a single `body.statement` — into facts sourced to that episode's store id. An exact statement already in semantic memory is not written again; the first source remains the provenance record, preventing repeated replay from growing duplicate facts. After writing, facts below `PRUNE_FLOOR` (0.2) confidence are pruned. The checkpoint gate asks `hands/checkpoint.py` for its `list()` and uses the last id; no id at all means `RuntimeError` before anything is read or written. (The stub-era guard for a checkpoint module unable to report an id is gone with the stub: `list()` is implemented.)
 

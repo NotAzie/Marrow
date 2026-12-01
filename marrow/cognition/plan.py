@@ -232,7 +232,13 @@ def dry_run(steps, state):
             initial_world_state = world_state
         if world_state is None:
             world_prediction = {"status": "unknown", "samples": 0, "outcomes": [], "outcome_entropy_bits": None}
-            simulated_successor = {"status": "unknown", "samples": 0, "next_state": None, "source": None}
+            simulated_successor = {
+                "kind": "observed_replay",
+                "status": "unknown",
+                "samples": 0,
+                "next_state": None,
+                "source": None,
+            }
         else:
             world_prediction = world_model.predict(world_state, step)
             simulated_successor = world_model.simulate(world_state, step, sample=0)

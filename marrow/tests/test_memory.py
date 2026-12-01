@@ -133,6 +133,24 @@ class TestSemantic(unittest.TestCase):
 
 
 class TestConsolidate(unittest.TestCase):
+    def test_sleep_pass_extracts_repeated_bounded_term_concepts(self):
+        from marrow.hands import checkpoint
+        from marrow.memory import consolidate, episodic, semantic
+
+        with support.isolated_store():
+            episodic.append(support.make_episode(
+                t=1,
+                body={"claims": [{"statement": "Causal systems connect action outcomes."}]},
+            ))
+            episodic.append(support.make_episode(
+                t=2,
+                body={"claims": [{"statement": "Causal systems support controlled outcomes."}]},
+            ))
+            checkpoint.save(support.make_state())
+            report = consolidate.sleep_pass(episodic, semantic)
+
+        self.assertGreaterEqual(report["concepts_written"], 1)
+
     def test_sleep_pass_refuses_without_a_checkpoint(self):
         from marrow.memory import consolidate, episodic, semantic
         with support.isolated_store():

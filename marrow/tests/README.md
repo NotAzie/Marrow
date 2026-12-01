@@ -11,28 +11,32 @@ From the repository root:
 python3 -m unittest discover -s marrow/tests -t .
 ```
 
-Stdlib `unittest` only — no pytest, no third-party test deps, matching the
-`MANIFEST.md` dep list.
+Stdlib `unittest` only — no pytest. Most tests need no third-party packages;
+ScienceWorld integration tests run when the optional dependency is installed.
 
 ## What runs today
 
 `test_conformance.py` passes against the tree. It pins the exact signatures from
 `MANIFEST.md`, checks every module has a contract carrying purpose / signature /
 inputs / outputs / failure modes / invariant, and enforces two standing rules:
-only `core/rng.py` touches randomness, and the only non-stdlib import allowed is
-`pypdf` inside `research/extract.py`.
+only `core/rng.py` touches randomness, and only the documented lazy `pypdf` and
+ScienceWorld imports are permitted.
 
 Every module has a real body and its tests are enabled: all of `core/`,
-`memory/`, `hands/`, `senses/`, `body/`, `cognition/`, `research/`, `self/` and
-`comms/`, tested in `test_core.py`, `test_memory.py`, `test_hands.py`,
+`memory/`, `hands/`, `senses/`, `body/`, `cognition/`, `environments/`,
+`research/`, `self/` and `comms/`, tested in `test_core.py`, `test_memory.py`, `test_hands.py`,
 `test_senses.py`, `test_body.py`, `test_cognition.py`, `test_research.py`,
 `test_self.py` and `test_comms.py`. Nothing is skipped for a stub, and
-`support.pending` no longer appears in the suite.
+`support.pending` no longer appears in the suite. Optional environment tests
+skip only when ScienceWorld is not installed.
 
 `test_capabilities.py` checks the evidence-linked capability scorecard,
 including explicit Unknown status for subjective-experience claims.
-`test_tasks.py` checks detached inbox task contracts, explicit acceptance
-predicates, FIFO queueing, rejection paths, and tick-level commit or rollback.
+`test_evaluator_catalog.py` and `test_tasks.py` check detached curated goals,
+sender-override rejection, typed task contracts, FIFO queueing, and failure
+paths. `test_core.py` checks catalog authority propagation and tick rollback;
+the catalog contains only two code-versioned file-content cases and is not an
+isolated evaluator service.
 `test_world_model.py` checks confined workspace observations plus observable
 semantic-store and budget changes, exact-support multi-step branch composition,
 unknown probability, branch-cap loss, and walk-forward Brier/ECE forecast
@@ -45,6 +49,13 @@ associations rather than causal explanations.
 `test_research.py` and `test_lifecycle.py` also cover checkpointed targeted
 counterevidence searches for low-confidence beliefs; an empty or unreachable
 search is explicitly not treated as refutation.
+`test_scienceworld.py` checks the optional adapter's observation/action/score
+boundary, opt-in episodic/world-model recording, and validates that a
+simulator-generated `boil` gold path reaches ScienceWorld's own full score.
+This is integration conformance, not evidence that MARROW's policy can solve
+the task. Install the pin with
+`.venv/bin/python -m pip install -r requirements-scienceworld.txt`; otherwise
+these integration tests are skipped.
 
 Tick tests drive a whole cycle, so they need both roots:
 `support.temp_dir()` and `support.isolated_store()`.
