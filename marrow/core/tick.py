@@ -606,16 +606,20 @@ def _appraise(state):
     if "energy" in state.drives:
         levels["energy"] = min(1.0, state.drives["energy"] + 0.15)
     skills = state.self_model.get("skills", {})
-    progress = [
-        skill.get("learning_progress", 0.0)
-        for skill in skills.values()
-        if isinstance(skill, dict)
-        and isinstance(skill.get("task_attempts"), int)
-        and not isinstance(skill.get("task_attempts"), bool)
-        and skill.get("task_attempts", 0) >= 2
-        and isinstance(skill.get("learning_progress", 0.0), (int, float))
-        and not isinstance(skill.get("learning_progress", 0.0), bool)
-    ]
+    progress = []
+    for skill in skills.values():
+        if not isinstance(skill, dict):
+            continue
+        attempts = skill.get("task_attempts")
+        value = skill.get("learning_progress", 0.0)
+        if (
+            isinstance(attempts, int)
+            and not isinstance(attempts, bool)
+            and attempts >= 2
+            and _is_finite_number(value)
+            and -1.0 <= value <= 1.0
+        ):
+            progress.append(float(value))
     if "curiosity" in levels:
         mean_progress = sum(progress) / len(progress) if progress else 0.0
         learned = min(1.0, max(0.0, mean_progress))
@@ -630,6 +634,15 @@ def _appraise(state):
     elif "research" in levels:
         levels["research"] = 0.0
     return levels
+
+
+def _is_finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _dt_multiplier():

@@ -894,6 +894,32 @@ class TestTick(unittest.TestCase):
             self.assertIsNone(episodic.tail(1)[0]["body"]["goal"])
             self.assertLess(progressing.drives["curiosity"], 0.5)
 
+    def test_appraise_ignores_learning_progress_outside_its_mathematical_range(self):
+        from marrow.core.state import State
+        from marrow.core.tick import _appraise
+
+        def make_state(progress):
+            return State(
+                drives={"curiosity": 0.45, "energy": 0.1},
+                memory_ref="mem:bounded-learning-progress",
+                self_model={
+                    "skills": {
+                        "write": {
+                            "task_attempts": 2,
+                            "learning_progress": progress,
+                        }
+                    }
+                },
+                goal_queue=[],
+                tick=0,
+                seed=14,
+            )
+
+        expected = _appraise(make_state(0.0))
+        for progress in (10**1000, -(10**1000), 2.0, -2.0):
+            with self.subTest(progress=repr(progress)):
+                self.assertEqual(_appraise(make_state(progress)), expected)
+
     def test_first_verified_task_attempt_does_not_count_as_a_learning_rate(self):
         from marrow.core.state import State
         from marrow.core.tick import _appraise
