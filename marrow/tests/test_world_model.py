@@ -7,10 +7,17 @@ from marrow.tests import support
 
 
 class TestWorldModel(unittest.TestCase):
-    def test_scope_and_predict_abstain_below_reliable_support(self):
-        from marrow.cognition.world_model import observe, predict, scope
+    def test_scope_and_predict_abstain_below_minimum_episode_support(self):
+        from marrow.cognition.world_model import (
+            MIN_RELIABLE_SUPPORT,
+            MIN_SUPPORT_EPISODES,
+            observe,
+            predict,
+            scope,
+        )
         from marrow.memory import episodic
 
+        self.assertEqual(MIN_RELIABLE_SUPPORT, MIN_SUPPORT_EPISODES)
         before = {"path": {"kind": "missing"}}
         action = {"op": "write", "args": {"path": "a.txt", "text": "a"}}
         with support.isolated_store():
@@ -596,7 +603,7 @@ class TestWorldModel(unittest.TestCase):
                 predict(before, action)
 
     def test_model_learns_transition_distribution_and_generates_successors(self):
-        from marrow.cognition.world_model import observe, predict, simulate
+        from marrow.cognition.world_model import observe, predict, scope, simulate
         from marrow.memory import episodic
 
         before = {"path": {"kind": "missing"}}
@@ -611,8 +618,11 @@ class TestWorldModel(unittest.TestCase):
             episodic.append({"t": 3, "kind": "tick", "body": {"world_transitions": [first]}})
 
             result = predict(before, action)
+            scope_report = scope(before, action)
             self.assertEqual(result["status"], "known")
             self.assertEqual(result["samples"], 3)
+            self.assertEqual(scope_report["status"], "exact_support")
+            self.assertEqual(scope_report["minimum_support"], 3)
             self.assertEqual(
                 [(row["effect"], row["count"]) for row in result["outcomes"]],
                 [("file created", 2), ("write denied", 1)],

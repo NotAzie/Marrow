@@ -109,6 +109,7 @@ or merge nodes when task/domain evidence calls for it.
 |---|---|---|---|---|---|
 | Finite numeric inputs for Beta-Bernoulli confidence summaries | Probability, numerical analysis, software contracts | [`research/beliefs.py`](./research/beliefs.py) `revision` used range checks for confidence but accepted `NaN` and positive infinity for `prior_weight`; tiny finite weights could underflow both Beta parameters to zero | Adapt existing stdlib implementation; reject non-finite numeric values and prior weights whose derived parameters cannot both be represented. Keep the existing model, API shape, and no-dependency policy. | [`tests/test_research.py`](./tests/test_research.py) covers NaN, both infinities, minimum positive subnormal, huge integers, and a 45-case confidence/prior/outcome boundary grid. The full research test module (34 tests) and project conformance tests (12 tests) pass. This arithmetic guard has no meaningful benchmark metric; it changes no hot path or algorithmic complexity. | The posterior still assumes exchangeable independent binary outcomes and a user-selected prior strength. The resolution ledger does not authenticate evaluators, ensure representative sampling, or establish truth. |
 | Belief-confidence calibration diagnostics | Probability, statistics, measurement theory | Existing `calibration()` reports Brier score and five fixed-bin ECE from one externally supplied binary evaluation per fact | Retain these simple diagnostics; do not add another calibration metric before a representative, independently adjudicated dataset and decision use-case justify it. | Existing deterministic scoring tests. | ECE depends on binning and can be unstable; Brier score is a proper score but alone does not isolate calibration. No population-level inference is justified from the current sparse, potentially dependent, unauthenticated records. |
+| Empirical outcome support and abstention | Probability, statistics, epistemology, decision theory | [`cognition/world_model.py`](./cognition/world_model.py) predicts exact-key empirical outcome frequencies only after three episode-level samples; the old name `MIN_RELIABLE_SUPPORT` implied a reliability result that the code did not estimate | Use `MIN_SUPPORT_EPISODES`; preserve the cutoff and response schema, retaining the old constant as a deprecated compatibility alias. Treat low-support abstention as an explicit engineering rule, not a statistical guarantee. Do not add a package or infer interval coverage from tiny, potentially dependent episode samples. | [`tests/test_world_model.py`](./tests/test_world_model.py) checks abstention below the cutoff, exact-support behavior at three, alias compatibility, and duplicate-transition de-duplication within episodes. No performance benchmark is relevant to a constant rename; behavior at the threshold is regression-tested. | Three is not empirically justified. Episodes may be dependent or selected, outcome classes are open-ended, and exact-key empirical frequencies are not calibrated probabilities. A statistically meaningful threshold requires a task-specific error/cost target and representative independent data. |
 
 ### Literature and competing approaches for the calibration slice
 
@@ -168,6 +169,28 @@ or merge nodes when task/domain evidence calls for it.
   representative adjudicated data, but it does not authenticate MARROW's
   evaluators or repair biased/dependent sampling. Do not add it to the
   standard-library runtime or copy its general-purpose algorithms now.
+- **Multinomial uncertainty alternative:** [statsmodels](https://www.statsmodels.org/stable/)
+  is an active, BSD-3-Clause statistical package; its
+  [`multinomial_proportions_confint`](https://www.statsmodels.org/stable/generated/statsmodels.stats.proportion.multinomial_proportions_confint.html)
+  provides Goodman and Sison–Glaz simultaneous intervals. The documented
+  Goodman approximation requires counts of at least five per category;
+  Sison–Glaz is intended for at least seven categories and has additional
+  large-sample approximation conditions. These methods estimate uncertainty
+  in multinomial proportions, not causal reliability, and depend on suitable
+  sampling assumptions. MARROW's exact-key episodes and minimum support of
+  three do not meet those conditions; keep the dependency out of core and
+  reconsider only for a separate offline analysis with adequate data.
+- **Primary method reference:** Sison and Glaz, “Simultaneous Confidence
+  Intervals and Sample Size Determination for Multinomial Proportions,”
+  *JASA* 90(429), 1995,
+  [DOI 10.1080/01621459.1995.10476521](https://doi.org/10.1080/01621459.1995.10476521).
+- **Decision for the support gate:** raw count floor, frequentist
+  simultaneous intervals, and Bayesian multinomial/Dirichlet summaries answer
+  different questions. A minimum count only gates whether the system exposes
+  an empirical summary; interval methods quantify sampling uncertainty under
+  their design assumptions. Since MARROW does not establish independent,
+  representative episode sampling or a decision loss for false confidence,
+  the justified change is terminology and explicit limits—not an estimator.
 
 ### Calibration estimator decision and proposed experiment
 

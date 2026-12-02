@@ -11,7 +11,8 @@ from marrow.memory import episodic, semantic
 
 MAX_HISTORY = 2000
 MAX_DIRECTORY_ENTRIES = 128
-MIN_RELIABLE_SUPPORT = 3
+MIN_SUPPORT_EPISODES = 3
+MIN_RELIABLE_SUPPORT = MIN_SUPPORT_EPISODES
 PATH_FIELDS = ("path", "source", "destination", "left", "right", "directory")
 KNOWLEDGE_STATE_OPS = frozenset({"assert_belief", "contradict_belief", "rest"})
 RESOURCE_STATE_OPS = frozenset({
@@ -107,13 +108,13 @@ def predict(before, action):
         return {"status": "unknown", "samples": 0, "outcomes": [], "outcome_entropy_bits": None}
 
     samples = len(matches)
-    if samples < MIN_RELIABLE_SUPPORT:
+    if samples < MIN_SUPPORT_EPISODES:
         return {
             "status": "low_support",
             "samples": samples,
             "outcomes": [],
             "outcome_entropy_bits": None,
-            "minimum_support": MIN_RELIABLE_SUPPORT,
+            "minimum_support": MIN_SUPPORT_EPISODES,
         }
     grouped = {}
     for source, transition in matches:
@@ -290,14 +291,14 @@ def scope(before, action):
     samples = len(matches)
     if samples == 0:
         status = "unknown"
-    elif samples < MIN_RELIABLE_SUPPORT:
+    elif samples < MIN_SUPPORT_EPISODES:
         status = "low_support"
     else:
         status = "exact_support"
     return {
         "status": status,
         "samples": samples,
-        "minimum_support": MIN_RELIABLE_SUPPORT,
+        "minimum_support": MIN_SUPPORT_EPISODES,
         "generalizes": False,
         "counterfactuals": False,
         "limit": "Exact-key evidence only; no abstraction or causal intervention support.",
