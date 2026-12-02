@@ -167,10 +167,69 @@ class TestRng(unittest.TestCase):
         rng = Rng(5)
         self.assertTrue(all(0.0 <= rng.float(0.0, 1.0) < 1.0 for _ in range(100)))
 
+    def test_float_handles_extreme_finite_bounds_and_rejects_invalid_bounds(self):
+        import math
+        from marrow.core.rng import Rng
+
+        rng = Rng(5)
+        for _ in range(100):
+            value = rng.float(-1e308, 1e308)
+            self.assertTrue(math.isfinite(value))
+            self.assertGreaterEqual(value, -1e308)
+            self.assertLess(value, 1e308)
+
+        for lo, hi in (
+            (float("nan"), 1.0),
+            (0.0, float("inf")),
+            (-(10**1000), 1.0),
+        ):
+            with self.subTest(lo=repr(lo), hi=repr(hi)):
+                with self.assertRaises(ValueError):
+                    rng.float(lo, hi)
+        with self.assertRaises(TypeError):
+            rng.float(True, 1.0)
+
     def test_empty_sequence_is_rejected(self):
         from marrow.core.rng import Rng
         with self.assertRaises(ValueError):
             Rng(0).choice([])
+
+    def test_weighted_normalizes_overflowing_finite_weights(self):
+        from marrow.core.rng import Rng
+
+        rng = Rng(3)
+        self.assertEqual(
+            {
+                rng.weighted(["a", "b"], [1e308, 1e308])
+                for _ in range(100)
+            },
+            {"a", "b"},
+        )
+        self.assertEqual(
+            {rng.weighted(["a", "b"], [10**1000, 0]) for _ in range(50)},
+            {"a"},
+        )
+        self.assertEqual(
+            rng.weighted(["integer", "float"], [10**1000, 1.0]),
+            "integer",
+        )
+
+    def test_weighted_rejects_nonfinite_and_boolean_weights(self):
+        from marrow.core.rng import Rng
+
+        rng = Rng(3)
+        invalid_weights = (
+            (True,),
+            (float("nan"),),
+            (float("inf"),),
+            (float("-inf"),),
+            (-1,),
+            (1e308, 1e308, float("nan")),
+        )
+        for weights in invalid_weights:
+            with self.subTest(weights=repr(weights)):
+                with self.assertRaises(ValueError):
+                    rng.weighted(["item"] * len(weights), weights)
 
 
 class TestTick(unittest.TestCase):
