@@ -70,11 +70,59 @@ class TestDrives(unittest.TestCase):
         decay(vec, 1.0)
         self.assertEqual(vec, before)
 
+    def test_drive_math_rejects_non_finite_values(self):
+        from marrow.core.drives import decay, resolve_conflict, revise, satisfy
+
+        for value in (float("nan"), float("inf"), float("-inf"), 10**1000):
+            with self.subTest(value=repr(value)):
+                with self.assertRaises(ValueError):
+                    decay(support.make_drives(), value)
+                with self.assertRaises(ValueError):
+                    decay({"curiosity": value}, 0.0)
+                with self.assertRaises(ValueError):
+                    satisfy(support.make_drives(), "curiosity", value)
+                with self.assertRaises(ValueError):
+                    revise({"curiosity": value}, [])
+                with self.assertRaises(ValueError):
+                    resolve_conflict(
+                        support.make_drives(),
+                        {"curiosity": value},
+                    )
+
+    def test_drive_decay_stress_grid_preserves_finite_unit_interval(self):
+        import math
+        from marrow.core.drives import decay
+
+        for level in (0.0, 1e-12, 0.1, 0.5, 1.0):
+            for dt in (0.0, 1e-12, 1.0, 1e6, 1e308):
+                with self.subTest(level=level, dt=dt):
+                    result = decay({"drive": level}, dt)["drive"]
+                    self.assertTrue(math.isfinite(result))
+                    self.assertGreaterEqual(result, 0.0)
+                    self.assertLessEqual(result, level)
+                    self.assertLessEqual(result, 1.0)
+
+    def test_satisfy_rejects_negative_amount_and_accepts_zero(self):
+        from marrow.core.drives import satisfy
+
+        vec = support.make_drives()
+        with self.assertRaisesRegex(ValueError, "amount"):
+            satisfy(vec, "curiosity", -0.1)
+        self.assertEqual(satisfy(vec, "curiosity", 0.0), vec)
+
     def test_satisfy_clamps_to_unit_range(self):
         from marrow.core.drives import satisfy
         out = satisfy(support.make_drives(), "curiosity", 10.0)
         self.assertLessEqual(out["curiosity"], 1.0)
         self.assertGreaterEqual(min(out.values()), 0.0)
+
+    def test_demote_stalled_requires_an_integer_tick_count(self):
+        from marrow.core.drives import demote_stalled
+
+        for value in (True, 1.5, float("nan"), float("inf"), -1):
+            with self.subTest(value=repr(value)):
+                with self.assertRaisesRegex(ValueError, "n must be an int"):
+                    demote_stalled([], value)
 
     def test_demote_stalled_keeps_goal_content(self):
         from marrow.core.drives import demote_stalled

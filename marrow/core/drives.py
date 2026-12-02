@@ -12,7 +12,12 @@ MAX_VALUE_WEIGHT = 1.5
 
 
 def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _check_vec(vec):
@@ -39,8 +44,8 @@ def satisfy(vec, drive, amount):
     _check_vec(vec)
     if drive not in vec:
         raise KeyError(drive)
-    if not _is_number(amount):
-        raise ValueError("amount must be a number")
+    if not _is_number(amount) or amount < 0:
+        raise ValueError("amount must be a finite number >= 0")
     out = dict(vec)
     out[drive] = min(1.0, max(0.0, vec[drive] - amount))
     return out
@@ -75,9 +80,7 @@ def revise(weights, outcomes):
         if (
             not isinstance(name, str)
             or not name.strip()
-            or isinstance(weight, bool)
-            or not isinstance(weight, (int, float))
-            or not math.isfinite(weight)
+            or not _is_number(weight)
         ):
             raise ValueError("value weights must be named finite numbers")
         revised[name] = min(
@@ -125,9 +128,7 @@ def resolve_conflict(vec, weights=None):
     for name, level in vec.items():
         weight = weights.get(name, 1.0)
         if (
-            isinstance(weight, bool)
-            or not isinstance(weight, (int, float))
-            or not math.isfinite(weight)
+            not _is_number(weight)
         ):
             raise ValueError("value weights must be finite numbers")
         weight = min(MAX_VALUE_WEIGHT, max(MIN_VALUE_WEIGHT, float(weight)))
@@ -160,8 +161,8 @@ def demote_stalled(goals, n):
     Tick is not passed, so the newest `last_progress` in the batch stands in for
     the current tick. Goal records are returned unchanged; only order moves.
     """
-    if not _is_number(n) or n < 0:
-        raise ValueError("n must be a number >= 0")
+    if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+        raise ValueError("n must be an int >= 0")
     if not isinstance(goals, list):
         raise ValueError("goals must be a list")
     if not goals:
