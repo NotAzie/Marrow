@@ -1,0 +1,167 @@
+# Phase 0 — Scientific foundations and engineering register
+
+Status: active, incomplete. This is a living research-and-implementation
+register, not evidence that the full foundation space has been exhausted.
+Audit basis: checked-in modules, contracts, tests, and capability scorecards;
+current research spot-check for the calibration slice: 2026-12-02.
+
+## Operating rule
+
+Phase 0 is an open research program. The starting discipline list is a
+taxonomy seed, not a closed world. Add, split, merge, or retire branches when
+evidence supports doing so. For each capability, link:
+
+1. Operational definition and current direct evidence.
+2. Decomposition, prerequisite nodes, assumptions, and known failure modes.
+3. Current literature, competing approaches, mature systems, and limits.
+4. An integration/build/no-build decision with explicit composition boundary.
+5. A falsifiable evaluation with independent outcomes, baselines, controls,
+   adversarial cases, primary and safety measures, and a stopping rule.
+6. Implementation, test, stress, benchmark, and observed results.
+7. Remaining frontier and confidence in the evidence.
+
+Use the labels **established result**, **engineering decision**,
+**hypothesis**, **speculation**, and **open question** distinctly. A completed
+implementation node does not imply a solved cognitive capability. No result
+licenses claims of phenomenal consciousness, qualia, sentience, subjective
+emotion, or metaphysical free will.
+
+## Initial dependency graph
+
+This is a first-cut graph of foundation families and their connections to
+MARROW's observed architecture. It intentionally is not a one-to-one
+discipline-to-module map; the relationships are many-to-many and incomplete.
+
+```text
+Mathematics ─┬─> logic / computation / optimization ─┬─> algorithms
+             ├─> probability / statistics ──────────┼─> learning / inference
+             └─> dynamical systems / control ───────┴─> action / feedback
+Information theory ─> representation / compression / exploration
+Causal inference ───> intervention design / world models / explanations
+Decision + game theory ─> choice under uncertainty / multi-agent interaction
+Complexity + systems theory ─> architecture / resources / stability
+Scientific method + measurement + epistemology
+    └─> operationalization / provenance / falsification / evidence gates
+Cognitive science + neuroscience + developmental/social psychology
+    └─> testable functional hypotheses, not direct proof of human equivalence
+Linguistics + semiotics ─> symbols / communication / grounding questions
+Evolution + artificial life ─> adaptation / emergence hypotheses and controls
+Ethics ─> constraints, value conflicts, oversight, and harm evaluation
+Philosophy of mind ─> conceptual distinctions and unresolved questions
+
+Evidence and evaluation ─> verified outcomes ─> memory / beliefs / self-model
+                         └─────────────────────> policy update (gated)
+Environment interaction ─> observations / actions / consequences ─> model
+```
+
+Candidate additional branches to assess include formal methods, software
+reliability, human-computer interaction, computational neuroscience,
+information retrieval, linguistics pragmatics, embodied robotics, safety
+engineering, privacy, and scientific reproducibility. Their inclusion or
+exclusion is not yet a research conclusion.
+
+## First-pass discipline decomposition
+
+These are candidate implementable sub-capabilities/questions, not completed
+research cards and not an exhaustive taxonomy of each discipline. Every row is
+unresearched beyond the separately documented confidence-measurement slice.
+Review each row against current research before selecting implementation work;
+split or merge nodes when task/domain evidence calls for it.
+
+| Discipline | Candidate sub-capabilities / questions | Initial MARROW seam | Research state |
+|---|---|---|---|
+| Mathematics | Numeric stability; linear algebra; discrete structures; calculus/gradients; graph and order structures; constrained representations | Confidence updates, dependency DAGs, world-model scoring | Not surveyed |
+| Logic | Propositional/first-order representations; entailment; inconsistency; temporal/action logic; proof or model-checking boundaries | Goal predicates, typed contracts, invariants | Not surveyed |
+| Probability | Predictive distributions; conditional dependence; priors/posteriors; calibration; unknown/OOD representation | Beliefs and empirical transition forecasts | Calibration measurement is partially surveyed; broader work unresearched |
+| Statistics | Sampling/design; estimation; uncertainty intervals; multiple testing; robustness; sequential analysis; effect sizes | Belief resolution, held-out episodes, research evaluation | Not surveyed |
+| Optimization | Objective/constraint separation; convex and non-convex methods; combinatorial search; online optimization; stopping and resource costs | Goal/action selection and resource budgets | Not surveyed |
+| Dynamical systems | State-space models; stability; observability/identifiability; stochastic dynamics; delay and drift | Drives, lifecycle, world model, environment interaction | Not surveyed |
+| Information theory | Entropy; mutual information; coding/compression; information bottlenecks; rate/distortion tradeoffs | Research exploration, memory consolidation, experiment choice | Not surveyed |
+| Control theory | State estimation; feedback; controllability; robust/adaptive control; safety constraints | Tick scheduler, watchdog, action/execution loop | Not surveyed |
+| Cybernetics | Feedback-loop analysis; homeostasis; adaptation; requisite variety; controller/environment coupling | Drive regulation and persistent policy loops | Not surveyed |
+| Complexity theory | Time/space complexity; sample complexity; scaling; tractability; emergence versus finite-system behavior | Runtime budgets, benchmark interpretation, architecture limits | Not surveyed |
+| Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Not surveyed |
+| Computation theory | Computability; program semantics; resource-bounded computation; concurrency/distribution; verification limits | Executors, typed tasks, bounded planning | Not surveyed |
+| Causal inference | Causal graphs; identification; confounding; intervention design; counterfactual assumptions; sensitivity analysis | Hypothesis reports and environment experiments | Not surveyed |
+| Decision theory | Utility/risk; Bayesian decision rules; preferences; partial observability; sequential value of information | Goal ranking, drives, abstention | Not surveyed |
+| Game theory | Strategic interaction; equilibrium concepts; cooperation/coordination; opponent models; communication incentives | Social model and future multi-agent environments | Not surveyed |
+| Active inference | Generative models; approximate inference; expected-free-energy formulations; action selection; comparison with control/RL | Potential alternative framing for perception/action loops | Not surveyed; no implementation presumption |
+| Reinforcement-learning theory | MDP/POMDP assumptions; exploration; temporal credit; on/off-policy learning; offline data; safe RL; generalization | ScienceWorld adapter and behavior statistics | Partial candidate survey exists in the P1/P2 roadmap; not a Phase 0 review |
+| Evolutionary theory | Population/selection models; inheritance; mutation/variation; adaptation; niche construction; levels of selection | Long-term adaptation hypotheses, not current implemented mechanisms | Not surveyed |
+| Artificial life | Agent/environment coupling; emergence; open-endedness; reproduction/variation; minimal-life criteria | Long-horizon autonomy research | Not surveyed |
+| Cognitive science | Perception/attention; memory; concepts; reasoning; language; action; metacognition; task-specific behavioral measures | Existing module families and scorecards | Not surveyed as a systematic discipline map |
+| Neuroscience | Neural coding; learning/plasticity; neuromodulation; circuits; sensorimotor integration; levels of evidence and transfer limits | Inspiration only; no direct neural equivalence claim | Not surveyed |
+| Philosophy of mind | Operational definitions; representation/intentionality; functionalism; consciousness theories; agency and limits of inference | Claim boundaries and interpretation of behavior | Not surveyed |
+| Developmental psychology | Learning trajectories; scaffolding; exploration; social/cultural context; individual differences; longitudinal methods | Lifelong-learning experiments | Not surveyed |
+| Social psychology | Attribution; norms; group influence; cooperation/conflict; social identity; bias and context | Sender observations and social agreement records | Not surveyed |
+| Evolutionary psychology | Adaptation hypotheses; domain specificity; cross-cultural predictions; alternative explanations; replication limits | Hypothesis discipline only; no adaptation claim | Not surveyed |
+| Linguistics | Syntax; compositional semantics; pragmatics; discourse; acquisition; multilingual variation | User/task text and research extraction | Not surveyed |
+| Semiotics | Sign/reference relations; symbol grounding; indexicality; multimodal reference; interpreter/context dependence | Typed file actions and sourced text beliefs | Not surveyed |
+| Ethics | Harm modeling; consent/authority; fairness; privacy; accountability; value conflict; oversight | Safety floors, task authority, future deployment gates | Not surveyed |
+| Epistemology | Belief/knowledge distinctions; testimony; evidence quality; justification; disagreement; uncertainty | Sourced beliefs and explicit resolution ledger | Not surveyed |
+| Scientific method | Hypothesis generation; preregistration; controls; replication; falsification; negative-result reporting | Research cards, benchmark protocols, status evidence | Process rules exist; effectiveness not independently validated |
+| Measurement theory | Construct validity; reliability; calibration; invariance; proxy failure; evaluator authority | Capability scorecards and benchmark outcomes | Calibration slice partially surveyed; broad validity unresearched |
+
+## Current implementation register
+
+| Capability slice | Dependencies | Direct evidence | Decision and implementation | Verification | Frontier |
+|---|---|---|---|---|---|
+| Finite numeric inputs for Beta-Bernoulli confidence summaries | Probability, numerical analysis, software contracts | [`research/beliefs.py`](./research/beliefs.py) `revision` used range checks for confidence but accepted `NaN` and positive infinity for `prior_weight`; tiny finite weights could underflow both Beta parameters to zero | Adapt existing stdlib implementation; reject non-finite numeric values and prior weights whose derived parameters cannot both be represented. Keep the existing model, API shape, and no-dependency policy. | [`tests/test_research.py`](./tests/test_research.py) covers NaN, both infinities, minimum positive subnormal, huge integers, and a 45-case confidence/prior/outcome boundary grid. The full research test module (34 tests) and project conformance tests (12 tests) pass. This arithmetic guard has no meaningful benchmark metric; it changes no hot path or algorithmic complexity. | The posterior still assumes exchangeable independent binary outcomes and a user-selected prior strength. The resolution ledger does not authenticate evaluators, ensure representative sampling, or establish truth. |
+| Belief-confidence calibration diagnostics | Probability, statistics, measurement theory | Existing `calibration()` reports Brier score and five fixed-bin ECE from one externally supplied binary evaluation per fact | Retain these simple diagnostics; do not add another calibration metric before a representative, independently adjudicated dataset and decision use-case justify it. | Existing deterministic scoring tests. | ECE depends on binning and can be unstable; Brier score is a proper score but alone does not isolate calibration. No population-level inference is justified from the current sparse, potentially dependent, unauthenticated records. |
+
+### Literature and competing approaches for the calibration slice
+
+- **Established result:** Gneiting and Raftery, “Strictly Proper Scoring
+  Rules, Prediction, and Estimation,” *JASA* 102(477), 2007,
+  [DOI 10.1198/016214506000001437](https://doi.org/10.1198/016214506000001437).
+  Proper scoring rules evaluate probabilistic forecasts with incentives for
+  honest probabilities under their assumptions; a score does not validate the
+  outcome authority or sampling process.
+- **Empirical measurement caveat:** Nixon et al., “Measuring Calibration in
+  Deep Learning,” arXiv:1904.01685, 2019/2020,
+  [paper](https://arxiv.org/abs/1904.01685). The authors report that ECE
+  conclusions vary with bin count, binning, class conditioning, and norm in
+  their classification experiments. This is evidence against treating one
+  fixed-bin ECE as a complete calibration verdict; those image-classification
+  results do not directly establish a preferred estimator for MARROW's
+  one-outcome-per-fact ledger.
+- **Alternative scope:** Kuleshov et al., “Accurate Uncertainties for Deep
+  Learning Using Calibrated Regression,” ICML 2018,
+  [paper](https://arxiv.org/abs/1807.00263), and Levi et al., “Evaluating and
+  Calibrating Uncertainty Prediction in Regression Tasks,” CVPR 2020,
+  [paper](https://arxiv.org/abs/1905.11659), study uncertainty calibration
+  for regression, not this binary belief-resolution interface. They reinforce
+  that calibration definitions must match the predicted quantity and task.
+- **Implementation alternatives:** keep the existing range-only validation,
+  add a standard-library finite-value check, or move these calculations to an
+  arbitrary-precision/statistical package. Range-only checks admit IEEE NaN
+  and infinity because comparisons with NaN are false. A package migration
+  adds dependency and conversion surface without changing the model or
+  answering the unresolved data-quality problem. The standard-library check
+  is the narrowest justified correction; no calibration estimator is being
+  rebuilt or claimed as new.
+- **Numerical engineering decision:** finite checks use Python's standard
+  [`math.isfinite`](https://docs.python.org/3/library/math.html#math.isfinite)
+  and preserve the existing standard-library-only boundary. This closes a
+  concrete input-validation defect; it is not a new statistical method.
+
+## Open work and stopping boundary
+
+The original requested foundation families remain only top-level candidates.
+No claim is made that every one has been recursively decomposed, surveyed, or
+implemented. The first implemented slice covers a narrow numeric-validity
+invariant; it does not materially advance general cognition by itself.
+
+Next work must prioritize by dependency, observable capability, and expected
+information gain rather than mechanically implementing every named discipline.
+For each candidate, establish the operating domain and evidence gap, survey
+current approaches, then either integrate/adapt a suitable mature method or
+record a no-build decision. Keep untestable or currently unresolved
+scientific questions at the frontier with explicit competing hypotheses and
+proposed experiments.
+
+An engineering slice is done only when its contract, implementation, targeted
+tests, relevant system integration, and scorecard/limitations are consistent.
+The Phase 0 program as a whole remains incomplete until its capability graph
+and evidence register justify a narrower stopping boundary; no finite audit
+can establish that no scientific improvement is possible.

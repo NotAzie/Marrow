@@ -104,6 +104,41 @@ class TestBeliefs(unittest.TestCase):
         report = beliefs.revision(0.5, [])
         self.assertEqual(report["status"], "insufficient_data")
 
+    def test_beta_revision_rejects_non_finite_and_unrepresentable_prior_weights(self):
+        from marrow.research import beliefs
+
+        for confidence in (float("nan"), float("inf"), float("-inf"), 10**1000):
+            with self.subTest(confidence=repr(confidence)):
+                with self.assertRaisesRegex(ValueError, "confidence"):
+                    beliefs.revision(confidence, [])
+
+        for weight in (float("nan"), float("inf"), float("-inf"), 5e-324, 10**1000):
+            with self.subTest(prior_weight=repr(weight)):
+                with self.assertRaisesRegex(ValueError, "prior_weight"):
+                    beliefs.revision(0.5, [], prior_weight=weight)
+
+    def test_beta_revision_stress_grid_keeps_finite_parameters(self):
+        import math
+        import sys
+        from marrow.research import beliefs
+
+        for confidence in (0.0, 0.1, 0.5, 0.9, 1.0):
+            for weight in (1e-10, 1.0, sys.float_info.max):
+                for outcomes in ((), (True,), (False, True, False)):
+                    with self.subTest(
+                        confidence=confidence,
+                        prior_weight=weight,
+                        outcomes=outcomes,
+                    ):
+                        report = beliefs.revision(confidence, outcomes, weight)
+                        self.assertEqual(report["prior_weight"], weight)
+                        self.assertGreater(report["posterior_alpha"], 0.0)
+                        self.assertGreater(report["posterior_beta"], 0.0)
+                        self.assertTrue(math.isfinite(report["posterior_alpha"]))
+                        self.assertTrue(math.isfinite(report["posterior_beta"]))
+                        self.assertTrue(math.isfinite(report["posterior_mean"]))
+                        self.assertLessEqual(report["posterior_mean"], 1.0)
+
     def test_explicit_independent_outcomes_measure_confidence_calibration(self):
         from marrow.memory import semantic
         from marrow.research import beliefs

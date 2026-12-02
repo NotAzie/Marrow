@@ -1,6 +1,7 @@
 """Cited beliefs. Contract: contracts/research/beliefs.md"""
 
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -60,17 +61,15 @@ def contradict(claim):
 def revision(confidence, outcomes, prior_weight=DEFAULT_PRIOR_WEIGHT):
     """Return a Beta-Bernoulli posterior for externally sourced binary outcomes."""
     if (
-        isinstance(confidence, bool)
-        or not isinstance(confidence, (int, float))
+        not _is_finite_number(confidence)
         or not 0.0 <= confidence <= 1.0
     ):
         raise ValueError("confidence must be a number between zero and one")
     if (
-        isinstance(prior_weight, bool)
-        or not isinstance(prior_weight, (int, float))
+        not _is_finite_number(prior_weight)
         or prior_weight <= 0
     ):
-        raise ValueError("prior_weight must be a positive number")
+        raise ValueError("prior_weight must be a finite positive number")
     if not isinstance(outcomes, (list, tuple)):
         raise ValueError("outcomes must be a list or tuple")
     for outcome in outcomes:
@@ -80,6 +79,8 @@ def revision(confidence, outcomes, prior_weight=DEFAULT_PRIOR_WEIGHT):
     clamped = min(1.0 - 1e-6, max(1e-6, float(confidence)))
     prior_alpha = clamped * float(prior_weight)
     prior_beta = (1.0 - clamped) * float(prior_weight)
+    if prior_alpha == 0.0 or prior_beta == 0.0:
+        raise ValueError("prior_weight is too small to represent both Beta parameters")
     positives = sum(outcomes)
     negatives = len(outcomes) - positives
     posterior_alpha = prior_alpha + positives
@@ -92,13 +93,22 @@ def revision(confidence, outcomes, prior_weight=DEFAULT_PRIOR_WEIGHT):
         "positives": positives,
         "negatives": negatives,
         "posterior_mean": round(posterior, 6),
-        "posterior_alpha": round(posterior_alpha, 6),
-        "posterior_beta": round(posterior_beta, 6),
+        "posterior_alpha": posterior_alpha,
+        "posterior_beta": posterior_beta,
         "limit": (
             "A Beta-Bernoulli summary; it assumes exchangeable independent "
             "evaluations and does not establish evaluator truth or source reliability."
         ),
     }
+
+
+def _is_finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 # Contract signature: revision_for_fact(fact_id, prior_weight=2.0) -> report
