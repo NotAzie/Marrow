@@ -143,7 +143,7 @@ def resolve(fact_id, outcome, source, state):
     if fact is None:
         raise ValueError(f"unknown fact id {fact_id!r}")
     if source.strip() == fact["source"].strip():
-        raise ValueError("resolution requires an independent source")
+        raise ValueError("resolution source id must differ from the fact source id")
     records = _load_resolutions()
     if any(row["fact_id"] == fact_id for row in records):
         raise ValueError(f"fact {fact_id!r} already has a resolution")

@@ -94,7 +94,7 @@ class TestBeliefs(unittest.TestCase):
         self.assertAlmostEqual(report["posterior_mean"], 3.6 / 5.0)
         self.assertIn("does not establish evaluator truth", report["limit"])
 
-    def test_beta_revision_requires_independent_binary_outcomes(self):
+    def test_beta_revision_requires_boolean_outcomes(self):
         from marrow.research import beliefs
 
         with self.assertRaisesRegex(ValueError, "outcomes"):
@@ -160,14 +160,16 @@ class TestBeliefs(unittest.TestCase):
             self.assertAlmostEqual(report["expected_calibration_error"], (0.35 * 2 + 0.6) / 3)
             self.assertEqual(semantic.get(fact_ids[0])["confidence"], 0.9)
 
-    def test_resolution_requires_independent_source_and_is_append_only_per_fact(self):
+    def test_resolution_requires_a_distinct_source_id_and_is_append_only_per_fact(self):
         from marrow.research import beliefs
 
         with support.isolated_store():
             state = support.make_state()
             fact_id = beliefs.assert_(support.make_claim("Claim."), "claim-source", 0.7)
-            with self.assertRaisesRegex(ValueError, "independent"):
-                beliefs.resolve(fact_id, True, "claim-source", state)
+            for same_source_id in ("claim-source", " claim-source "):
+                with self.subTest(source_id=same_source_id):
+                    with self.assertRaisesRegex(ValueError, "source id must differ"):
+                        beliefs.resolve(fact_id, True, same_source_id, state)
             beliefs.resolve(fact_id, False, "review-source", state)
             with self.assertRaisesRegex(ValueError, "already has"):
                 beliefs.resolve(fact_id, True, "second-review", state)

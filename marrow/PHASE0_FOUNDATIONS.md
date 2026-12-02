@@ -110,6 +110,7 @@ or merge nodes when task/domain evidence calls for it.
 | Finite numeric inputs for Beta-Bernoulli confidence summaries | Probability, numerical analysis, software contracts | [`research/beliefs.py`](./research/beliefs.py) `revision` used range checks for confidence but accepted `NaN` and positive infinity for `prior_weight`; tiny finite weights could underflow both Beta parameters to zero | Adapt existing stdlib implementation; reject non-finite numeric values and prior weights whose derived parameters cannot both be represented. Keep the existing model, API shape, and no-dependency policy. | [`tests/test_research.py`](./tests/test_research.py) covers NaN, both infinities, minimum positive subnormal, huge integers, and a 45-case confidence/prior/outcome boundary grid. The full research test module (34 tests) and project conformance tests (12 tests) pass. This arithmetic guard has no meaningful benchmark metric; it changes no hot path or algorithmic complexity. | The posterior still assumes exchangeable independent binary outcomes and a user-selected prior strength. The resolution ledger does not authenticate evaluators, ensure representative sampling, or establish truth. |
 | Belief-confidence calibration diagnostics | Probability, statistics, measurement theory | Existing `calibration()` reports Brier score and five fixed-bin ECE from one externally supplied binary evaluation per fact | Retain these simple diagnostics; do not add another calibration metric before a representative, independently adjudicated dataset and decision use-case justify it. | Existing deterministic scoring tests. | ECE depends on binning and can be unstable; Brier score is a proper score but alone does not isolate calibration. No population-level inference is justified from the current sparse, potentially dependent, unauthenticated records. |
 | Empirical outcome support and abstention | Probability, statistics, epistemology, decision theory | [`cognition/world_model.py`](./cognition/world_model.py) predicts exact-key empirical outcome frequencies only after three episode-level samples; the old name `MIN_RELIABLE_SUPPORT` implied a reliability result that the code did not estimate | Use `MIN_SUPPORT_EPISODES`; preserve the cutoff and response schema, retaining the old constant as a deprecated compatibility alias. Treat low-support abstention as an explicit engineering rule, not a statistical guarantee. Do not add a package or infer interval coverage from tiny, potentially dependent episode samples. | [`tests/test_world_model.py`](./tests/test_world_model.py) checks abstention below the cutoff, exact-support behavior at three, alias compatibility, and duplicate-transition de-duplication within episodes. No performance benchmark is relevant to a constant rename; behavior at the threshold is regression-tested. | Three is not empirically justified. Episodes may be dependent or selected, outcome classes are open-ended, and exact-key empirical frequencies are not calibrated probabilities. A statistically meaningful threshold requires a task-specific error/cost target and representative independent data. |
+| Source provenance versus evaluator independence | Epistemology, scientific method, systems architecture | [`research/beliefs.py`](./research/beliefs.py) requires a resolution source-id string different from the source-id string on the fact, then stores an externally supplied binary outcome | Clarify the implementation and scorecard as source-labelled rather than independent/authenticated evidence. Do not add identity infrastructure without a defined trust authority, evaluator threat model, and use case. | [`tests/test_research.py`](./tests/test_research.py) verifies the exact duplicate-string rejection and one-resolution-per-fact rule; these tests do not establish evaluator identity or evidence independence. | Whitespace trimming plus string inequality does not canonicalize URLs, identify aliases, prove separate evidence-generation processes, or authenticate the source. |
 
 ### Literature and competing approaches for the calibration slice
 
@@ -191,6 +192,45 @@ or merge nodes when task/domain evidence calls for it.
   their design assumptions. Since MARROW does not establish independent,
   representative episode sampling or a decision loss for false confidence,
   the justified change is terminology and explicit limits—not an estimator.
+
+### Provenance and evaluator independence
+
+The current resolution guard rejects only a source-id string equal to the
+fact's source-id string after trimming surrounding whitespace. It cannot infer
+whether two identifiers refer to the same person, organization, document,
+account, or underlying evidence, nor whether the evidence-generating
+processes are independent. Changing an error message and documentation to
+describe this exact contract avoids claiming scientific independence that the
+software cannot establish; the external behavior remains the same.
+
+**Established standard:** the W3C [PROV Data Model](https://www.w3.org/TR/prov-dm/)
+and [PROV-O](https://www.w3.org/TR/prov-o/) represent entities, activities,
+agents, derivations, and responsibility in a domain-agnostic interoperable
+provenance graph. This is a mature vocabulary for provenance composition, but
+recording a `prov:Agent` does not itself authenticate that agent or prove
+independence/truth of an assessment.
+
+**Alternatives:** retain opaque source strings (current, minimal provenance);
+represent source, evaluator activity, evidence, and derivation with a PROV
+graph; or bind evaluator identity to a trusted signing/identity mechanism.
+The first is adequate only for trace labels. The latter options require
+canonical identity, key/trust-root management, verification policy,
+revocation, and a defined authority. No such trust boundary or independent
+evaluator service exists in this local-first prototype. Integrating a
+provenance ontology now would add structure without authenticating its agents;
+cryptographic signatures would establish control of a key, not truth or
+independence of the assessment. **Decision: no new dependency or identity
+system.** Preserve source labels and explicitly limit their interpretation.
+
+**Open experiment:** if evaluator identity becomes a system requirement,
+compare untrusted labels, an authenticated registry, and signed evaluation
+records on an adversarial set including alias identifiers, colluding
+evaluators, copied evidence, key compromise/revocation, and valid independent
+review. Primary measure should be false acceptance of non-independent
+assessments; safety measures include false rejection of legitimate reviewers,
+availability under authority outage, and unauthorized trust changes. Do not
+run or report a security claim until the trust authority and threat model are
+specified.
 
 ### Calibration estimator decision and proposed experiment
 
