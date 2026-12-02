@@ -227,6 +227,6 @@ def _research_spike(state):
 
 def _deficit(goal):
     value = goal.get("deficit", 0.0) if isinstance(goal, dict) else 0.0
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not _is_finite_number(value):
         return 0.0
-    return min(1.0, max(0.0, float(value)))
+    return min(1.0, max(0.0, value))

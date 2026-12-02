@@ -241,6 +241,18 @@ class TestGoals(unittest.TestCase):
         self.assertEqual(len(top), 2)
         self.assertEqual([g["id"] for g in top], ["g1", "g3"])
 
+    def test_queue_ignores_unrepresentable_deficit_tiebreak(self):
+        from marrow.cognition.goals import queue
+
+        unrepresentable = support.make_goal("unrepresentable", progress=0.5)
+        unrepresentable["deficit"] = 10**1000
+        measured = support.make_goal("measured", progress=0.5)
+        measured["deficit"] = 0.5
+        self.assertEqual(
+            [goal["id"] for goal in queue([unrepresentable, measured], 2)],
+            ["measured", "unrepresentable"],
+        )
+
     def test_zero_cost_is_rejected(self):
         from marrow.cognition.goals import score
         with self.assertRaises(ValueError):
