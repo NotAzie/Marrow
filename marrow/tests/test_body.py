@@ -150,6 +150,16 @@ class TestHealth(unittest.TestCase):
             health.sample()
             self.assertFalse(health.degraded())
 
+    def test_non_finite_or_unrepresentable_vitals_are_rejected(self):
+        from marrow.body import health
+        for value in (float("nan"), float("inf"), float("-inf"), 10**1000):
+            with self.subTest(value=repr(value)), support.isolated_store() as root:
+                (root / "vitals.json").write_text(
+                    json.dumps({"error_rate": value}), encoding="utf-8"
+                )
+                with self.assertRaisesRegex(ValueError, "not finite"):
+                    health.sample()
+
 
 if __name__ == "__main__":
     unittest.main()

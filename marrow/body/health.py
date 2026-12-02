@@ -1,6 +1,7 @@
 """Vitals. Contract: contracts/body/health.md"""
 
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -87,5 +88,12 @@ def _recorded():
             continue
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
             raise ValueError(f"vitals store {path} is corrupt: {name} is not a number")
+        if value is not None:
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                finite = False
+            if not finite:
+                raise ValueError(f"vitals store {path} is corrupt: {name} is not finite")
         recorded[name] = value
     return recorded

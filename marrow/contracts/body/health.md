@@ -12,6 +12,6 @@
 
 **Thresholds:** memory above 2 GiB, a tick longer than 5 s, error rate above 0.5, 3 or more consecutive failures, or more than 50 queued goals. A None metric is never counted as past its threshold.
 
-**Failure modes:** vitals unavailable (metrics entry is None, never a fabricated number); a corrupt vitals record (ValueError); `degraded` with no sample yet (RuntimeError — it does not guess).
+**Failure modes:** vitals unavailable (metrics entry is None, never a fabricated number); a corrupt vitals record, including non-finite or unrepresentable metrics (ValueError); `degraded` with no sample yet (RuntimeError — it does not guess).
 
 **Invariant:** `degraded` is a read-only judgement: it reports on state and never changes it, and a healthy system is never reported degraded twice for the same sample.

@@ -1114,6 +1114,13 @@ class TestClock(unittest.TestCase):
         started = now()
         self.assertGreaterEqual(elapsed(started), 0.0)
 
+    def test_elapsed_rejects_non_finite_and_unrepresentable_timestamps(self):
+        from marrow.core.clock import elapsed
+        for value in (float("nan"), float("inf"), float("-inf"), 10**1000):
+            with self.subTest(value=repr(value)):
+                with self.assertRaises(ValueError):
+                    elapsed(value)
+
 
 if __name__ == "__main__":
     unittest.main()
