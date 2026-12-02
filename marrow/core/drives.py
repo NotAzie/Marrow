@@ -167,6 +167,16 @@ def demote_stalled(goals, n):
         raise ValueError("goals must be a list")
     if not goals:
         return []
+    for goal in goals:
+        if (
+            not isinstance(goal, dict)
+            or isinstance(goal.get("last_progress"), bool)
+            or not isinstance(goal.get("last_progress"), int)
+            or goal["last_progress"] < 0
+        ):
+            raise ValueError(
+                "each goal must be a dict with a nonnegative integer last_progress"
+            )
     newest = max(goal["last_progress"] for goal in goals)
     fresh = []
     stalled = []

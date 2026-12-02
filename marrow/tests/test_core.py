@@ -132,6 +132,22 @@ class TestDrives(unittest.TestCase):
         self.assertEqual([g["id"] for g in out], ["fresh", "stalled"])
         self.assertEqual({g["id"]: g for g in out}["stalled"], goals[0])
 
+    def test_demote_stalled_rejects_invalid_progress_ticks(self):
+        from marrow.core.drives import demote_stalled
+
+        invalid_goals = (
+            None,
+            {},
+            {"last_progress": True},
+            {"last_progress": 1.5},
+            {"last_progress": -1},
+            {"last_progress": None},
+        )
+        for goal in invalid_goals:
+            with self.subTest(goal=goal):
+                with self.assertRaisesRegex(ValueError, "last_progress"):
+                    demote_stalled([goal], n=1)
+
 
 class TestRng(unittest.TestCase):
     def test_same_seed_same_sequence(self):
