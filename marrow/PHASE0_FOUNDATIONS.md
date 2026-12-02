@@ -63,10 +63,11 @@ exclusion is not yet a research conclusion.
 ## First-pass discipline decomposition
 
 These are candidate implementable sub-capabilities/questions, not completed
-research cards and not an exhaustive taxonomy of each discipline. Every row is
-unresearched beyond the separately documented confidence-measurement slice.
-Review each row against current research before selecting implementation work;
-split or merge nodes when task/domain evidence calls for it.
+research cards and not an exhaustive taxonomy of each discipline. The
+quantitative numeric-validity and calibration-measurement slices below have
+bounded research notes; the broad discipline rows remain unsurveyed. Review
+each row against current research before selecting implementation work; split
+or merge nodes when task/domain evidence calls for it.
 
 | Discipline | Candidate sub-capabilities / questions | Initial MARROW seam | Research state |
 |---|---|---|---|
@@ -117,6 +118,11 @@ split or merge nodes when task/domain evidence calls for it.
   Proper scoring rules evaluate probabilistic forecasts with incentives for
   honest probabilities under their assumptions; a score does not validate the
   outcome authority or sampling process.
+- **Competing measurement objective:** Brier score is a strictly proper
+  probability score, not a pure calibration statistic: it reflects more than
+  reliability alone. The code reports it as overall squared-probability error
+  and separately reports a binned reliability gap; neither should be
+  interpreted alone as a complete model-quality diagnosis.
 - **Empirical measurement caveat:** Nixon et al., “Measuring Calibration in
   Deep Learning,” arXiv:1904.01685, 2019/2020,
   [paper](https://arxiv.org/abs/1904.01685). The authors report that ECE
@@ -132,6 +138,13 @@ split or merge nodes when task/domain evidence calls for it.
   [paper](https://arxiv.org/abs/1905.11659), study uncertainty calibration
   for regression, not this binary belief-resolution interface. They reinforce
   that calibration definitions must match the predicted quantity and task.
+- **Broader uncertainty methods:** Gawlikowski et al., “A Survey of
+  Uncertainty in Deep Neural Networks,” arXiv:2107.03342 (2021; revised 2022),
+  [survey](https://arxiv.org/abs/2107.03342), distinguishes data-related and
+  model-related uncertainty and reviews deterministic, Bayesian, ensemble,
+  and test-time approaches. Those methods estimate uncertainty from predictive
+  models and data; they are not estimators for MARROW's externally assigned
+  confidence field, so their model-level results do not directly transfer.
 - **Implementation alternatives:** keep the existing range-only validation,
   add a standard-library finite-value check, or move these calculations to an
   arbitrary-precision/statistical package. Range-only checks admit IEEE NaN
@@ -144,13 +157,56 @@ split or merge nodes when task/domain evidence calls for it.
   [`math.isfinite`](https://docs.python.org/3/library/math.html#math.isfinite)
   and preserve the existing standard-library-only boundary. This closes a
   concrete input-validation defect; it is not a new statistical method.
+- **Mature implementation comparison:** [netcal](https://github.com/EFS-OpenSource/calibration-framework)
+  is an Apache-2.0 Python framework with metrics, reliability plots, and
+  post-hoc calibration methods for confidence, regression, detection, and
+  uncertainty. Its upstream repository is not archived and reported a
+  2026-04-16 update (version 1.4.0); project metadata requires Python 3.10+.
+  The published requirements include NumPy, SciPy, Matplotlib, scikit-learn,
+  PyTorch, Pyro, TensorBoard, and GPyTorch. It is a mature candidate for
+  offline evaluation when MARROW has suitable probability arrays and
+  representative adjudicated data, but it does not authenticate MARROW's
+  evaluators or repair biased/dependent sampling. Do not add it to the
+  standard-library runtime or copy its general-purpose algorithms now.
+
+### Calibration estimator decision and proposed experiment
+
+**Decision: no new calibration implementation or dependency.** Keep the
+existing Brier score plus explicitly labelled fixed-bin ECE as descriptive
+diagnostics only. ECE has known binning sensitivity; switching to adaptive
+bins, ACE, MMCE, or another toolkit estimator would change measurement
+behavior without a representative MARROW dataset or a downstream action that
+uses the estimate. A fitted recalibrator would additionally need separate
+training and validation data and may mask rather than explain miscalibration.
+The best present improvement is to preserve provenance and uncertainty limits,
+not manufacture a more elaborate scalar.
+
+**Open hypothesis:** for a future, independently adjudicated collection of
+belief outcomes, a calibration report that includes sample-aware uncertainty
+and stratification by declared source/domain will better distinguish genuine
+confidence miscalibration from binning and composition effects than the
+current five-bin ECE alone.
+
+**Proposed exploratory experiment (not run):** generate known binary
+probability/outcome populations spanning calibrated, overconfident,
+underconfident, subgroup-shifted, and dependent-review cases; vary sample size
+and confidence distribution. Compare the current five-bin ECE, uniform and
+adaptive binning, Brier score, and selected netcal metrics if input contracts
+fit. Report bias, interval coverage where applicable, ranking stability across
+bin choices, subgroup sensitivity, runtime, and failure under dependent
+samples. Use independent random seeds; separate method-selection simulations
+from confirmatory cases. Establish a minimum practically meaningful
+improvement and thresholds from exploratory variance before confirmatory
+evaluation. No real-data claim is permitted until an evaluator/source protocol
+and representative sampling frame are specified.
 
 ## Open work and stopping boundary
 
-The original requested foundation families remain only top-level candidates.
-No claim is made that every one has been recursively decomposed, surveyed, or
-implemented. The first implemented slice covers a narrow numeric-validity
-invariant; it does not materially advance general cognition by itself.
+The original requested foundation families remain only first-pass
+decompositions. No claim is made that every capability has been recursively
+decomposed, surveyed, or implemented. The implemented numeric slice covers a
+narrow validity invariant; the calibration slice is a documented no-build
+decision with a proposed experiment, not a new cognitive capability.
 
 Next work must prioritize by dependency, observable capability, and expected
 information gain rather than mechanically implementing every named discipline.
