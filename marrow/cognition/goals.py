@@ -173,7 +173,17 @@ def _verified_success_ucb(skill, attempts, total_attempts):
     ):
         task_attempts = task_successes = 0
     success_rate = (task_successes + 1) / (task_attempts + 2)
-    exploration = math.sqrt(2.0 * math.log(total_attempts + 1.0) / (attempts + 1.0))
+    try:
+        exploration = math.sqrt(
+            2.0 * math.log(total_attempts + 1.0) / (attempts + 1.0)
+        )
+    except OverflowError:
+        # Keep arbitrary-precision counts in log space instead of converting them to float.
+        log_total = math.log(total_attempts + 1)
+        log_exploration = 0.5 * (
+            math.log(2.0 * log_total) - math.log(attempts + 1)
+        )
+        exploration = math.exp(log_exploration)
     return success_rate + exploration
 
 

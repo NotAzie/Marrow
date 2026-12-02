@@ -23,6 +23,26 @@ class TestGoals(unittest.TestCase):
                 score = _verified_success_ucb(skill, attempts=2, total_attempts=10)
                 self.assertAlmostEqual(score, 1 / 2 + math.sqrt(2.0 * math.log(11.0) / 3.0))
 
+    def test_verified_success_ucb_handles_arbitrary_size_counts(self):
+        from marrow.cognition.goals import _verified_success_ucb
+
+        count = 10**1000
+        score = _verified_success_ucb(
+            {"task_attempts": count, "task_successes": count // 2},
+            attempts=count,
+            total_attempts=count,
+        )
+        self.assertTrue(math.isfinite(score))
+        self.assertAlmostEqual(score, 0.5)
+
+        unseen = _verified_success_ucb(
+            {"task_attempts": 0, "task_successes": 0},
+            attempts=0,
+            total_attempts=count,
+        )
+        self.assertTrue(math.isfinite(unseen))
+        self.assertGreater(unseen, 10.0)
+
     def test_tired_goal_selector_does_not_substitute_an_action_for_real_rest(self):
         from marrow.cognition.goals import _least_attempted_action
 
