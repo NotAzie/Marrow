@@ -200,13 +200,44 @@ improvement and thresholds from exploratory variance before confirmatory
 evaluation. No real-data claim is permitted until an evaluator/source protocol
 and representative sampling frame are specified.
 
+**Exploratory pilot (run 2026-12-02; not confirmatory):** A local
+standard-library simulation compared 10 equal-width confidence bins with 10
+equal-frequency bins. For each of 500 independent seeds and sample sizes
+50/200/1,000, it drew latent event probabilities uniformly from `[0.01,0.99]`,
+sampled binary outcomes from those probabilities, and reported either the
+calibrated probability, `logistic(2 * logit(p))` (overconfident), or
+`logistic(0.5 * logit(p))` (underconfident). Metrics were mean ECE over seeds,
+population standard deviation of ECE, and mean Brier score:
+
+| n | Case | Equal-width ECE mean (SD) | Equal-frequency ECE mean (SD) | Mean Brier |
+|---:|---|---:|---:|---:|
+| 50 | Calibrated | 0.1404 (0.0344) | 0.1460 (0.0343) | 0.1693 |
+| 50 | Overconfident | 0.1696 (0.0443) | 0.1570 (0.0417) | 0.1810 |
+| 50 | Underconfident | 0.1534 (0.0380) | 0.1801 (0.0363) | 0.1811 |
+| 200 | Calibrated | 0.0710 (0.0176) | 0.0724 (0.0176) | 0.1709 |
+| 200 | Overconfident | 0.1217 (0.0243) | 0.1150 (0.0247) | 0.1832 |
+| 200 | Underconfident | 0.1097 (0.0222) | 0.1200 (0.0220) | 0.1820 |
+| 1,000 | Calibrated | 0.0315 (0.0075) | 0.0318 (0.0074) | 0.1700 |
+| 1,000 | Overconfident | 0.1035 (0.0126) | 0.1007 (0.0128) | 0.1818 |
+| 1,000 | Underconfident | 0.0983 (0.0127) | 0.1014 (0.0118) | 0.1815 |
+
+This pilot demonstrates estimator finite-sample bias and sample-size
+sensitivity in this one synthetic distribution. It does **not** show that
+equal-width or equal-frequency binning is generally preferable: the ranking
+varies by case, calibrated ECE is materially positive at small n, and no
+uncertainty interval, subgroup shift, dependent sample, or real MARROW ledger
+was evaluated. The pilot has no confirmatory status and does not justify
+changing the production report. Preserve the current descriptive metrics;
+the preregistered broader study remains open.
+
 ## Open work and stopping boundary
 
 The original requested foundation families remain only first-pass
 decompositions. No claim is made that every capability has been recursively
 decomposed, surveyed, or implemented. The implemented numeric slice covers a
 narrow validity invariant; the calibration slice is a documented no-build
-decision with a proposed experiment, not a new cognitive capability.
+decision supported by a synthetic exploratory pilot, not a new cognitive
+capability.
 
 Next work must prioritize by dependency, observable capability, and expected
 information gain rather than mechanically implementing every named discipline.
