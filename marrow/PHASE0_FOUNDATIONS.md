@@ -307,6 +307,16 @@ narrow validity invariant; the calibration slice is a documented no-build
 decision supported by a synthetic exploratory pilot, not a new cognitive
 capability.
 
+**Latest broad regression attempt:** full test discovery ran 488 tests but
+failed `behavior.test_patterns.TestBehaviorPatterns.setUpClass` when the
+five-second watchdog tripped during `dry_run` (reported elapsed time: 13.608
+seconds). A standalone rerun of that 400-tick setup also tripped during
+`dry_run` at 5.278 seconds; it completed no tests. The related targeted core,
+cognition, lifecycle, whole-organism, world-model, and conformance suites
+passed. The cause of the long-run timeout is not established, so this is not
+attributed to the numeric changes and the full suite is not reported as green.
+The existing timeout must not be raised to make the stress gate pass.
+
 Next work must prioritize by dependency, observable capability, and expected
 information gain rather than mechanically implementing every named discipline.
 For each candidate, establish the operating domain and evidence gap, survey
