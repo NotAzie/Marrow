@@ -286,6 +286,23 @@ class TestGoals(unittest.TestCase):
         self.assertEqual(generate(calm), [])
 
 class TestPlan(unittest.TestCase):
+    def test_dry_run_reuses_one_episode_snapshot_for_prediction_and_rollout(self):
+        from marrow.cognition.plan import dry_run
+        from marrow.memory import episodic
+
+        with support.temp_dir() as root, support.isolated_store(), mock.patch.dict(
+            os.environ, {"MARROW_SANDBOX": str(root)}
+        ):
+            (root / "note.txt").write_text("bounded history lookup", encoding="utf-8")
+            step = {"op": "read", "args": {"path": "note.txt"}}
+            with mock.patch.object(
+                episodic, "tail", wraps=episodic.tail
+            ) as tail:
+                trace = dry_run([step, step, step], support.make_state())
+
+            self.assertEqual(len(trace), 3)
+            self.assertEqual(tail.call_count, 1)
+
     def test_dry_run_exposes_connected_observed_plan_rollout(self):
         from marrow.body import budget
         from marrow.cognition.plan import dry_run

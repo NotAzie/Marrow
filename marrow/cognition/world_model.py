@@ -104,6 +104,10 @@ def predict(before, action):
     op, args = _action(action)
     key = _key(before, {"op": op, "args": args})
     matches = _matching_episode_transitions(key)
+    return _prediction_from_matches(matches)
+
+
+def _prediction_from_matches(matches):
     if not matches:
         return {"status": "unknown", "samples": 0, "outcomes": [], "outcome_entropy_bits": None}
 
@@ -160,6 +164,10 @@ def simulate(before, action, sample=0):
     before = _json_object(before, "before")
     op, args = _action(action)
     matches = _matching_transitions(_key(before, {"op": op, "args": args}))
+    return _simulate_from_matches(matches, sample)
+
+
+def _simulate_from_matches(matches, sample):
     if not matches:
         return {
             "kind": "observed_replay",
@@ -185,6 +193,59 @@ def simulate(before, action, sample=0):
 # Contract signature: rollout(before, actions, max_branches=64) -> report
 def rollout(before, actions, max_branches=64):
     """Compose supported transitions into bounded, provenance-bearing scenarios."""
+    return _rollout(before, actions, max_branches, transition_index=None)
+
+
+def _rollout_from_index(before, actions, transition_index, max_branches=64):
+    return _rollout(before, actions, max_branches, transition_index)
+
+
+def _build_transition_index(include_all=True, include_episodes=True):
+    all_matches = {}
+    episode_matches = {}
+    for entry in episodic.tail(MAX_HISTORY):
+        body = entry.get("body", {})
+        transitions = body.get("world_transitions", []) if isinstance(body, dict) else []
+        if not isinstance(transitions, list):
+            continue
+        seen_in_episode = set()
+        for transition in transitions:
+            stored = _validate_stored_transition(transition)
+            if stored is None:
+                continue
+            key = stored["key"]
+            if include_all:
+                all_matches.setdefault(key, []).append((entry["id"], stored))
+            if include_episodes and key not in seen_in_episode:
+                episode_matches.setdefault(key, []).append((entry["id"], stored))
+                seen_in_episode.add(key)
+    return {
+        "all": all_matches,
+        "episodes": episode_matches,
+    }
+
+
+def _predict_from_index(before, action, transition_index):
+    before = _json_object(before, "before")
+    op, args = _action(action)
+    key = _key(before, {"op": op, "args": args})
+    return _prediction_from_matches(
+        transition_index["episodes"].get(key, [])
+    )
+
+
+def _simulate_from_index(before, action, sample, transition_index):
+    if isinstance(sample, bool) or not isinstance(sample, int) or sample < 0:
+        raise ValueError("sample must be an int >= 0")
+    before = _json_object(before, "before")
+    op, args = _action(action)
+    key = _key(before, {"op": op, "args": args})
+    return _simulate_from_matches(
+        transition_index["all"].get(key, []), sample
+    )
+
+
+def _rollout(before, actions, max_branches, transition_index):
     if not isinstance(actions, (list, tuple)):
         raise ValueError("actions must be an ordered list or tuple")
     if (
@@ -210,7 +271,12 @@ def rollout(before, actions, max_branches=64):
             if branch["status"] != "active":
                 expanded.append(branch)
                 continue
-            prediction = predict(branch["state"], action)
+            if transition_index is None:
+                prediction = predict(branch["state"], action)
+            else:
+                prediction = _predict_from_index(
+                    branch["state"], action, transition_index
+                )
             if prediction["status"] in {"unknown", "low_support"}:
                 stopped = _copy(branch)
                 stopped["status"] = "unknown"
@@ -1024,37 +1090,12 @@ def _validate_stored_transition(transition):
 
 
 def _matching_transitions(key):
-    found = []
-    for entry in episodic.tail(MAX_HISTORY):
-        body = entry.get("body", {})
-        transitions = body.get("world_transitions", []) if isinstance(body, dict) else []
-        if not isinstance(transitions, list):
-            continue
-        for transition in transitions:
-            stored = _validate_stored_transition(transition)
-            if stored is None:
-                continue
-            if stored["key"] == key:
-                found.append((entry["id"], stored))
-    return found
+    return _build_transition_index(include_episodes=False)["all"].get(key, [])
 
 
 def _matching_episode_transitions(key):
     """Use at most one matching transition per episode for support estimates."""
-    found = []
-    for entry in episodic.tail(MAX_HISTORY):
-        body = entry.get("body", {})
-        transitions = body.get("world_transitions", []) if isinstance(body, dict) else []
-        if not isinstance(transitions, list):
-            continue
-        for transition in transitions:
-            stored = _validate_stored_transition(transition)
-            if stored is None:
-                continue
-            if stored["key"] == key:
-                found.append((entry["id"], stored))
-                break
-    return found
+    return _build_transition_index(include_all=False)["episodes"].get(key, [])
 
 
 def _action(action):

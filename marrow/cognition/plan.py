@@ -221,6 +221,8 @@ def dry_run(steps, state):
 
     trace = []
     initial_world_state = None
+    transition_index = None
+    transition_index_ready = False
     for index, (op, args) in enumerate(parsed):
         entry = {"step": index, "op": op, "args": args}
         step = {"op": op, "args": args}
@@ -240,8 +242,16 @@ def dry_run(steps, state):
                 "source": None,
             }
         else:
-            world_prediction = world_model.predict(world_state, step)
-            simulated_successor = world_model.simulate(world_state, step, sample=0)
+            if not transition_index_ready:
+                transition_index = world_model._build_transition_index()
+                transition_index_ready = True
+            world_prediction = world_model._predict_from_index(
+                world_state, step, transition_index
+            )
+            simulated_successor = world_model._simulate_from_index(
+                world_state, step, sample=0,
+                transition_index=transition_index,
+            )
         entry["world_prediction"] = world_prediction
         entry["simulated_successor"] = simulated_successor
         if costs[index] is None:
@@ -263,9 +273,12 @@ def dry_run(steps, state):
             )
         trace.append(entry)
     if len(parsed) > 1:
-        trace[0]["plan_rollout"] = world_model.rollout(
+        if not transition_index_ready:
+            transition_index = world_model._build_transition_index()
+        trace[0]["plan_rollout"] = world_model._rollout_from_index(
             initial_world_state or {"capture": "outside_sandbox"},
             [{"op": op, "args": args} for op, args in parsed],
+            transition_index,
         )
     return trace
 
