@@ -518,7 +518,7 @@ def select_experiment(hypothesis_report):
         if (
             isinstance(gain, bool)
             or not isinstance(gain, (int, float))
-            or not math.isfinite(gain)
+            or not _is_finite_number(gain)
             or gain < 0
         ):
             raise ValueError("hypothesis information_gain_bits must be non-negative")
@@ -867,13 +867,26 @@ def _probability_map(outcomes):
         if not isinstance(row, dict) or not isinstance(row.get("effect"), str) or not isinstance(row.get("ok"), bool):
             raise ValueError("outcome distribution row is malformed")
         probability = row.get("probability")
-        if isinstance(probability, bool) or not isinstance(probability, (int, float)) or not math.isfinite(probability) or probability < 0 or probability > 1:
+        if (
+            isinstance(probability, bool)
+            or not isinstance(probability, (int, float))
+            or not _is_finite_number(probability)
+            or probability < 0
+            or probability > 1
+        ):
             raise ValueError("outcome probability must be finite and between zero and one")
         identity = _canonical({"effect": row["effect"], "ok": row["ok"]})
         probabilities[identity] = probability
     if not math.isclose(math.fsum(probabilities.values()), 1.0, rel_tol=0.0, abs_tol=1e-5):
         raise ValueError("outcome probabilities must sum to one")
     return probabilities
+
+
+def _is_finite_number(value):
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _validated_outcome_counts(outcomes, expected_total):

@@ -146,6 +146,22 @@ class TestWorldModel(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match reported counts"):
             select_experiment(report)
 
+        report["hypotheses"][0]["information_gain_bits"] = 10**1000
+        with self.assertRaisesRegex(ValueError, "information_gain_bits"):
+            select_experiment(report)
+
+    def test_outcome_probabilities_reject_unrepresentable_integers(self):
+        from marrow.cognition.world_model import _probability_map
+
+        for probability in (10**1000, float("nan"), float("inf")):
+            with self.subTest(probability=repr(probability)):
+                with self.assertRaisesRegex(ValueError, "outcome probability"):
+                    _probability_map([{
+                        "effect": "observed",
+                        "ok": True,
+                        "probability": probability,
+                    }])
+
     def test_experiment_selector_rejects_mismatched_discriminator(self):
         from marrow.cognition.world_model import select_experiment
 
