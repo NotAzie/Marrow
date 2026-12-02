@@ -499,15 +499,18 @@ def _goal_lifecycle(state, candidates, selected_goal, levels, action_result, tic
         record = ledger["goals"].get(goal_id)
         if (record is None or record.get("status") == "completed"
                 or (record.get("status") == "abandoned" and tick - record.get("abandoned_tick", tick) >= 20)):
-            lifetime_peak = (record.get("learning_progress_peak", 0.0)
-                             if isinstance(record, dict) else 0.0)
+            lifetime_peak = _learning_progress_peak(
+                record.get("learning_progress_peak", 0.0)
+                if isinstance(record, dict) else 0.0
+            )
             ledger["goals"][goal_id] = {"status": "active", "created_tick": tick,
                                         "last_progress_tick": tick, "attempts": 0, "stalled": 0,
                                         "learning_progress_peak": lifetime_peak}
             _goal_event(ledger, events, goal_id, "created")
         else:
             record["learning_progress_peak"] = max(
-                float(record.get("learning_progress_peak", 0.0)), float(goal.get("progress", 0.0))
+                _learning_progress_peak(record.get("learning_progress_peak", 0.0)),
+                _learning_progress_peak(goal.get("progress", 0.0)),
             )
     for goal_id, record in ledger["goals"].items():
         drive_name = goal_id.removeprefix("goal-")
@@ -520,7 +523,8 @@ def _goal_lifecycle(state, candidates, selected_goal, levels, action_result, tic
             record["attempts"] += 1
             progress = _observed_progress(state, action_result)
             record["learning_progress_peak"] = max(
-                float(record.get("learning_progress_peak", 0.0)), progress
+                _learning_progress_peak(record.get("learning_progress_peak", 0.0)),
+                progress,
             )
             if progress > 0:
                 record["stalled"] = 0
@@ -643,6 +647,12 @@ def _is_finite_number(value):
         return math.isfinite(value)
     except OverflowError:
         return False
+
+
+def _learning_progress_peak(value):
+    if not _is_finite_number(value) or not 0.0 <= value <= 1.0:
+        return 0.0
+    return float(value)
 
 
 def _dt_multiplier():

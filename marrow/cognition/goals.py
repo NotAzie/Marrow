@@ -35,9 +35,15 @@ def generate(state):
         if isinstance(task_attempts, int) and not isinstance(task_attempts, bool) and task_attempts > 0
         else 0.0
     )
-    if isinstance(progress, bool) or not isinstance(progress, (int, float)):
+    if (
+        isinstance(progress, bool)
+        or not isinstance(progress, (int, float))
+        or not _is_finite_number(progress)
+        or not -1.0 <= progress <= 1.0
+    ):
         progress = 0.0
-    progress = min(1.0, max(-1.0, float(progress)))
+    else:
+        progress = float(progress)
     last_progress = skill.get("last_progress_tick", 0) if isinstance(skill, dict) else 0
     if isinstance(last_progress, bool) or not isinstance(last_progress, int) or last_progress < 0:
         last_progress = 0
@@ -185,6 +191,15 @@ def _verified_success_ucb(skill, attempts, total_attempts):
         )
         exploration = math.exp(log_exploration)
     return success_rate + exploration
+
+
+def _is_finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 # Contract signature: _action_attempts(skill) -> attempts

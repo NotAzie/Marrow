@@ -536,6 +536,41 @@ class TestTick(unittest.TestCase):
         ledger, _ = _goal_lifecycle(state, [candidate], "goal-curiosity", {"curiosity": 0.8}, success, 2)
         self.assertEqual(ledger["goals"]["goal-curiosity"]["stalled"], 1)
 
+    def test_goal_lifecycle_ignores_invalid_persisted_progress_peak(self):
+        from marrow.core.tick import _goal_lifecycle
+        from marrow.core.state import State
+
+        state = State(
+            drives={"curiosity": 0.8},
+            memory_ref="mem:invalid-progress-peak",
+            self_model={
+                "goal_ledger": {
+                    "goals": {
+                        "goal-curiosity": {
+                            "status": "active",
+                            "learning_progress_peak": 10**1000,
+                            "attempts": 0,
+                            "stalled": 0,
+                        }
+                    }
+                }
+            },
+            goal_queue=[],
+            tick=0,
+            seed=1,
+        )
+        ledger, _ = _goal_lifecycle(
+            state,
+            [{"id": "goal-curiosity", "progress": 0.25}],
+            None,
+            {"curiosity": 0.8},
+            None,
+            1,
+        )
+        self.assertEqual(
+            ledger["goals"]["goal-curiosity"]["learning_progress_peak"], 0.25
+        )
+
     def test_delete_goal_progress_uses_delete_not_its_preparation_write(self):
         from unittest import mock
         from marrow.core.tick import run_tick

@@ -43,6 +43,30 @@ class TestGoals(unittest.TestCase):
         self.assertTrue(math.isfinite(unseen))
         self.assertGreater(unseen, 10.0)
 
+    def test_generate_ignores_invalid_persisted_learning_progress(self):
+        from marrow.cognition.goals import generate
+
+        state = support.make_state()
+        state.self_model["skills"] = {
+            "read": {"task_attempts": 2, "learning_progress": 0.0}
+        }
+        invalid_values = (
+            float("nan"), float("inf"), float("-inf"),
+            10**1000, -(10**1000), 2.0, -2.0,
+        )
+        with support.isolated_store(), mock.patch(
+            "marrow.cognition.goals._least_attempted_action", return_value="read"
+        ):
+            expected = generate(state)
+            for value in invalid_values:
+                with self.subTest(value=repr(value)):
+                    state.self_model["skills"]["read"]["learning_progress"] = value
+                    candidates = generate(state)
+                    self.assertEqual(
+                        [candidate["progress"] for candidate in candidates],
+                        [candidate["progress"] for candidate in expected],
+                    )
+
     def test_tired_goal_selector_does_not_substitute_an_action_for_real_rest(self):
         from marrow.cognition.goals import _least_attempted_action
 
