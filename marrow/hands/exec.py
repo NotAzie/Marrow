@@ -7,6 +7,7 @@ import shlex
 
 from marrow.body import budget
 from marrow.hands import checkpoint, rollback, sandbox
+from marrow.hands.durability import fsync_directory, mkdir_durable
 
 _CHARGED_OPS = frozenset({
     "write", "append", "mkdir", "delete", "move", "fetch_url", "fetch_paper",
@@ -110,8 +111,8 @@ def _perform(op, args, state):
         return {"op": op, "path": str(path), "effect": "file read", "text": text, "bytes": len(text.encode("utf-8"))}
 
     if op == "mkdir":
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.mkdir(parents=True, exist_ok=True)
+        mkdir_durable(path.parent)
+        mkdir_durable(path)
         return {"op": op, "path": str(path), "effect": "directory ensured"}
 
     if op == "delete":
@@ -119,13 +120,17 @@ def _perform(op, args, state):
             path.rmdir()
         else:
             path.unlink()
+        fsync_directory(path.parent)
         return {"op": op, "path": str(path), "effect": "file deleted"}
 
     if op == "move":
         source = sandbox.confine(args["source"])
         destination = sandbox.confine(args["destination"])
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        mkdir_durable(destination.parent)
         os.replace(source, destination)
+        fsync_directory(source.parent)
+        if destination.parent != source.parent:
+            fsync_directory(destination.parent)
         return {"op": op, "source": str(source), "destination": str(destination), "effect": "file moved"}
 
     if op == "list":
@@ -181,7 +186,6 @@ def _perform(op, args, state):
         return _run_test(args["checks"])
 
     if op in ("write", "compose_file"):
-        path.parent.mkdir(parents=True, exist_ok=True)
         return _write(path, args["text"].encode("utf-8"), op)
 
     if op == "split_file":
@@ -189,11 +193,15 @@ def _perform(op, args, state):
         target_dir = sandbox.confine(args["directory"])
         lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
         step = args.get("lines_per_file", 20)
-        target_dir.mkdir(parents=True, exist_ok=True)
+        mkdir_durable(target_dir)
         created = []
         for index in range(0, len(lines), step):
             part = target_dir / f"part-{index // step + 1:04d}.txt"
-            part.write_text("".join(lines[index:index + step]), encoding="utf-8")
+            _write(
+                part,
+                "".join(lines[index:index + step]).encode("utf-8"),
+                op,
+            )
             created.append(str(part))
         return {"op": op, "path": str(source), "files": created, "effect": "file split"}
 
@@ -204,11 +212,12 @@ def _perform(op, args, state):
         return {"op": op, "diff": delta, "effect": "files compared"}
 
     if op == "journal":
-        path.parent.mkdir(parents=True, exist_ok=True)
+        mkdir_durable(path.parent)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(args["text"] + "\n")
             handle.flush()
             os.fsync(handle.fileno())
+        fsync_directory(path.parent)
         return {"op": op, "path": str(path), "effect": "journal appended"}
 
     if op == "ask_user":
@@ -223,11 +232,12 @@ def _perform(op, args, state):
 
     data = args["text"].encode("utf-8")
     if op == "append":
-        path.parent.mkdir(parents=True, exist_ok=True)
+        mkdir_durable(path.parent)
         with path.open("ab") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        fsync_directory(path.parent)
         return {"op": op, "path": str(path), "effect": "file appended", "bytes": len(data)}
     if op == "write":
         if path.is_file():
@@ -276,7 +286,7 @@ def _confine_arguments(op, args):
 
 
 def _write(path, data, op):
-    path.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(path.parent)
     if path.is_file():
         previous = path.read_bytes()
         if previous == data:
@@ -288,6 +298,7 @@ def _write(path, data, op):
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
+    fsync_directory(path.parent)
     return {"op": op, "path": str(path), "effect": effect, "bytes": len(data)}
 
 

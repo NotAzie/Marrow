@@ -14,6 +14,76 @@ def _tree(path):
 
 
 class TestExec(unittest.TestCase):
+    def test_sandbox_mutations_sync_directory_entries(self):
+        from unittest import mock
+        from marrow.hands import exec as hands_exec
+
+        with support.temp_dir() as root, support.isolated_store():
+            (root / "nested").mkdir()
+            (root / "source.txt").write_text("one\ntwo\n", encoding="utf-8")
+            (root / "left").mkdir()
+            (root / "right").mkdir()
+            (root / "left" / "move.txt").write_text("move", encoding="utf-8")
+            (root / "delete.txt").write_text("delete", encoding="utf-8")
+            state = support.make_state()
+
+            actions = (
+                (
+                    {"op": "write", "args": {"path": "nested/write.txt", "text": "written"}},
+                    [root / "nested"],
+                ),
+                (
+                    {"op": "append", "args": {"path": "nested/write.txt", "text": "-appended"}},
+                    [root / "nested"],
+                ),
+                (
+                    {"op": "journal", "args": {"path": "nested/journal.txt", "text": "entry"}},
+                    [root / "nested"],
+                ),
+                (
+                    {"op": "move", "args": {"source": "left/move.txt", "destination": "right/move.txt"}},
+                    [root / "left", root / "right"],
+                ),
+                (
+                    {"op": "delete", "args": {"path": "delete.txt"}},
+                    [root],
+                ),
+            )
+            for step, expected_directories in actions:
+                with self.subTest(op=step["op"]):
+                    with mock.patch.object(
+                        hands_exec,
+                        "fsync_directory",
+                        wraps=hands_exec.fsync_directory,
+                    ) as sync:
+                        result = hands_exec.run(step, state)
+                    self.assertTrue(result["ok"], result["error"])
+                    self.assertEqual(
+                        [call.args[0] for call in sync.call_args_list],
+                        expected_directories,
+                    )
+
+    def test_directory_sync_failure_leaves_action_for_checkpoint_rollback(self):
+        import errno
+        from unittest import mock
+        from marrow.hands import exec as hands_exec, rollback
+
+        with support.temp_dir() as root, support.isolated_store():
+            (root / "note.txt").write_text("before", encoding="utf-8")
+            with mock.patch.object(
+                hands_exec,
+                "fsync_directory",
+                side_effect=OSError(errno.EIO, "sync failed"),
+            ):
+                result = hands_exec.run(
+                    {"op": "write", "args": {"path": "note.txt", "text": "after"}},
+                    support.make_state(),
+                )
+            self.assertFalse(result["ok"])
+            self.assertIn("sync failed", result["error"])
+            rollback.undo(result["checkpoint_id"])
+            self.assertEqual((root / "note.txt").read_text(encoding="utf-8"), "before")
+
     def test_write_reports_create_update_and_unchanged_truthfully(self):
         from marrow.hands import exec as hands_exec
 

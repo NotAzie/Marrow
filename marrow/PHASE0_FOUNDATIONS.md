@@ -667,19 +667,22 @@ directory-sync errors were suppressed, blob creation did not sync the blob
 directory, and `main._write` replaced `state.json` without syncing its parent.
 The implementation now synchronizes newly created directory entries,
 checkpoint blob/manifest/protection replacements, restored file parents, and
-the parent of atomically replaced main state/docs files; directory-sync
-errors propagate. This improves the write ordering and avoids reporting
-success after a failed sync call. It does not cover every independent append
-or sandbox write path, make the two roots atomic, or prove that a device and
-filesystem honor sync requests. The actual `os._exit` test establishes
-recovery after process termination when the OS remains running; it does not
-establish survival across kernel crash or power loss.
+the parent of atomically replaced main state/docs files. Executor sandbox
+mutations now sync file contents and affected directories for write, append,
+journal, split, mkdir, delete, and move operations; directory-sync errors
+propagate into the checkpoint rollback path. This improves the write ordering
+and avoids reporting success after a failed sync call. Other independent
+data-store write paths, atomicity across the two roots, and whether a device
+and filesystem honor sync requests remain unresolved. The actual `os._exit`
+test establishes recovery after process termination when the OS remains
+running; it does not establish survival across kernel crash or power loss.
 
 **Validation:** the workspace runtime reported Linux with ext4 and Python
-3.14.10. Targeted checkpoint/entry tests passed (61); full unittest discovery
-passed (544 tests, 262.470s). The regressions verify parent-sync calls,
-directory creation sync counts, and propagation of an injected `EIO`; they do
-not inject a kernel crash or power cut.
+3.14.10. Targeted checkpoint/entry tests passed (63); full unittest discovery
+passed (546 tests, 428.466s). Regressions verify parent-sync calls, directory
+creation sync counts, propagation of an injected `EIO`, and executor rollback
+after a failed sandbox-directory sync; they do not inject a kernel crash or
+power cut.
 
 **Engineering decision:** make the bounded sync paths strict rather than
 silently best-effort; do not migrate to SQLite or claim complete durability.
