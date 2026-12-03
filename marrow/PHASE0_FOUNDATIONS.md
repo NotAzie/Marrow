@@ -64,17 +64,18 @@ exclusion is not yet a research conclusion.
 
 These are candidate implementable sub-capabilities/questions, not completed
 research cards and not an exhaustive taxonomy of each discipline. The
-quantitative numeric-validity and calibration-measurement slices below have
-bounded research notes; the broad discipline rows remain unsurveyed. Review
-each row against current research before selecting implementation work; split
-or merge nodes when task/domain evidence calls for it.
+quantitative numeric-validity, calibration-measurement, and information-gain
+selection slices below have bounded research notes; the broad discipline rows
+remain unsurveyed. Review each row against current research before selecting
+implementation work; split or merge nodes when task/domain evidence calls for
+it.
 
 | Discipline | Candidate sub-capabilities / questions | Initial MARROW seam | Research state |
 |---|---|---|---|
 | Mathematics | Numeric stability; linear algebra; discrete structures; calculus/gradients; graph and order structures; constrained representations | Confidence updates, dependency DAGs, world-model scoring | Partial: selected numeric validity and overflow boundaries are tested; linear algebra, calculus, and broader mathematical modeling remain unsurveyed |
 | Logic | Propositional/first-order representations; entailment; inconsistency; temporal/action logic; proof or model-checking boundaries | Goal predicates, typed contracts, invariants | Partial: typed task predicates are executable checks and belief contradiction is lexical; formal entailment and consistency reasoning are absent. A general solver is not justified by the current task interface. |
 | Probability | Predictive distributions; conditional dependence; priors/posteriors; calibration; unknown/OOD representation | Beliefs and empirical transition forecasts | Partial: calibration estimators and seeded RNG input contracts have bounded assessments; broader distributional and uncertainty work remains unresearched |
-| Statistics | Sampling/design; estimation; uncertainty intervals; multiple testing; robustness; sequential analysis; effect sizes | Belief resolution, held-out episodes, research evaluation | Not surveyed |
+| Statistics | Sampling/design; estimation; uncertainty intervals; multiple testing; robustness; sequential analysis; effect sizes | Belief resolution, held-out episodes, research evaluation | Partial: small-sample feature-selection optimism for observational information gain has an exact null counterexample; broader statistical theory and task-linked evaluation remain unsurveyed |
 | Optimization | Objective/constraint separation; convex and non-convex methods; combinatorial search; online optimization; stopping and resource costs | Goal/action selection and resource budgets | Not surveyed |
 | Dynamical systems | State-space models; stability; observability/identifiability; stochastic dynamics; delay and drift | Drives, lifecycle, world model, environment interaction | Partial: exact scalar curiosity-homeostasis dynamics implemented and partition-invariance tested; broad stability, stochastic, and identification work remains unsurveyed |
 | Information theory | Entropy; mutual information; coding/compression; information bottlenecks; rate/distortion tradeoffs | Research exploration, memory consolidation, experiment choice | Partial: discrete outcome entropy and empirical information gain surveyed; coding, compression, and rate-distortion remain unresearched |
@@ -565,6 +566,37 @@ solutions. The raw count estimator is the simplest transparent baseline; no
 new estimator dependency is justified for a selector that only proposes
 non-executing observations and labels its result observational.
 
+**Exact null-selection boundary control:** enumerate four observations with
+three binary features representing the three distinct balanced 2-vs-2
+partitions, and a binary outcome with two positives. There are six possible
+balanced outcome allocations. For every allocation, at least one searched
+feature separates the outcomes perfectly, yielding maximum plug-in MI of
+exactly 1 bit despite the outcome allocation being independent of the fixed
+features under the conditional null. All feature values have support two, so
+they meet the current minimum-support rule. Under the same exchangeability
+assumption, the exact max-statistic permutation distribution is also 1 bit
+for every allocation and its p-value is 1: a large selected score is not
+evidence against this null. This exhaustive four-observation example is a
+boundary control, not a prevalence estimate for MARROW histories. An
+integration probe through `world_model.hypothesize` reproduced a selected
+1-bit candidate for all six allocations; this is direct counterexample
+evidence, not a general false-positive-rate estimate.
+
+The mature [SciPy](https://github.com/scipy/scipy) project is actively
+maintained and BSD-3-Clause licensed. Its
+[`scipy.stats.permutation_test`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.permutation_test.html)
+accepts a user-defined statistic, enumerates exact permutations when feasible,
+and applies a conservative plus-one correction to Monte Carlo p-values. A
+max-statistic over the searched features can be supplied as one statistic,
+preserving feature dependence while calibrating selection under the declared
+permutation null. SciPy's independent-sample test still requires exchangeable
+observations; it does not make dependent episodes or distribution shift safe
+to permute. SciPy also brings NumPy and is not a current MARROW dependency.
+This is a candidate for an isolated offline evaluation, not a runtime
+integration. Scikit-learn's univariate MI estimator is a useful estimator
+comparison but, by itself, does not calibrate the maximum over searched
+features.
+
 **Composition boundary / no-build decision:** retain the score as an
 in-sample descriptive ranking statistic, not confidence, truth, or causal
 evidence. Preserve sample counts and episode provenance; retain the
@@ -573,9 +605,10 @@ reinterpret empirical gain as expected population gain, add arbitrary support
 thresholds, or replace it with a different estimator before a task-relevant
 evaluation. No runtime change or dependency is justified by the current use.
 
-**Proposed experiment (not yet run):** generate known null and predictive
-categorical state/outcome datasets, varying episode count, feature count,
-category sparsity, correlated features, and IID versus clustered outcomes.
+**Proposed broader experiment (not yet run):** generate known null and
+predictive categorical state/outcome datasets, varying episode count, feature
+count, category sparsity, correlated features, and IID versus clustered
+outcomes.
 Compare current maximum plug-in MI ranking, one-feature preregistered
 comparison, and a max-statistic permutation correction where exchangeability
 holds; assess held-out Brier/log-score improvement using fresh episode IDs.
