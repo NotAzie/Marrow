@@ -267,6 +267,29 @@ class TestSandbox(unittest.TestCase):
 
 
 class TestCheckpoint(unittest.TestCase):
+    def test_directory_sync_errors_are_not_suppressed(self):
+        import errno
+        from unittest import mock
+        from marrow.hands import durability
+
+        with support.temp_dir() as root:
+            with mock.patch.object(
+                durability.os, "fsync", side_effect=OSError(errno.EIO, "sync failed")
+            ):
+                with self.assertRaisesRegex(OSError, "sync failed"):
+                    durability.fsync_directory(root)
+
+    def test_durable_mkdir_syncs_each_new_parent_entry(self):
+        from unittest import mock
+        from marrow.hands import durability
+
+        with support.temp_dir() as root:
+            target = root / "first" / "second"
+            with mock.patch.object(durability.os, "fsync", wraps=durability.os.fsync) as sync:
+                durability.mkdir_durable(target)
+            self.assertTrue(target.is_dir())
+            self.assertEqual(sync.call_count, 2)
+
     def test_append_only_log_snapshots_store_offsets_and_truncate_on_undo(self):
         import json
         from marrow.hands import checkpoint, rollback

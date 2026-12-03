@@ -14,6 +14,7 @@ from marrow.core.state import State
 from marrow.memory import episodic
 from marrow.self import docs, journal, narrative
 from marrow.hands import checkpoint, rollback
+from marrow.hands.durability import fsync_directory, mkdir_durable
 
 
 def main(argv=None):
@@ -92,6 +93,7 @@ def main(argv=None):
                 episode = episodic.tail(1)[0]
                 _persist_state(state_path, successor)
                 _record(episode)
+                fsync_directory(state_path.parent)
             except BaseException as exc:
                 rollback_error = None
                 try:
@@ -253,13 +255,14 @@ def _record(episode):
 
 def _write(path, text):
     """Write `text` to `path` atomically; returns the path as a string."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(path.parent)
     staging = path.with_name(path.name + ".tmp")
     try:
         staging.write_text(text, encoding="utf-8")
         with staging.open("rb") as handle:
             os.fsync(handle.fileno())
         os.replace(staging, path)
+        fsync_directory(path.parent)
     except Exception:
         staging.unlink(missing_ok=True)
         raise

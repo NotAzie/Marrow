@@ -45,6 +45,19 @@ class TestMain(unittest.TestCase):
         from marrow.body import watchdog
         importlib.reload(watchdog)  # the stop record is process-wide
 
+    def test_atomic_write_syncs_the_parent_directory(self):
+        from unittest import mock
+        from marrow import main
+
+        with support.temp_dir() as root:
+            path = root / "state.json"
+            with mock.patch.object(
+                main, "fsync_directory", wraps=main.fsync_directory
+            ) as sync:
+                main._write(path, '{"tick": 1}')
+            self.assertEqual(path.read_text(encoding="utf-8"), '{"tick": 1}')
+            sync.assert_called_once_with(root)
+
     def test_a_bare_run_ticks_and_reports(self):
         from marrow.main import main
         from marrow.core.drives import decay

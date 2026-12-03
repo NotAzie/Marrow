@@ -81,7 +81,7 @@ or merge nodes when task/domain evidence calls for it.
 | Control theory | State estimation; feedback; controllability; robust/adaptive control; safety constraints | Tick scheduler, watchdog, action/execution loop | Partial: one scalar first-order setpoint update assessed and tested; system-level feedback stability and safety constraints remain unsurveyed |
 | Cybernetics | Feedback-loop analysis; homeostasis; adaptation; requisite variety; controller/environment coupling | Drive regulation and persistent policy loops | Partial: compared the implemented curiosity setpoint loop with homeostatic reinforcement learning; requisite variety, robustness, and controller/environment coupling remain unresearched |
 | Complexity theory | Time/space complexity; sample complexity; scaling; tractability; emergence versus finite-system behavior | Runtime budgets, benchmark interpretation, architecture limits | Not surveyed |
-| Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Partial: protected write-ahead transition checkpoints and startup compensation implemented and tested; filesystem power-loss durability assessed as a cross-store gap; concurrent writers and full multi-root atomicity remain open |
+| Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Partial: protected write-ahead recovery and strict directory-sync paths are implemented and tested; power-loss consistency remains unproven across independent stores; concurrent writers and full multi-root atomicity remain open |
 | Computation theory | Computability; program semantics; resource-bounded computation; concurrency/distribution; verification limits | Executors, typed tasks, bounded planning | Not surveyed |
 | Causal inference | Causal graphs; identification; confounding; intervention design; counterfactual assumptions; sensitivity analysis | Hypothesis reports and environment experiments | Not surveyed |
 | Decision theory | Utility/risk; Bayesian decision rules; preferences; partial observability; sequential value of information | Goal ranking, drives, abstention | Partial: verified-reward UCB, drive-state/action-constraint separation, and the decision-scoped value-of-information boundary assessed; task-conditioned utility, calibrated risk, and runtime VOI remain unimplemented |
@@ -662,32 +662,41 @@ kept in a database and explicitly documents its hardware/filesystem
 assumptions ([SQLite atomic commit](https://sqlite.org/atomiccommit.html)).
 It cannot atomically include MARROW's separately mutated sandbox files.
 
-**Checked-in behavior and limitation:** checkpoint manifests fsync their
-temporary file and replace the target, then call a directory-sync helper that
-currently suppresses errors. Blob creation fsyncs file contents but does not
-sync the blob directory. `main._write` fsyncs the staged file and replaces
-`state.json` without syncing its parent directory. Other stores independently
-use replace or append paths. The actual `os._exit` test establishes recovery
-after process termination when the OS remains running; it does not establish
-survival across kernel crash or power loss.
+**Checked-in behavior and limitation:** before this slice, checkpoint
+directory-sync errors were suppressed, blob creation did not sync the blob
+directory, and `main._write` replaced `state.json` without syncing its parent.
+The implementation now synchronizes newly created directory entries,
+checkpoint blob/manifest/protection replacements, restored file parents, and
+the parent of atomically replaced main state/docs files; directory-sync
+errors propagate. This improves the write ordering and avoids reporting
+success after a failed sync call. It does not cover every independent append
+or sandbox write path, make the two roots atomic, or prove that a device and
+filesystem honor sync requests. The actual `os._exit` test establishes
+recovery after process termination when the OS remains running; it does not
+establish survival across kernel crash or power loss.
 
-**Engineering decision: no isolated fsync patch or database migration.**
-Syncing only the state file's parent would create a local guarantee while
-checkpoint manifests, blobs, nested sandbox mutations, and append-only
-records could still be lost or reordered. Moving the data root to SQLite
-could make database-resident records transactional, but would not include
-sandbox side effects and would require a storage migration. Retain the tested
-process-recovery guarantee and explicitly leave power-loss recovery unknown.
+**Validation:** the workspace runtime reported Linux with ext4 and Python
+3.14.10. Targeted checkpoint/entry tests passed (61); full unittest discovery
+passed (544 tests, 262.470s). The regressions verify parent-sync calls,
+directory creation sync counts, and propagation of an injected `EIO`; they do
+not inject a kernel crash or power cut.
 
-**Evaluation gate:** first enumerate every persistent write, rename, delete,
-append, and directory-creation path; specify supported OS/filesystem/device
-assumptions; and decide whether the target is process-crash recovery or
-power-loss consistency. If the latter is required, compare a unified
-transactional store plus sandbox compensation against a complete,
-platform-tested fsync protocol. Validate with VM/block-device crash injection
-or a fault-injection filesystem across each commit point, checking the last
-committed state, event logs, blob reachability, and sandbox contents. Ordinary
-unit tests and `os._exit` cannot substitute for this experiment.
+**Engineering decision:** make the bounded sync paths strict rather than
+silently best-effort; do not migrate to SQLite or claim complete durability.
+SQLite's atomic-commit protocol is mature for database-resident records, but
+would not include sandbox side effects and requires a storage migration.
+Retain the tested process-recovery guarantee and explicitly leave power-loss
+recovery unknown.
+
+**Evaluation gate:** enumerate every remaining persistent write, rename,
+delete, append, and directory-creation path; specify supported
+OS/filesystem/device assumptions; and decide whether the target is
+process-crash recovery or power-loss consistency. If the latter is required,
+compare a unified transactional store plus sandbox compensation against a
+complete, platform-tested fsync protocol. Validate with VM/block-device crash
+injection or a fault-injection filesystem across each commit point, checking
+the last committed state, event logs, blob reachability, and sandbox contents.
+Ordinary unit tests and `os._exit` cannot substitute for this experiment.
 
 ### Dynamical systems and control: time-consistent curiosity homeostasis
 

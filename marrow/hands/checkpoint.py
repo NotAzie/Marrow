@@ -6,6 +6,9 @@ import os
 import re
 from pathlib import Path
 
+from marrow.hands.durability import fsync_directory as _fsync_dir
+from marrow.hands.durability import mkdir_durable
+
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 DEFAULT_SANDBOX = Path(__file__).resolve().parents[1] / "workspace"
 
@@ -29,7 +32,7 @@ def save(state):
     """Snapshot `state`, the data root and the sandbox root; return the id."""
     cache_ready = _ensure_blob_refs()
     directory = _checkpoint_dir()
-    directory.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(directory)
     checkpoint_id = _next_id()
     roots = _manifest()
     payload = {
@@ -182,7 +185,8 @@ def _prune():
             else:
                 _BLOB_REF_COUNTS.pop(digest)
                 _blob_path(digest).unlink(missing_ok=True)
-    _fsync_dir(_blob_dir())
+    if _blob_dir().is_dir():
+        _fsync_dir(_blob_dir())
 
 
 def _state_fields(state):
@@ -270,13 +274,14 @@ def _put_blob(digest, data):
     path = _blob_path(digest)
     if path.is_file() and path.stat().st_size == len(data):
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(path.parent)
     staging = path.with_name(path.name + ".tmp")
     with staging.open("wb") as handle:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(staging, path)
+    _fsync_dir(path.parent)
 
 
 def _read_blob(checkpoint_id, name, blob):
@@ -407,15 +412,19 @@ def _revert(checkpoint_id):
 
 
 def _revert_root(root, files, skip_checkpoints, checkpoint_id):
-    root.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(root)
 
+    changed_directories = set()
     for relative, path in [entry for entry in _walk_root(root, skip_checkpoints)]:
         if relative not in files:
             path.unlink()
+            changed_directories.add(path.parent)
+    for directory in sorted(changed_directories, key=os.fspath):
+        _fsync_dir(directory)
 
     for name, blob in sorted(files.items()):
         target = root / name
-        target.parent.mkdir(parents=True, exist_ok=True)
+        mkdir_durable(target.parent)
         if blob.get("append_only") is True:
             if not target.is_file():
                 if blob["size"]:
@@ -423,6 +432,7 @@ def _revert_root(root, files, skip_checkpoints, checkpoint_id):
                         f"checkpoint {checkpoint_id} cannot restore missing append-only log {name!r}"
                     )
                 target.touch()
+                _fsync_dir(target.parent)
             with target.open("r+b") as handle:
                 handle.seek(0, os.SEEK_END)
                 if handle.tell() < blob["size"]:
@@ -440,7 +450,7 @@ def _revert_root(root, files, skip_checkpoints, checkpoint_id):
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(staging, target)
-    _fsync_dir(root)
+        _fsync_dir(target.parent)
 
     for path in sorted(root.rglob("*"), reverse=True):
         relative = path.relative_to(root)
@@ -448,13 +458,14 @@ def _revert_root(root, files, skip_checkpoints, checkpoint_id):
             if skip_checkpoints and relative.parts[0] == _CHECKPOINT_DIR:
                 continue
             path.rmdir()
+            _fsync_dir(path.parent)
 
 
 # --- writes -----------------------------------------------------------------
 
 def _write_atomic(path, payload):
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        mkdir_durable(path.parent)
         staging = path.with_name(path.name + ".tmp")
         with staging.open("w", encoding="utf-8") as handle:
             json.dump(payload, handle, sort_keys=True, allow_nan=False)
@@ -466,16 +477,3 @@ def _write_atomic(path, payload):
         raise
     except (TypeError, ValueError) as exc:
         raise ValueError(f"state is not JSON-native: {exc}") from exc
-
-
-def _fsync_dir(path):
-    try:
-        fd = os.open(path, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
