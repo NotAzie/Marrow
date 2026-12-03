@@ -120,6 +120,7 @@ or merge nodes when task/domain evidence calls for it.
 | Bounded adaptive memory-review weight | Probability, decision theory, numerical analysis | `_audit_weight` calculated a capped weight with `observations / 100.0` before applying its ceiling; an arbitrary-size persisted observation count raised `OverflowError`, even though the result is defined to saturate at 4. | Compare the integer excess against the exact saturation boundary before division. Preserve the existing piecewise rule and seeded weighted-selection behavior; no arbitrary cap on stored counts or added dependency. | Regression test with a 1,001-digit observation count requires the exact existing saturated weight 4.0; existing boundary checks around 50 and 400 observations pass. Goal suite (23 tests), core/cognition suite (146 tests before this final test), and full discovery (506 tests in 551.666 seconds) pass; compileall and `git diff --check` pass. | The cap is an engineering policy, not evidence that more review is beneficial or optimally weighted. |
 | Finite goal-score inputs | Numerical analysis, optimization, software contracts | `goals._fields` rejected non-finite progress/reversibility through range comparisons, but did not check cost finiteness. NaN cost produced a NaN score and infinite cost produced a success-shaped zero; a 1,001-digit positive integer cost passed `cost > 0` then raised `OverflowError` during division. | Apply the shared finite-number guard to all three score inputs before range/domain checks. This uses the standard-library `math.isfinite`; no new numeric dependency or policy change to the scoring formula. Reject invalid data explicitly instead of clamping it into evidence. | Adversarial scoring inputs cover NaN, infinity, and a 1,001-digit integer cost; core/cognition (146 tests) and full discovery (506 tests in 558.027 seconds) pass. Compileall, targeted Pylance diagnostics, and `git diff --check` pass. Existing ordinary score formula and queue ordering are covered by regression tests. | This validates representable arithmetic only; it does not establish that the hand-authored score function ranks useful goals or that the underlying progress measures are valid. |
 | Representable goal-score results | Numerical analysis, floating-point analysis | Even when all score inputs were finite and in their documented domains, `progress=1`, `reversibility=1`, and the smallest positive subnormal cost (`5e-324`) returned positive infinity from the defined quotient, polluting queue ranking with a non-finite score. | Keep the exact score formula and reject only results that cannot be represented as finite floats; no cost floor or silent saturation is added. | Goal tests (23 tests) and full discovery (506 tests in 532.410 seconds) pass, including the smallest-subnormal regression and ordinary score controls. Compileall and `git diff --check` pass. | This handles floating-point range, not whether arbitrary positive cost magnitudes are meaningful or scientifically justified. |
+| Causal effect identification versus observational association | Causal inference, experimental design, active learning, scientific method | [`cognition/world_model.py`](./cognition/world_model.py) stores before/action/after records, compares observed exact-before states, and reports `causal_status="not_identified"` and `confounding_status="not_assessed"`; tests explicitly prevent observed variation from becoming a causal claim. There are no assigned interventions, no-action controls, or supplied causal graphs. | Keep descriptive association as the simplest baseline. Do not add a causal estimator or discovery dependency to runtime. DoWhy is the strongest mature candidate for an eventual offline adapter because it separates model, identify, estimate, and refute; it still needs a defensible causal graph, assumptions, and intervention-compatible data. NOTEARS and other discovery algorithms can propose graphs but do not resolve observational non-identifiability. CORE is a research candidate for active interventions in small synthetic SCMs, not an action policy for MARROW's real tools. | Existing [`tests/test_world_model.py`](./tests/test_world_model.py) verifies observational status, lack of identification, episode-level support, and no promotion of variation to confounding. Full discovery (510 tests) passed before this documentation-only assessment. | Hidden confounding, treatment selection by MARROW's own policy, unobserved external changes, dependent episodes, and missing counterfactuals prevent causal interpretation. A future study needs known synthetic SCM ground truth, safe randomized reversible interventions, an independent outcome evaluator, null/confounded controls, and a preregistered false-causal-claim safety metric. |
 | Belief-confidence calibration diagnostics | Probability, statistics, measurement theory | Existing `calibration()` reports Brier score and five fixed-bin ECE from one externally supplied binary evaluation per fact | Retain these simple diagnostics; do not add another calibration metric before a representative, independently adjudicated dataset and decision use-case justify it. | Existing deterministic scoring tests. | ECE depends on binning and can be unstable; Brier score is a proper score but alone does not isolate calibration. No population-level inference is justified from the current sparse, potentially dependent, unauthenticated records. |
 | Empirical outcome support and abstention | Probability, statistics, epistemology, decision theory | [`cognition/world_model.py`](./cognition/world_model.py) predicts exact-key empirical outcome frequencies only after three episode-level samples; the old name `MIN_RELIABLE_SUPPORT` implied a reliability result that the code did not estimate | Use `MIN_SUPPORT_EPISODES`; preserve the cutoff and response schema, retaining the old constant as a deprecated compatibility alias. Treat low-support abstention as an explicit engineering rule, not a statistical guarantee. Do not add a package or infer interval coverage from tiny, potentially dependent episode samples. | [`tests/test_world_model.py`](./tests/test_world_model.py) checks abstention below the cutoff, exact-support behavior at three, alias compatibility, and duplicate-transition de-duplication within episodes. No performance benchmark is relevant to a constant rename; behavior at the threshold is regression-tested. | Three is not empirically justified. Episodes may be dependent or selected, outcome classes are open-ended, and exact-key empirical frequencies are not calibrated probabilities. A statistically meaningful threshold requires a task-specific error/cost target and representative independent data. |
 | Source provenance versus evaluator independence | Epistemology, scientific method, systems architecture | [`research/beliefs.py`](./research/beliefs.py) requires a resolution source-id string different from the source-id string on the fact, then stores an externally supplied binary outcome | Clarify the implementation and scorecard as source-labelled rather than independent/authenticated evidence. Do not add identity infrastructure without a defined trust authority, evaluator threat model, and use case. | [`tests/test_research.py`](./tests/test_research.py) verifies the exact duplicate-string rejection and one-resolution-per-fact rule; these tests do not establish evaluator identity or evidence independence. | Whitespace trimming plus string inequality does not canonicalize URLs, identify aliases, prove separate evidence-generation processes, or authenticate the source. |
@@ -252,6 +253,68 @@ assessments; safety measures include false rejection of legitimate reviewers,
 availability under authority outage, and unauthorized trust changes. Do not
 run or report a security claim until the trust authority and threat model are
 specified.
+
+### Causal inference composition decision
+
+**Established result:** observational action/outcome frequencies are not
+intervention effects. The [DoWhy paper](https://arxiv.org/abs/2011.04216)
+describes the four-stage workflow: state a causal model, identify an estimand
+under its assumptions, estimate it, then attempt refutation. Its
+[current documentation](https://www.pywhy.org/dowhy/main/user_guide/modeling_causal_relations/learning_causal_structure.html)
+states that the causal graph is central and that graph discovery from
+observational data does not in general uniquely determine the graph; candidate
+graphs remain assumption- and domain-knowledge-dependent. MARROW's existing
+`assess_intervention` is more modest: it groups observations by exact
+before-state and explicitly leaves confounding unassessed. This is the correct
+status for the data it has.
+
+**Competing methods:** the simplest baseline is the existing episode-level
+descriptive summary. Expert-specified DAGs plus randomized interventions offer
+stronger identification when assignment, consistency, positivity, outcomes,
+and safety assumptions are defensible. DoWhy is a mature MIT-licensed
+implementation of model/identify/estimate/refute; [release v0.14](https://github.com/py-why/dowhy/releases/tag/v0.14)
+dates to 2025-11-08, the [repository](https://github.com/py-why/dowhy)
+reported a 2026-11-17 push, and its current
+[`pyproject.toml`](https://raw.githubusercontent.com/py-why/dowhy/main/pyproject.toml)
+requires Python >=3.11,<3.14 and substantial scientific dependencies
+(NumPy, SciPy, pandas, NetworkX, statsmodels, scikit-learn, econml,
+causal-learn, numba, and CVXPY). The package is actively maintained, but
+integrating it into a standard-library-first local runtime is not justified
+without an identifiable question and suitable records.
+
+Graph discovery is not a substitute for identification assumptions.
+NOTEARS ([Zheng et al.](https://arxiv.org/abs/1803.01422)) makes DAG search a
+continuous optimization problem; this solves a computational search issue
+under its model assumptions, not observational equivalence, hidden
+confounding, or whether the learned graph is true. [CORE](https://arxiv.org/abs/2401.16974)
+studies RL-based causal
+discovery and intervention planning on synthetic graphs, reporting experiments
+up to ten variables; its [public MIT repository](https://github.com/sa-and/CORE)
+reported a latest push on 2024-05-30. It is a useful future synthetic benchmark
+candidate, not mature evidence for autonomous intervention in external tools.
+
+**Composition boundary / no-build decision:** preserve transition provenance
+and abstention in MARROW. If a safe experimental simulator later exists, export
+an explicitly versioned dataset (treatment assignment, pre-state covariates,
+outcome, episode id, intervention mechanism, and known/assumed graph) to an
+offline DoWhy adapter. Return the estimand, identification assumptions,
+estimate, uncertainty, refutations, and data provenance; never feed
+observational-only contrasts back as causal facts. Do not install DoWhy, run
+the estimator on current logs, or invent an in-house causal engine now.
+
+**Proposed next experiment (not yet run):** on known synthetic SCMs, compare
+the existing observational summary with a known-graph DoWhy analysis and a
+randomized intervention estimator. Include nonzero-effect, zero-effect,
+confounded, hidden-confounder, positivity-violation, and temporal-shift cases.
+For cases identified under the supplied design, primary outcomes should be
+average-treatment-effect error and interval coverage when intervals are
+supported; in non-identifiable cases, correct abstention is required instead
+of an invented effect estimate. Safety outcomes must include false causal
+claims under null or non-identifiable conditions, intervention cost, and
+rollback failures. Freeze numerical thresholds from a separate pilot before
+confirmation. No experiment should touch user files, network services, or
+irreversible tools; no causal claim transfers from synthetic SCMs to unmodeled
+environments.
 
 ### Calibration estimator decision and proposed experiment
 
