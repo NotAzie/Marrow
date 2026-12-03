@@ -8,7 +8,7 @@
 
 **Outputs:** A new `State` representing the same organism after one tick: `tick` advanced by exactly 1, drives updated, goal queue updated, memory written through `memory/`, results of the cycle logged.
 
-**Failure modes:** any stage raising propagates after `hands/rollback.py` has undone the tick's checkpoints; this includes `KeyboardInterrupt` and other `BaseException` interruptions after step checkpoints have been recorded. The caller receives the error and the pre-tick state is still restorable; a stage exceeding the tick timeout trips `body/watchdog.py` rather than hanging.
+**Failure modes:** any stage raising initiates rollback of tick checkpoints; on successful rollback, the original exception propagates, including `KeyboardInterrupt` and other `BaseException` interruptions after step checkpoints have been recorded. If rollback itself is interrupted or fails before verified restoration and checkpoint consumption, its checkpoint remains for retry, but data and sandbox roots may be only partly restored; the caller must not resume writes until a retry succeeds. The caller receives an error rather than a successor state; a stage exceeding the tick timeout trips `body/watchdog.py` rather than hanging.
 
 **Model:** each stage uses only implemented modules:
 

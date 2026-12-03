@@ -81,7 +81,7 @@ or merge nodes when task/domain evidence calls for it.
 | Control theory | State estimation; feedback; controllability; robust/adaptive control; safety constraints | Tick scheduler, watchdog, action/execution loop | Not surveyed |
 | Cybernetics | Feedback-loop analysis; homeostasis; adaptation; requisite variety; controller/environment coupling | Drive regulation and persistent policy loops | Not surveyed |
 | Complexity theory | Time/space complexity; sample complexity; scaling; tractability; emergence versus finite-system behavior | Runtime budgets, benchmark interpretation, architecture limits | Not surveyed |
-| Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Not surveyed |
+| Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Partial: sequential compensating rollback and retryability assessed; crash-time orchestration, concurrent writers, and full multi-root atomicity remain open |
 | Computation theory | Computability; program semantics; resource-bounded computation; concurrency/distribution; verification limits | Executors, typed tasks, bounded planning | Not surveyed |
 | Causal inference | Causal graphs; identification; confounding; intervention design; counterfactual assumptions; sensitivity analysis | Hypothesis reports and environment experiments | Not surveyed |
 | Decision theory | Utility/risk; Bayesian decision rules; preferences; partial observability; sequential value of information | Goal ranking, drives, abstention | Partial: verified-reward UCB, drive-state/action-constraint separation, and the decision-scoped value-of-information boundary assessed; task-conditioned utility, calibrated risk, and runtime VOI remain unimplemented |
@@ -606,6 +606,40 @@ utility under corrupted outcome/cost models and distribution shift. Separate
 pilot and confirmation instances; freeze practical thresholds from pilot
 variance before confirmation. Synthetic results would validate only those
 finite models, not justify autonomous experimentation in MARROW's workspace.
+
+### Systems theory: cross-root rollback and retry
+
+**Established result:** long-running workflows that span independently
+committed components cannot generally obtain one atomic transaction merely by
+calling each component in sequence. The Saga pattern records compensating
+actions and makes recovery explicit; compensation is not equivalent to
+atomicity ([Garcia-Molina and Salem, SIGMOD 1987](https://doi.org/10.1145/38713.38742)).
+For a single database, native transactions are the stronger baseline; for
+MARROW's separate filesystem roots, neither one SQLite transaction nor a
+general saga library can make both roots atomically visible.
+
+**Checked-in behavior and limitation:** `hands.checkpoint` writes a durable
+manifest and content-addressed snapshots for the data and sandbox roots.
+`rollback.undo` restores roots sequentially, verifies manifests and saved
+state, and only then consumes the checkpoint. An interruption leaves the
+checkpoint available for retry, but may leave a partially restored world.
+`core.tick` and lifecycle transitions propagate rollback failures; they do not
+provide startup recovery orchestration or cross-root atomic visibility.
+
+**Engineering decision and verification:** keep the existing small local
+compensation mechanism; do not add a distributed transaction dependency.
+Add fault-injection coverage for interruption after one root is restored,
+then verify retry restores both roots and consumes the checkpoint only on
+success. The regression proves retryability for this interruption boundary,
+not power-loss atomicity, concurrent-process safety, or every filesystem
+failure.
+
+**Falsifiable stress plan:** inject interruption/failure before and after each
+root, during file restoration, during append-log truncation, and during blob
+reads. On retry, require exact manifest/state equality, no untracked residue,
+and retained recovery checkpoints until success. Also test missing/corrupt
+blobs and concurrent attempts; fail if an error is success-shaped, recovery
+state is discarded, or ordinary writes resume while restoration is partial.
 
 ### Calibration estimator decision and proposed experiment
 

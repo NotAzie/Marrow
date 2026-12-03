@@ -53,6 +53,42 @@ class TestExec(unittest.TestCase):
             self.assertEqual(budget.remaining(), support.BUDGET_UNITS)
             self.assertEqual(checkpoint.list(), [])
 
+    def test_interrupted_cross_root_rollback_keeps_checkpoint_for_retry(self):
+        from unittest import mock
+        from marrow.hands import checkpoint, rollback
+
+        with support.temp_dir() as sandbox_root, support.isolated_store() as data_root:
+            data_file = data_root / "recovery.txt"
+            sandbox_file = sandbox_root / "recovery.txt"
+            data_file.write_text("before")
+            sandbox_file.write_text("before")
+            checkpoint_id = checkpoint.save(support.make_state(tick=7))
+            data_file.write_text("after")
+            sandbox_file.write_text("after")
+
+            revert_root = checkpoint._revert_root
+
+            def interrupt_after_data_restore(root, files, skip_checkpoints, cid):
+                revert_root(root, files, skip_checkpoints, cid)
+                if root == data_root:
+                    raise KeyboardInterrupt("injected between checkpointed roots")
+
+            with mock.patch.object(
+                checkpoint, "_revert_root", side_effect=interrupt_after_data_restore
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    rollback.undo(checkpoint_id)
+
+            self.assertEqual(data_file.read_text(), "before")
+            self.assertEqual(sandbox_file.read_text(), "after")
+            self.assertIn(checkpoint_id, checkpoint.list())
+
+            rollback.undo(checkpoint_id)
+
+            self.assertEqual(data_file.read_text(), "before")
+            self.assertEqual(sandbox_file.read_text(), "before")
+            self.assertNotIn(checkpoint_id, checkpoint.list())
+
     def test_mutating_exec_spends_budget_after_its_checkpoint(self):
         from marrow.body import budget
         from marrow.hands import checkpoint, exec as hands_exec
