@@ -153,11 +153,13 @@ induction; general held-out transfer remains unshown.
 | Skill induction and transfer | Options/behavior cloning/typed program induction; see P10 | Promote routines only after fresh-instance acceptance and rollback-safe execution | Semantic preconditions, cross-structure generalization, autonomous skill discovery |
 
 **Integration architecture.** Separate observation/outcome data from policy
-updates; retain episode provenance; use versioned policies and immutable
-held-out suites; stage changes and promote only after paired evaluations show
-improvement without critical regressions. MARROW-specific question: whether a
-small persistent agent can learn useful task-scoped behavior under changing
-verifier authority without evaluator overfit.
+updates; retain episode provenance; keep raw action exposure separate from
+criterion-measured reward counts (with verification-gated success) in
+UCB-style exploration; use versioned policies and
+immutable held-out suites; stage changes and promote only after paired
+evaluations show improvement without critical regressions. MARROW-specific
+question: whether a small persistent agent can learn useful task-scoped
+behavior under changing verifier authority without evaluator overfit.
 
 ## P3 — generative world model
 

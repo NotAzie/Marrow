@@ -20,8 +20,8 @@ class TestGoals(unittest.TestCase):
             {"task_attempts": 2, "task_successes": 3},
         ):
             with self.subTest(skill=skill):
-                score = _verified_success_ucb(skill, attempts=2, total_attempts=10)
-                self.assertAlmostEqual(score, 1 / 2 + math.sqrt(2.0 * math.log(11.0) / 3.0))
+                score = _verified_success_ucb(skill, total_task_attempts=10)
+                self.assertAlmostEqual(score, 1 / 2 + math.sqrt(2.0 * math.log(11.0)))
 
     def test_verified_success_ucb_handles_arbitrary_size_counts(self):
         from marrow.cognition.goals import _verified_success_ucb
@@ -29,19 +29,38 @@ class TestGoals(unittest.TestCase):
         count = 10**1000
         score = _verified_success_ucb(
             {"task_attempts": count, "task_successes": count // 2},
-            attempts=count,
-            total_attempts=count,
+            total_task_attempts=count,
         )
         self.assertTrue(math.isfinite(score))
         self.assertAlmostEqual(score, 0.5)
 
         unseen = _verified_success_ucb(
             {"task_attempts": 0, "task_successes": 0},
-            attempts=0,
-            total_attempts=count,
+            total_task_attempts=count,
         )
         self.assertTrue(math.isfinite(unseen))
         self.assertGreater(unseen, 10.0)
+
+    def test_verified_success_ucb_uses_reward_sample_counts(self):
+        from marrow.cognition.goals import _verified_success_ucb
+
+        sparse = _verified_success_ucb(
+            {"task_attempts": 1, "task_successes": 0},
+            total_task_attempts=11,
+        )
+        observed = _verified_success_ucb(
+            {"task_attempts": 10, "task_successes": 5},
+            total_task_attempts=11,
+        )
+        self.assertAlmostEqual(
+            sparse,
+            1 / 3 + math.sqrt(2.0 * math.log(12.0) / 2.0),
+        )
+        self.assertAlmostEqual(
+            observed,
+            0.5 + math.sqrt(2.0 * math.log(12.0) / 11.0),
+        )
+        self.assertGreater(sparse, observed)
 
     def test_generate_ignores_invalid_persisted_learning_progress(self):
         from marrow.cognition.goals import generate
@@ -119,6 +138,25 @@ class TestGoals(unittest.TestCase):
             )
             choices.append(_least_attempted_action(state))
         self.assertGreaterEqual(choices.count("read"), 24)
+
+    def test_action_selector_does_not_count_unmeasured_exposures_as_rewards(self):
+        from marrow.cognition.goals import _TICK_ACTIONS, _least_attempted_action
+        from marrow.tests.support import make_state
+
+        state = make_state(seed=29, tick=3)
+        state.self_model["skills"] = {
+            op: {
+                "attempts": 1000,
+                "task_attempts": 10,
+                "task_successes": 5,
+            }
+            for op in _TICK_ACTIONS
+        }
+        state.self_model["skills"]["read"].update(
+            {"task_attempts": 1, "task_successes": 0}
+        )
+
+        self.assertEqual(_least_attempted_action(state), "read")
 
     def test_affect_label_changes_tied_action_selection(self):
         from collections import Counter
@@ -300,7 +338,11 @@ class TestGoals(unittest.TestCase):
             "learning_progress": 0.25,
             "last_progress_tick": 6,
         }
-        candidates = generate(state)
+        with mock.patch(
+            "marrow.cognition.goals._least_attempted_action",
+            return_value=action,
+        ):
+            candidates = generate(state)
         self.assertEqual([g["id"] for g in candidates], ["goal-curiosity", "goal-safety"])
         for goal in candidates:
             for field in ("progress", "reversibility", "cost", "rationale"):

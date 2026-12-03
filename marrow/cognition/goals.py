@@ -150,11 +150,14 @@ def _least_attempted_action(state):
     # This exploration band prevents a successful operation from monopolizing
     # selection while still allowing verified outcomes to alter behavior.
     candidates = [action for action in available if attempts[action] <= least + 2]
-    total_attempts = sum(attempts.values())
+    total_task_attempts = sum(
+        _verified_task_counts(skills.get(action))[0]
+        for action in _TICK_ACTIONS
+    ) if isinstance(skills, dict) else 0
     scores = {
         action: _verified_success_ucb(
             skills.get(action) if isinstance(skills, dict) else None,
-            attempts[action], total_attempts,
+            total_task_attempts,
         )
         for action in candidates
     }
@@ -173,8 +176,32 @@ def _least_attempted_action(state):
 
 
 # Contract signature: _verified_success_ucb(skill, attempts, total_attempts) -> score
-def _verified_success_ucb(skill, attempts, total_attempts):
-    """Estimate verified task success with smoothing and exposure exploration."""
+def _verified_success_ucb(skill, total_task_attempts):
+    """Estimate verified task success using verified observations for its bonus."""
+    task_attempts, task_successes = _verified_task_counts(skill)
+    if (
+        isinstance(total_task_attempts, bool)
+        or not isinstance(total_task_attempts, int)
+        or total_task_attempts < 0
+    ):
+        raise ValueError("total_task_attempts must be a non-negative integer")
+    success_rate = (task_successes + 1) / (task_attempts + 2)
+    try:
+        exploration = math.sqrt(
+            2.0 * math.log(total_task_attempts + 1) / (task_attempts + 1.0)
+        )
+    except OverflowError:
+        # Keep arbitrary-precision counts in log space instead of converting them to float.
+        log_total = math.log(total_task_attempts + 1)
+        log_exploration = 0.5 * (
+            math.log(2.0 * log_total) - math.log(task_attempts + 1)
+        )
+        exploration = math.exp(log_exploration)
+    return success_rate + exploration
+
+
+def _verified_task_counts(skill):
+    """Return measured task attempts and successes, or neutral counts if invalid."""
     task_attempts = skill.get("task_attempts", 0) if isinstance(skill, dict) else 0
     task_successes = skill.get("task_successes", 0) if isinstance(skill, dict) else 0
     if (
@@ -182,20 +209,8 @@ def _verified_success_ucb(skill, attempts, total_attempts):
         or task_attempts < 0 or isinstance(task_successes, bool)
         or not isinstance(task_successes, int) or not 0 <= task_successes <= task_attempts
     ):
-        task_attempts = task_successes = 0
-    success_rate = (task_successes + 1) / (task_attempts + 2)
-    try:
-        exploration = math.sqrt(
-            2.0 * math.log(total_attempts + 1.0) / (attempts + 1.0)
-        )
-    except OverflowError:
-        # Keep arbitrary-precision counts in log space instead of converting them to float.
-        log_total = math.log(total_attempts + 1)
-        log_exploration = 0.5 * (
-            math.log(2.0 * log_total) - math.log(attempts + 1)
-        )
-        exploration = math.exp(log_exploration)
-    return success_rate + exploration
+        return 0, 0
+    return task_attempts, task_successes
 
 
 def _is_finite_number(value):

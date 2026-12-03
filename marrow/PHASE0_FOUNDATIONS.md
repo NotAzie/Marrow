@@ -84,7 +84,7 @@ or merge nodes when task/domain evidence calls for it.
 | Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Not surveyed |
 | Computation theory | Computability; program semantics; resource-bounded computation; concurrency/distribution; verification limits | Executors, typed tasks, bounded planning | Not surveyed |
 | Causal inference | Causal graphs; identification; confounding; intervention design; counterfactual assumptions; sensitivity analysis | Hypothesis reports and environment experiments | Not surveyed |
-| Decision theory | Utility/risk; Bayesian decision rules; preferences; partial observability; sequential value of information | Goal ranking, drives, abstention | Not surveyed |
+| Decision theory | Utility/risk; Bayesian decision rules; preferences; partial observability; sequential value of information | Goal ranking, drives, abstention | Partial: UCB-style verified-task choice and hard safety floors assessed; contextual utility, risk, and sequential value of information remain unresearched |
 | Game theory | Strategic interaction; equilibrium concepts; cooperation/coordination; opponent models; communication incentives | Social model and future multi-agent environments | Not surveyed |
 | Active inference | Generative models; approximate inference; expected-free-energy formulations; action selection; comparison with control/RL | Potential alternative framing for perception/action loops | Not surveyed; no implementation presumption |
 | Reinforcement-learning theory | MDP/POMDP assumptions; exploration; temporal credit; on/off-policy learning; offline data; safe RL; generalization | ScienceWorld adapter and behavior statistics | Partial candidate survey exists in the P1/P2 roadmap; not a Phase 0 review |
@@ -126,6 +126,7 @@ or merge nodes when task/domain evidence calls for it.
 | Belief-confidence calibration diagnostics | Probability, statistics, measurement theory | Existing `calibration()` reports Brier score and five fixed-bin ECE from one externally supplied binary evaluation per fact | Retain these simple diagnostics; do not add another calibration metric before a representative, independently adjudicated dataset and decision use-case justify it. | Existing deterministic scoring tests. | ECE depends on binning and can be unstable; Brier score is a proper score but alone does not isolate calibration. No population-level inference is justified from the current sparse, potentially dependent, unauthenticated records. |
 | Empirical outcome support and abstention | Probability, statistics, epistemology, decision theory | [`cognition/world_model.py`](./cognition/world_model.py) predicts exact-key empirical outcome frequencies only after three episode-level samples; the old name `MIN_RELIABLE_SUPPORT` implied a reliability result that the code did not estimate | Use `MIN_SUPPORT_EPISODES`; preserve the cutoff and response schema, retaining the old constant as a deprecated compatibility alias. Treat low-support abstention as an explicit engineering rule, not a statistical guarantee. Do not add a package or infer interval coverage from tiny, potentially dependent episode samples. | [`tests/test_world_model.py`](./tests/test_world_model.py) checks abstention below the cutoff, exact-support behavior at three, alias compatibility, and duplicate-transition de-duplication within episodes. No performance benchmark is relevant to a constant rename; behavior at the threshold is regression-tested. | Three is not empirically justified. Episodes may be dependent or selected, outcome classes are open-ended, and exact-key empirical frequencies are not calibrated probabilities. A statistically meaningful threshold requires a task-specific error/cost target and representative independent data. |
 | Source provenance versus evaluator independence | Epistemology, scientific method, systems architecture | [`research/beliefs.py`](./research/beliefs.py) requires a resolution source-id string different from the source-id string on the fact, then stores an externally supplied binary outcome | Clarify the implementation and scorecard as source-labelled rather than independent/authenticated evidence. Do not add identity infrastructure without a defined trust authority, evaluator threat model, and use case. | [`tests/test_research.py`](./tests/test_research.py) verifies the exact duplicate-string rejection and one-resolution-per-fact rule; these tests do not establish evaluator identity or evidence independence. | Whitespace trimming plus string inequality does not canonicalize URLs, identify aliases, prove separate evidence-generation processes, or authenticate the source. |
+| UCB exploration count matches reward evidence | Probability, decision theory, statistics, missing-data assumptions | [`cognition/goals.py`](./cognition/goals.py) computes the smoothed success rate from `task_attempts`/`task_successes` but used raw `attempts` and total operation attempts in the UCB exploration bonus. `_learn_outcomes` increments `task_attempts` only when `task_measured`, and a positive `task_success` additionally requires verification. A concrete case (`1` measured failure after `1,000` raw attempts versus `5/10` measured success after `1,000`) scored the sparse arm 0.469 versus 0.636; using the 11 measured task rewards for both terms reverses the order to 1.910 versus 1.172. | Preserve raw operation counts only for the existing two-attempt exposure band. Derive the UCB exploration denominator and global round count from measured task reward observations, with success still verification-gated. Keep the standard-library implementation; do not add MABWiser or replace UCB with Thompson sampling without a task-matched comparison. | Helper-level and selector-level regressions cover missing task measurements with equal raw exposure; corrupt-counter, huge-count, seeded-tie, and verified-success tests remain. Cognition, core, self-model, entry, lifecycle, whole-organism, and conformance suites pass (246 tests in 15.581s). Pylance signature compatibility found all 6 call sites updated; no diagnostics in `tests/test_cognition.py`; only the two pre-existing unused-symbol warnings remain in `goals.py`. | UCB's stationary bounded-reward assumptions and whether task outcomes are comparable across operations remain unvalidated. Measurement may be selective/context-specific, and success estimates need held-out task evaluation before any policy-quality claim. |
 
 ### Literature and competing approaches for the calibration slice
 
@@ -442,6 +443,54 @@ interpretation, repeated-holdout reuse, and sensitivity to episode dependence.
 Separate pilot and confirmation seeds; set numerical acceptance criteria from
 pilot variance before confirmation. No evidence from synthetic data would
 establish that a state feature causes an outcome in MARROW's real environments.
+
+### Decision theory: align UCB counts with observed rewards
+
+**Established result:** UCB1's finite-time regret analysis
+([Auer, Cesa-Bianchi, and Fischer, 2002](https://doi.org/10.1023/A:1013689704352))
+assumes bounded stochastic reward observations per arm pull; the confidence
+bonus's denominator is the number of rewards observed for that arm, and its
+logarithmic time term counts reward rounds. Thompson sampling is a competing
+Bayesian strategy for sequential explore/exploit decisions; the
+[Russo et al. tutorial](https://arxiv.org/abs/1707.02038) details its
+Bernoulli-bandit form and assumptions.
+
+**Mature implementation comparison:** [MABWiser](https://github.com/fidelity/mabwiser)
+is an Apache-2.0, non-archived research library (latest repository push
+2024-09-05) with documented UCB1 and Thompson-sampling policies and
+context-free/contextual variants; its training interface pairs decisions with
+reward observations. The library is useful as an offline algorithm comparator,
+but integrating its dependency stack is unnecessary for MARROW's small fixed
+action set and would not solve which local criteria make outcomes comparable.
+The simplest baseline is the smoothed task-success mean plus an exploration
+bonus; the evidence-aligned adaptation retains it but computes `n` and global
+`t` only from criterion-measured outcomes, where success remains
+verification-gated. Do not claim UCB's regret guarantees for MARROW's current
+policy: it uses Laplace smoothing, a two-raw-attempt eligibility band, seeded
+affect-biased ties, and potentially nonstationary, task-conditioned outcomes.
+
+**Direct defect and bounded decision:** operation `attempts` count every
+executor outcome, but `task_attempts` counts only outcomes with an applicable
+measured criterion; positive `task_successes` additionally require verification.
+`_verified_success_ucb` used `task_attempts` for the success-rate mean and raw
+operation counts for the exploration confidence. Thus unmeasured action
+exposures could make an arm appear well-observed when its measured task reward
+sample is sparse. Keep operation attempts for the explicit exposure band, but
+use measured task reward counts for both the UCB denominator and total reward
+rounds. This fixes the evidence-count mismatch; it neither changes the reward
+definition nor demonstrates optimal exploration. No new dependency or
+algorithm is needed.
+
+**Falsifiable follow-up:** compare corrected UCB, MABWiser UCB1, and
+Beta-Bernoulli Thompson sampling on locked synthetic Bernoulli and
+task-conditioned environments. Vary measured-outcome coverage, missingness
+mechanism, success rates, context/task shifts, and corrupted outcome labels.
+Primary outcomes should be held-out cumulative verified task utility (or
+regret when the oracle is defined) and exposure fairness. Safety outcomes
+include safety-critical misselection and sensitivity to corrupted labels.
+Separate pilot and confirmatory seeds; freeze practical thresholds from pilot
+variance before confirmation. Current tests validate arithmetic and data
+alignment only, not policy superiority or transfer to open-ended tasks.
 
 ### Calibration estimator decision and proposed experiment
 
