@@ -867,13 +867,75 @@ class TestTick(unittest.TestCase):
 
     def test_accelerated_homeostasis_preserves_unmet_safety_and_scales_time(self):
         from unittest import mock
+        import math
         from marrow.core.tick import _appraise
         from marrow.tests.support import make_state
         state = make_state()
         with mock.patch.dict("os.environ", {"MARROW_DT_MULTIPLIER": "60"}):
             levels = _appraise(state)
         self.assertEqual(levels["safety"], 0.55)
-        self.assertEqual(levels["curiosity"], 1.0)
+        self.assertAlmostEqual(
+            levels["curiosity"],
+            1.0 - (1.0 - state.drives["curiosity"]) * math.exp(-0.1 * 60),
+        )
+
+    def test_curiosity_homeostasis_matches_exact_dynamics_and_is_partition_invariant(self):
+        import math
+        import os
+        import sys
+        from unittest import mock
+        from marrow.core.state import State
+        from marrow.core.tick import _appraise
+
+        def make_state(curiosity, progress):
+            return State(
+                drives={"curiosity": curiosity, "safety": 0.2},
+                memory_ref="mem:homeostasis-dynamics",
+                self_model={
+                    "skills": {
+                        "write": {
+                            "task_attempts": 2,
+                            "learning_progress": progress,
+                        }
+                    }
+                },
+                goal_queue=[],
+                tick=0,
+                seed=1,
+            )
+
+        for progress in (0.0, 0.5, 1.0):
+            target = 1.0 - progress
+            for elapsed in (1.0, 60.0, sys.float_info.max):
+                with self.subTest(progress=progress, elapsed=elapsed):
+                    with mock.patch.dict(
+                        os.environ,
+                        {"MARROW_DT_MULTIPLIER": str(elapsed)},
+                    ):
+                        one_step = _appraise(make_state(0.6, progress))
+                    expected = target + (0.6 - target) * math.exp(-0.1 * elapsed)
+                    self.assertAlmostEqual(one_step["curiosity"], expected)
+                    self.assertEqual(one_step["safety"], 0.55)
+
+            with self.subTest(progress=progress, elapsed=60.0, partitions=60):
+                partitioned = make_state(0.6, progress)
+                with mock.patch.dict(os.environ, {"MARROW_DT_MULTIPLIER": "1"}):
+                    for _ in range(60):
+                        partitioned = State(
+                            drives=_appraise(partitioned),
+                            memory_ref=partitioned.memory_ref,
+                            self_model=partitioned.self_model,
+                            goal_queue=partitioned.goal_queue,
+                            tick=partitioned.tick,
+                            seed=partitioned.seed,
+                        )
+            with mock.patch.dict(os.environ, {"MARROW_DT_MULTIPLIER": "60"}):
+                one_step = _appraise(make_state(0.6, progress))
+                self.assertAlmostEqual(
+                    partitioned.drives["curiosity"],
+                    one_step["curiosity"],
+                    places=12,
+                )
 
     def test_low_budget_tick_uses_a_read_only_optional_action(self):
         from unittest import mock

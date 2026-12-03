@@ -76,9 +76,9 @@ or merge nodes when task/domain evidence calls for it.
 | Probability | Predictive distributions; conditional dependence; priors/posteriors; calibration; unknown/OOD representation | Beliefs and empirical transition forecasts | Calibration measurement is partially surveyed; broader work unresearched |
 | Statistics | Sampling/design; estimation; uncertainty intervals; multiple testing; robustness; sequential analysis; effect sizes | Belief resolution, held-out episodes, research evaluation | Not surveyed |
 | Optimization | Objective/constraint separation; convex and non-convex methods; combinatorial search; online optimization; stopping and resource costs | Goal/action selection and resource budgets | Not surveyed |
-| Dynamical systems | State-space models; stability; observability/identifiability; stochastic dynamics; delay and drift | Drives, lifecycle, world model, environment interaction | Not surveyed |
+| Dynamical systems | State-space models; stability; observability/identifiability; stochastic dynamics; delay and drift | Drives, lifecycle, world model, environment interaction | Partial: exact scalar curiosity-homeostasis dynamics implemented and partition-invariance tested; broad stability, stochastic, and identification work remains unsurveyed |
 | Information theory | Entropy; mutual information; coding/compression; information bottlenecks; rate/distortion tradeoffs | Research exploration, memory consolidation, experiment choice | Partial: discrete outcome entropy and empirical information gain surveyed; coding, compression, and rate-distortion remain unresearched |
-| Control theory | State estimation; feedback; controllability; robust/adaptive control; safety constraints | Tick scheduler, watchdog, action/execution loop | Not surveyed |
+| Control theory | State estimation; feedback; controllability; robust/adaptive control; safety constraints | Tick scheduler, watchdog, action/execution loop | Partial: one scalar first-order setpoint update assessed and tested; system-level feedback stability and safety constraints remain unsurveyed |
 | Cybernetics | Feedback-loop analysis; homeostasis; adaptation; requisite variety; controller/environment coupling | Drive regulation and persistent policy loops | Not surveyed |
 | Complexity theory | Time/space complexity; sample complexity; scaling; tractability; emergence versus finite-system behavior | Runtime budgets, benchmark interpretation, architecture limits | Not surveyed |
 | Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Partial: protected write-ahead transition checkpoints and startup compensation implemented and tested; filesystem power-loss durability assessed as a cross-store gap; concurrent writers and full multi-root atomicity remain open |
@@ -688,6 +688,59 @@ platform-tested fsync protocol. Validate with VM/block-device crash injection
 or a fault-injection filesystem across each commit point, checking the last
 committed state, event logs, blob reachability, and sandbox contents. Ordinary
 unit tests and `os._exit` cannot substitute for this experiment.
+
+### Dynamical systems and control: time-consistent curiosity homeostasis
+
+**Capability and checked-in evidence:** the curiosity drive decays
+exponentially with the configured simulated elapsed time, then receives an
+additive homeostatic increment scaled linearly by that same time. For a
+constant learning signal, this hybrid update is not the exact discretization
+of one continuous-time system and its input term can dominate at large steps.
+In the selected workspace interpreter, a 60-second step from curiosity 0.6
+with learning progress 0.5 currently returns 1.0. Under a first-order
+constant-target model with target 0.5 and decay rate 0.1/s, the exact result
+is 0.5002478752.
+
+**Established result and mature comparator:** a scalar leaky homeostat can be
+defined as `dc/dt = -lambda * (c - r)`, where `r` is a fixed target during the
+step. Its exact zero-order-hold update is
+`c_next = r + (c - r) * exp(-lambda * dt)`. This is the scalar form of the
+standard zero-order-hold discretization; SciPy's maintained
+[`signal.cont2discrete`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.cont2discrete.html)
+supports ZOH as well as Euler and other approximations. The scalar closed
+form is simpler than importing SciPy and introduces no dependency.
+
+**Alternatives and engineering decision:** retain neither an additive Euler
+input nor a SciPy dependency. Adapt the existing exponential decay using a
+constant target `r = min(1, (homeostasis_gain / decay_rate) *
+(1 - learned_progress))`, where `learned_progress` remains the current
+clamped mean of sufficiently supported, verified per-skill progress. Both
+configured rates are presently 0.1/s, so this is `1 - learned_progress`.
+This preserves current intended direction (progress lowers curiosity; absent
+progress raises it) while making one long step equivalent to partitioned
+steps under a constant signal. This models only an engineered internal drive;
+it is not evidence for biological homeostasis, emotion, or value formation.
+
+**Falsifiable verification:** for progress 0, 0.5, and 1, compare the code
+against the analytical solution at `dt = 1` and `dt = 60`; compare one
+60-second step with sixty one-second steps; require bounded monotonic
+convergence to the target, unchanged safety-floor behavior, and no
+non-finite output for the accepted elapsed-time range. Reject this update if
+it changes the defined fixed-step behavior beyond the explicit integration
+choice or fails partition invariance. Passing these tests validates this
+scalar mechanism only, not behavioral utility of the drive.
+
+**Implementation result:** `_appraise` now applies the exact constant-target
+solution with the same 0.1/s decay rate and homeostasis gain as passive drive
+decay. The regression test
+checks the analytical result and 60-way partition invariance for progress
+0/0.5/1 while verifying the safety floor remains 0.55. For the formerly
+saturating case (initial 0.6, progress 0.5, elapsed 60s), curiosity is now
+0.5002478752 rather than 1.0. This intentionally changes only multi-second
+curiosity homeostasis to match the declared constant-target dynamics; at the
+default one-second step, the resulting difference from the previous
+rectangular-input approximation is small. This tests numerical/control
+consistency, not whether the chosen target or drive improves task outcomes.
 
 ### Calibration estimator decision and proposed experiment
 

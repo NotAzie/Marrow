@@ -592,8 +592,12 @@ def _action_subject(args):
 def _appraise(state):
     """Decay drives, then regulate curiosity from repeated verified task progress."""
     multiplier = _dt_multiplier()
-    decaying = {name: level for name, level in state.drives.items() if name != "energy"}
-    levels = drives.decay(decaying, TICK_DECAY_SECONDS * multiplier) if decaying else {}
+    elapsed = TICK_DECAY_SECONDS * multiplier
+    decaying = {
+        name: level for name, level in state.drives.items()
+        if name not in {"energy", "curiosity"}
+    }
+    levels = drives.decay(decaying, elapsed) if decaying else {}
     if "safety" in levels:
         levels["safety"] = max(0.55, levels["safety"])
     if "energy" in state.drives:
@@ -613,12 +617,25 @@ def _appraise(state):
             and -1.0 <= value <= 1.0
         ):
             progress.append(float(value))
-    if "curiosity" in levels:
+    if "curiosity" in state.drives:
         mean_progress = sum(progress) / len(progress) if progress else 0.0
         learned = min(1.0, max(0.0, mean_progress))
+        target = min(
+            1.0,
+            max(
+                0.0,
+                CURIOSITY_HOMEOSTASIS_GAIN / drives.DECAY_PER_SECOND
+                * (1.0 - learned),
+            ),
+        )
+        decay_factor = math.exp(-drives.DECAY_PER_SECOND * elapsed)
         levels["curiosity"] = min(
             1.0,
-            levels["curiosity"] + CURIOSITY_HOMEOSTASIS_GAIN * multiplier * (1.0 - learned),
+            max(
+                0.0,
+                target
+                + (state.drives["curiosity"] - target) * decay_factor,
+            ),
         )
     errors = state.self_model.get("prediction_error_ticks", [])
     recent_errors = [tick for tick in errors if isinstance(tick, int) and 0 <= state.tick - tick <= 5]
