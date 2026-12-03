@@ -321,6 +321,59 @@ class TestWorldModel(unittest.TestCase):
             candidate["information_gain_bits"],
         )
 
+    def test_feature_search_can_select_a_perfect_association_under_a_balanced_null(self):
+        from itertools import combinations
+        from marrow.cognition.world_model import hypothesize, observe, select_experiment
+        from marrow.memory import episodic
+
+        action = {"op": "write", "args": {"path": "result.txt", "text": "x"}}
+        partitions = [
+            frozenset(group)
+            for group in combinations(range(4), 2)
+            if 0 in group
+        ]
+        outcome_allocations = list(combinations(range(4), 2))
+
+        for positive_indices in outcome_allocations:
+            with self.subTest(positive_indices=positive_indices):
+                with support.isolated_store():
+                    for tick in range(4):
+                        before = {
+                            f"feature_{index}": int(tick in group)
+                            for index, group in enumerate(partitions)
+                        }
+                        succeeded = tick in positive_indices
+                        transition = observe(
+                            before,
+                            action,
+                            {"done": succeeded},
+                            {
+                                "effect": "success" if succeeded else "failure",
+                                "ok": succeeded,
+                            },
+                        )
+                        episodic.append({
+                            "t": tick,
+                            "kind": "tick",
+                            "body": {"world_transitions": [transition]},
+                        })
+
+                    report = hypothesize(action, min_support=2)
+                    selected = select_experiment(report)
+
+                self.assertEqual(report["status"], "candidates")
+                self.assertEqual(
+                    max(row["information_gain_bits"] for row in report["hypotheses"]),
+                    1.0,
+                )
+                self.assertIn("observational", report["hypotheses"][0]["kind"])
+                self.assertIn("not causal", report["hypotheses"][0]["limit"])
+                self.assertEqual(
+                    selected["selected"]["information_gain_bits"],
+                    1.0,
+                )
+                self.assertIn("does not execute", selected["limit"])
+
     def test_hypothesis_generator_does_not_infer_from_singletons_or_other_actions(self):
         from marrow.cognition.world_model import hypothesize, observe
         from marrow.memory import episodic

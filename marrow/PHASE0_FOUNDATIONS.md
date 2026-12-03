@@ -605,19 +605,62 @@ reinterpret empirical gain as expected population gain, add arbitrary support
 thresholds, or replace it with a different estimator before a task-relevant
 evaluation. No runtime change or dependency is justified by the current use.
 
-**Proposed broader experiment (not yet run):** generate known null and
-predictive categorical state/outcome datasets, varying episode count, feature
-count, category sparsity, correlated features, and IID versus clustered
-outcomes.
-Compare current maximum plug-in MI ranking, one-feature preregistered
-comparison, and a max-statistic permutation correction where exchangeability
-holds; assess held-out Brier/log-score improvement using fresh episode IDs.
-Primary outcomes: null false-candidate rate for the selected feature and
-held-out predictive-score improvement. Safety outcomes: false causal
-interpretation, repeated-holdout reuse, and sensitivity to episode dependence.
-Separate pilot and confirmation seeds; set numerical acceptance criteria from
-pilot variance before confirmation. No evidence from synthetic data would
-establish that a state feature causes an outcome in MARROW's real environments.
+**Bounded evaluation hypothesis:** on independent synthetic binary episodes,
+an offline max-statistic permutation test will limit family-wise false
+rejections across eight searched features while retaining useful power for a
+predeclared predictive feature. This tests an evaluation adapter, not a new
+inference method or a production behavior change.
+
+**Predeclared protocol:** generate 50 training episodes with eight independent
+Bernoulli(0.5) features. The null outcome is independent Bernoulli(0.5); the
+signal outcome is Bernoulli(0.75) when feature 0 is 1 and Bernoulli(0.25)
+otherwise. Compare the current maximum plug-in MI ranking, a predeclared
+feature-0 permutation test, and SciPy's `permutation_test` with the maximum
+MI over all eight features as its statistic (`permutation_type="pairings"`,
+999 resamples, alpha 0.05). Use fresh, independently generated 1,000-row
+holdouts for paired Brier comparisons against the training-prevalence
+baseline. Pilot seeds are 0–199; confirmation uses 1,000 disjoint seeds
+starting at 1,000,000. Do not tune methods or seeds after confirmation starts.
+
+Primary outcomes are global-null family-wise rejection rate and signal power.
+After the 200-seed pilot, freeze the null-rate allowance as
+`0.05 + 2*sqrt(pilot_rate*(1-pilot_rate)/200)` and the minimum power as
+`pilot_power - 2*sqrt(pilot_power*(1-pilot_power)/200)`. For paired held-out
+Brier improvement, freeze `delta = 2*SD(pilot_differences)/sqrt(200)`.
+Report confirmatory 95% intervals and the predeclared thresholds. The
+secondary Brier gate passes only if its interval is wholly above `delta`.
+Safety outcomes are false causal interpretation (must remain zero) and
+selection under the independent null. Row-level permutations are invalid for
+clustered/dependent episodes; this experiment makes no such inference and
+leaves dependence as an adverse open condition.
+
+**Pilot results and frozen confirmatory thresholds (not confirmatory evidence):**
+the 200 predeclared seeds yielded max-statistic rejection in 1/200 null trials
+(0.005) and 142/200 signal trials (0.71); the predeclared-feature test rejected
+in 6/200 null trials (0.03) and 179/200 signal trials (0.895). Mean held-out
+Brier improvement from the unconditionally selected feature was -0.01446 in
+the null condition and +0.05991 in the signal condition. Gating that predictor
+on the max-statistic test yielded -0.0000062 and +0.04462, respectively.
+The low pilot null rejection rate is not interpreted as proof of validity or
+as evidence of a defect; the confirmatory run uses the frozen method and
+thresholds without tuning:
+
+```text
+null_rate_limit = 0.059974968671630005
+signal_power_floor = 0.6458283551714622
+brier_improvement_delta = 0.004138724744779984
+```
+
+These values were emitted by the pilot threshold rule above and recorded
+before confirmation. A favorable result applies only to this synthetic
+independent-IID setup; it cannot establish validity for dependent or real
+histories, causal interpretation, or a production ranking change.
+
+SciPy and NumPy are isolated in `requirements-statistics.txt` for this
+offline study only; neither becomes a MARROW runtime dependency. Even a
+positive synthetic result would not justify changing production ranking or
+establish that a state feature causes an outcome. Such a change still requires
+representative, independently adjudicated task data and a new research gate.
 
 ### Decision theory: align UCB counts with observed rewards
 

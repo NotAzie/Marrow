@@ -6,7 +6,117 @@ import unittest
 from marrow.tests import support
 
 HAS_PYPDF = importlib.util.find_spec("pypdf") is not None
+HAS_STATISTICS = (
+    importlib.util.find_spec("numpy") is not None
+    and importlib.util.find_spec("scipy") is not None
+)
 
+
+@unittest.skipUnless(HAS_STATISTICS, "install requirements-statistics.txt for this study")
+class TestInformationGainSelectionStudy(unittest.TestCase):
+    def test_exact_four_observation_null_has_no_max_statistic_evidence(self):
+        from itertools import combinations
+        import numpy as np
+        from marrow.research.information_gain_selection_study import (
+            _max_mutual_information,
+            _permutation_pvalue,
+        )
+
+        partitions = [
+            frozenset(group)
+            for group in combinations(range(4), 2)
+            if 0 in group
+        ]
+        features = np.array([
+            [int(index in group) for group in partitions]
+            for index in range(4)
+        ])
+        for positive_indices in combinations(range(4), 2):
+            labels = np.array([
+                int(index in positive_indices) for index in range(4)
+            ])
+            with self.subTest(positive_indices=positive_indices):
+                self.assertAlmostEqual(
+                    float(_max_mutual_information(features, labels)),
+                    1.0,
+                )
+                self.assertEqual(
+                    _permutation_pvalue(
+                        features,
+                        labels,
+                        seed=positive_indices[0],
+                        n_resamples=np.inf,
+                    ),
+                    1.0,
+                )
+
+    def test_monte_carlo_permutation_results_are_seed_reproducible(self):
+        import numpy as np
+        from marrow.research.information_gain_selection_study import (
+            _permutation_pvalue,
+        )
+
+        features = np.random.default_rng(42).integers(
+            0, 2, size=(50, 8), dtype=np.int8,
+        )
+        labels = np.random.default_rng(43).integers(0, 2, size=50, dtype=np.int8)
+
+        first = _permutation_pvalue(features, labels, seed=44, n_resamples=99)
+        second = _permutation_pvalue(features, labels, seed=44, n_resamples=99)
+
+        self.assertEqual(first, second)
+        self.assertGreaterEqual(first, 0.0)
+        self.assertLessEqual(first, 1.0)
+
+    def test_vectorized_statistic_matches_scalar_permutation_scores(self):
+        from itertools import permutations
+        import numpy as np
+        from marrow.research.information_gain_selection_study import (
+            _max_mutual_information,
+        )
+
+        features = np.array([
+            [0, 0, 1], [1, 0, 0], [1, 1, 0],
+            [0, 1, 1], [1, 0, 1], [0, 1, 0],
+        ])
+        label_permutations = np.array(list(permutations([0, 0, 0, 1, 1, 1])))
+        batch_scores = _max_mutual_information(
+            features,
+            label_permutations,
+            axis=-1,
+        )
+        scalar_scores = np.array([
+            _max_mutual_information(features, labels)
+            for labels in label_permutations
+        ])
+
+        np.testing.assert_allclose(batch_scores, scalar_scores)
+
+    def test_confirmatory_study_requires_frozen_pilot_thresholds(self):
+        from marrow.research.information_gain_selection_study import (
+            run_confirmatory,
+        )
+
+        for thresholds in (None, {}, {"null_rate_limit": True}):
+            with self.subTest(thresholds=thresholds):
+                with self.assertRaisesRegex(ValueError, "frozen pilot thresholds"):
+                    run_confirmatory(thresholds)
+
+        complete_thresholds = {
+            "null_rate_limit": 0.1,
+            "signal_power_floor": 0.5,
+            "brier_improvement_delta": 0.01,
+        }
+        for key, invalid in (
+            ("null_rate_limit", True),
+            ("signal_power_floor", 10**1000),
+            ("brier_improvement_delta", 1.1),
+        ):
+            with self.subTest(key=key, invalid=repr(invalid)):
+                thresholds = dict(complete_thresholds)
+                thresholds[key] = invalid
+                with self.assertRaisesRegex(ValueError, key):
+                    run_confirmatory(thresholds)
 
 class TestCalibrationStudy(unittest.TestCase):
     def test_population_error_is_zero_for_calibrated_forecasts(self):
