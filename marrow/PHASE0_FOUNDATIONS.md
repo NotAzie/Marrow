@@ -656,6 +656,27 @@ before confirmation. A favorable result applies only to this synthetic
 independent-IID setup; it cannot establish validity for dependent or real
 histories, causal interpretation, or a production ranking change.
 
+**Confirmatory result (1,000 disjoint seeds; protocol frozen in `ba3678a`):**
+the max-statistic rejection rate was 46/1,000 (0.046; 95% Wilson CI
+[0.03466, 0.06081]) under the null and 745/1,000 (0.745; [0.71708, 0.77104])
+under signal. The predeclared-feature comparison rejected in 25/1,000 null
+trials (0.025; [0.01699, 0.03665]) and 893/1,000 signal trials (0.893;
+[0.87232, 0.91068]). Mean held-out Brier improvement from unconditional
+feature selection was -0.01480 under the null (95% normal CI
+[-0.01542, -0.01417]) and +0.05706 under signal ([0.05579, 0.05833]).
+Permutation-gated improvement was -0.00121 under the null ([-0.00167,
+-0.00075]) and +0.04568 under signal ([0.04386, 0.04751]).
+
+The frozen null gate **did not pass**: the Wilson upper bound 0.06081
+exceeded its 0.05997 limit by 0.00084. The power and signal Brier gates passed
+(lower bounds 0.71708 > 0.64583 and 0.04386 > 0.00414). The null point
+estimate is close to nominal alpha and its interval includes 0.05, but failure
+to clear the stricter predeclared gate is not converted into a pass. These
+results are inconclusive for that gate and do not justify changing MARROW's
+in-sample descriptive ranking. Any further calibration study requires a new
+predeclared protocol; this result remains synthetic and does not address
+dependence, real histories, distribution shift, or causality.
+
 SciPy and NumPy are isolated in `requirements-statistics.txt` for this
 offline study only; neither becomes a MARROW runtime dependency. Even a
 positive synthetic result would not justify changing production ranking or
