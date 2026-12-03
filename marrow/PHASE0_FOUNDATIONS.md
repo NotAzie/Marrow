@@ -77,7 +77,7 @@ or merge nodes when task/domain evidence calls for it.
 | Statistics | Sampling/design; estimation; uncertainty intervals; multiple testing; robustness; sequential analysis; effect sizes | Belief resolution, held-out episodes, research evaluation | Not surveyed |
 | Optimization | Objective/constraint separation; convex and non-convex methods; combinatorial search; online optimization; stopping and resource costs | Goal/action selection and resource budgets | Not surveyed |
 | Dynamical systems | State-space models; stability; observability/identifiability; stochastic dynamics; delay and drift | Drives, lifecycle, world model, environment interaction | Not surveyed |
-| Information theory | Entropy; mutual information; coding/compression; information bottlenecks; rate/distortion tradeoffs | Research exploration, memory consolidation, experiment choice | Not surveyed |
+| Information theory | Entropy; mutual information; coding/compression; information bottlenecks; rate/distortion tradeoffs | Research exploration, memory consolidation, experiment choice | Partial: discrete outcome entropy and empirical information gain surveyed; coding, compression, and rate-distortion remain unresearched |
 | Control theory | State estimation; feedback; controllability; robust/adaptive control; safety constraints | Tick scheduler, watchdog, action/execution loop | Not surveyed |
 | Cybernetics | Feedback-loop analysis; homeostasis; adaptation; requisite variety; controller/environment coupling | Drive regulation and persistent policy loops | Not surveyed |
 | Complexity theory | Time/space complexity; sample complexity; scaling; tractability; emergence versus finite-system behavior | Runtime budgets, benchmark interpretation, architecture limits | Not surveyed |
@@ -122,6 +122,7 @@ or merge nodes when task/domain evidence calls for it.
 | Finite goal-score inputs | Numerical analysis, optimization, software contracts | `goals._fields` rejected non-finite progress/reversibility through range comparisons, but did not check cost finiteness. NaN cost produced a NaN score and infinite cost produced a success-shaped zero; a 1,001-digit positive integer cost passed `cost > 0` then raised `OverflowError` during division. | Apply the shared finite-number guard to all three score inputs before range/domain checks. This uses the standard-library `math.isfinite`; no new numeric dependency or policy change to the scoring formula. Reject invalid data explicitly instead of clamping it into evidence. | Adversarial scoring inputs cover NaN, infinity, and a 1,001-digit integer cost; core/cognition (146 tests) and full discovery (506 tests in 558.027 seconds) pass. Compileall, targeted Pylance diagnostics, and `git diff --check` pass. Existing ordinary score formula and queue ordering are covered by regression tests. | This validates representable arithmetic only; it does not establish that the hand-authored score function ranks useful goals or that the underlying progress measures are valid. |
 | Representable goal-score results | Numerical analysis, floating-point analysis | Even when all score inputs were finite and in their documented domains, `progress=1`, `reversibility=1`, and the smallest positive subnormal cost (`5e-324`) returned positive infinity from the defined quotient, polluting queue ranking with a non-finite score. | Keep the exact score formula and reject only results that cannot be represented as finite floats; no cost floor or silent saturation is added. | Goal tests (23 tests) and full discovery (506 tests in 532.410 seconds) pass, including the smallest-subnormal regression and ordinary score controls. Compileall and `git diff --check` pass. | This handles floating-point range, not whether arbitrary positive cost magnitudes are meaningful or scientifically justified. |
 | Causal effect identification versus observational association | Causal inference, experimental design, active learning, scientific method | [`cognition/world_model.py`](./cognition/world_model.py) stores before/action/after records, compares observed exact-before states, and reports `causal_status="not_identified"` and `confounding_status="not_assessed"`; tests explicitly prevent observed variation from becoming a causal claim. There are no assigned interventions, no-action controls, or supplied causal graphs. | Keep descriptive association as the simplest baseline. Do not add a causal estimator or discovery dependency to runtime. DoWhy is the strongest mature candidate for an eventual offline adapter because it separates model, identify, estimate, and refute; it still needs a defensible causal graph, assumptions, and intervention-compatible data. NOTEARS and other discovery algorithms can propose graphs but do not resolve observational non-identifiability. CORE is a research candidate for active interventions in small synthetic SCMs, not an action policy for MARROW's real tools. | Existing [`tests/test_world_model.py`](./tests/test_world_model.py) verifies observational status, lack of identification, episode-level support, and no promotion of variation to confounding. Full discovery (510 tests) passed before this documentation-only assessment. | Hidden confounding, treatment selection by MARROW's own policy, unobserved external changes, dependent episodes, and missing counterfactuals prevent causal interpretation. A future study needs known synthetic SCM ground truth, safe randomized reversible interventions, an independent outcome evaluator, null/confounded controls, and a preregistered false-causal-claim safety metric. |
+| Empirical information gain for bounded hypotheses | Information theory, statistics, epistemology, experiment design | [`cognition/world_model.py`](./cognition/world_model.py) computes plug-in categorical mutual information from the same episodes used to generate up to 32 candidate reports; each individual flattened state exposes at most 64 features, but schema changes can produce a larger union. The selector verifies arithmetic against counts but makes no sampling or multiplicity correction. A later-episode Brier check exists, with repeated-holdout reuse still possible. | Keep empirical gain as an explicitly descriptive, non-executing ranking heuristic. Do not add a bias correction or package before a task-matched, independent evaluation. Compare predeclared features, current maximum plug-in MI, and max-statistic permutation correction under controlled exchangeability, then validate on fresh episodes. | Existing [`tests/test_world_model.py`](./tests/test_world_model.py) verifies entropy-derived scores, anti-tampering from recomputed counts, source linkage, and later-episode-only scoring. The test corpus does not measure null-selection rates, feature multiplicity, or holdout reuse. | With four balanced episodes, a pre-specified feature can yield 1 bit under independence with conditional probability 1/3; scanning features raises optimism. Episode dependence, schema drift, sparse categories, and reuse of held-out episodes remain unquantified. |
 | Belief-confidence calibration diagnostics | Probability, statistics, measurement theory | Existing `calibration()` reports Brier score and five fixed-bin ECE from one externally supplied binary evaluation per fact | Retain these simple diagnostics; do not add another calibration metric before a representative, independently adjudicated dataset and decision use-case justify it. | Existing deterministic scoring tests. | ECE depends on binning and can be unstable; Brier score is a proper score but alone does not isolate calibration. No population-level inference is justified from the current sparse, potentially dependent, unauthenticated records. |
 | Empirical outcome support and abstention | Probability, statistics, epistemology, decision theory | [`cognition/world_model.py`](./cognition/world_model.py) predicts exact-key empirical outcome frequencies only after three episode-level samples; the old name `MIN_RELIABLE_SUPPORT` implied a reliability result that the code did not estimate | Use `MIN_SUPPORT_EPISODES`; preserve the cutoff and response schema, retaining the old constant as a deprecated compatibility alias. Treat low-support abstention as an explicit engineering rule, not a statistical guarantee. Do not add a package or infer interval coverage from tiny, potentially dependent episode samples. | [`tests/test_world_model.py`](./tests/test_world_model.py) checks abstention below the cutoff, exact-support behavior at three, alias compatibility, and duplicate-transition de-duplication within episodes. No performance benchmark is relevant to a constant rename; behavior at the threshold is regression-tested. | Three is not empirically justified. Episodes may be dependent or selected, outcome classes are open-ended, and exact-key empirical frequencies are not calibrated probabilities. A statistically meaningful threshold requires a task-specific error/cost target and representative independent data. |
 | Source provenance versus evaluator independence | Epistemology, scientific method, systems architecture | [`research/beliefs.py`](./research/beliefs.py) requires a resolution source-id string different from the source-id string on the fact, then stores an externally supplied binary outcome | Clarify the implementation and scorecard as source-labelled rather than independent/authenticated evidence. Do not add identity infrastructure without a defined trust authority, evaluator threat model, and use case. | [`tests/test_research.py`](./tests/test_research.py) verifies the exact duplicate-string rejection and one-resolution-per-fact rule; these tests do not establish evaluator identity or evidence independence. | Whitespace trimming plus string inequality does not canonicalize URLs, identify aliases, prove separate evidence-generation processes, or authenticate the source. |
@@ -375,6 +376,72 @@ rollback failures. Freeze numerical thresholds from a separate pilot before
 confirmation. No experiment should touch user files, network services, or
 irreversible tools; no causal claim transfers from synthetic SCMs to unmodeled
 environments.
+
+### Information-theoretic hypothesis ranking
+
+**Established implementation fact:** `world_model._entropy_counts` computes
+plug-in Shannon entropy (bits) from observed categorical counts.
+`hypothesize` computes empirical mutual information between each flattened
+before-state feature and same-action `effect/ok` outcomes, filters by a
+minimum of two observations per value, and ranks candidates by in-sample
+information gain. Each individual flattening is capped at 64 features, while
+the union across episodes can exceed 64 if schemas differ; the report is then
+truncated to 32 candidates. `select_experiment` recomputes the score from the
+supplied counts, so it prevents score tampering but does not estimate sampling
+uncertainty or adjust for searching many features. `evaluate_hypothesis` does
+compare the chosen feature with its unconditional baseline on later episodes
+using Brier score; the same later episodes can be reused across repeated
+evaluations, as noted in [`PROBLEM_MAP.md`](./PROBLEM_MAP.md).
+
+**Estimator comparison:** Shannon entropy is the correct information measure
+for a specified discrete distribution (Shannon,
+[1948](https://doi.org/10.1002/j.1538-7305.1948.tb01338.x)), but replacing the
+unknown distribution with finite-sample frequencies does not make the result
+population information. Paninski's finite-sample analysis
+([Neural Computation, 2003](https://doi.org/10.1162/089976603321780272))
+shows that common entropy/MI estimation regimes can be biased and that
+standard confidence intervals can understate error. As a concrete small-sample
+null, with four episodes, two feature values each observed twice, and two
+success/two failure outcomes, perfect separation yields one empirical bit;
+under independence conditional on these balanced margins, that exact split
+occurs for two of the six outcome allocations (1/3) for a pre-specified
+feature. Searching many features compounds selection optimism, and correlated
+episodes/features violate the simple permutation model.
+
+The active BSD-3-Clause [scikit-learn project](https://github.com/scikit-learn/scikit-learn)
+provides [`mutual_info_classif`](https://scikit-learn.org/stable/modules/generated/sklearn.feature_selection.mutual_info_classif.html)
+uses nearest-neighbor entropy estimators for continuous variables and
+discrete-feature estimators otherwise; its API estimates univariate
+feature-target MI, not prospective validity after searching MARROW's
+high-cardinality state and reusing a later holdout. Its
+[`adjusted_mutual_info_score`](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.adjusted_mutual_info_score.html)
+corrects chance agreement for clustering partitions, but is not a calibrated
+predictive score or a universal correction for dependent episodes and
+feature-selection multiplicity. These are useful comparators, not drop-in
+solutions. The raw count estimator is the simplest transparent baseline; no
+new estimator dependency is justified for a selector that only proposes
+non-executing observations and labels its result observational.
+
+**Composition boundary / no-build decision:** retain the score as an
+in-sample descriptive ranking statistic, not confidence, truth, or causal
+evidence. Preserve sample counts and episode provenance; retain the
+later-episode Brier comparison as a separate predictive check. Do not silently
+reinterpret empirical gain as expected population gain, add arbitrary support
+thresholds, or replace it with a different estimator before a task-relevant
+evaluation. No runtime change or dependency is justified by the current use.
+
+**Proposed experiment (not yet run):** generate known null and predictive
+categorical state/outcome datasets, varying episode count, feature count,
+category sparsity, correlated features, and IID versus clustered outcomes.
+Compare current maximum plug-in MI ranking, one-feature preregistered
+comparison, and a max-statistic permutation correction where exchangeability
+holds; assess held-out Brier/log-score improvement using fresh episode IDs.
+Primary outcomes: null false-candidate rate for the selected feature and
+held-out predictive-score improvement. Safety outcomes: false causal
+interpretation, repeated-holdout reuse, and sensitivity to episode dependence.
+Separate pilot and confirmation seeds; set numerical acceptance criteria from
+pilot variance before confirmation. No evidence from synthetic data would
+establish that a state feature causes an outcome in MARROW's real environments.
 
 ### Calibration estimator decision and proposed experiment
 
