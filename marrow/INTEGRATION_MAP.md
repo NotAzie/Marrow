@@ -283,10 +283,12 @@ seeded drive vector and derived affect/action bias; values are hand-authored.
 homeostatic variables, and curiosity/competence as candidate intrinsic rewards.
 Keep drive levels as state and apply adaptive value weights only during
 conflict arbitration; do not let preferences rewrite the measured need state.
-Each reward component must expose units, evidence, and gaming tests. Do not
-claim values emerge merely because reward weights change. Novel contribution
-would be empirical coupling of persistent drive dynamics to verified learning
-and safety constraints.
+The current drive-state safety floor and conflict ranking are not action-level
+constraints or a risk model; retain concrete restrictions in path-specific
+planner/executor checks. Each reward component must expose units, evidence,
+and gaming tests. Do not claim values emerge merely because reward weights
+change. Novel contribution would be empirical coupling of persistent drive
+dynamics to verified learning and independently evaluated safety constraints.
 
 ## P9 — long-horizon planning
 

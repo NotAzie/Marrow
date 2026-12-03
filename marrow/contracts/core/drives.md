@@ -16,6 +16,13 @@
 
 **Model:** `decay` multiplies each level by `exp(-0.1 * dt)` and clamps. `satisfy` subtracts `amount` from the named drive — a met need lowers the level — and clamps. The affect vocabulary is closed: `content`, `curious`, `anxious`, `frustrated`, `bored`, chosen by mean level and spread (mean >= 0.75 -> `frustrated`; spread >= 0.5 -> `anxious`; mean >= 0.5 -> `curious`; mean >= 0.25 -> `content`; else `bored`). `demote_stalled` has no tick parameter, so the newest `last_progress` in the batch stands in for the current tick.
 
+`resolve_conflict` returns a soft ranking of drive deficits using bounded
+weights and a safety-priority adjustment. Its reported `safety_floor` is not
+an action-level constraint: the ranking does not veto an action or certify
+that an action is safe. Concrete action restrictions must remain in their
+path-specific planner/executor checks; those checks are not a general risk or
+utility model.
+
 **Failure modes:** unknown `drive` key (KeyError); non-finite/out-of-range drive values, non-finite or negative `dt`/`amount`, invalid `n`, or a goal without a nonnegative integer `last_progress` (ValueError); `amount` pushing a level past [0.0, 1.0] is clamped, never wrapped; `affect` on an empty or malformed vec (ValueError).
 
 **Invariant:** `affect` is a pure function of `vec`, no I/O, no randomness. Called twice on equal input in the same process it returns the same string, reads no clock, no files, no globals, no environment.

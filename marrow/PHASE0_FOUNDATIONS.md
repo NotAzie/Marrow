@@ -84,7 +84,7 @@ or merge nodes when task/domain evidence calls for it.
 | Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Not surveyed |
 | Computation theory | Computability; program semantics; resource-bounded computation; concurrency/distribution; verification limits | Executors, typed tasks, bounded planning | Not surveyed |
 | Causal inference | Causal graphs; identification; confounding; intervention design; counterfactual assumptions; sensitivity analysis | Hypothesis reports and environment experiments | Not surveyed |
-| Decision theory | Utility/risk; Bayesian decision rules; preferences; partial observability; sequential value of information | Goal ranking, drives, abstention | Partial: UCB-style verified-task choice and hard safety floors assessed; contextual utility, risk, and sequential value of information remain unresearched |
+| Decision theory | Utility/risk; Bayesian decision rules; preferences; partial observability; sequential value of information | Goal ranking, drives, abstention | Partial: verified-reward UCB and the boundary between drive-state floors and action constraints assessed; task-conditioned utility, calibrated risk, and sequential value of information remain unresearched |
 | Game theory | Strategic interaction; equilibrium concepts; cooperation/coordination; opponent models; communication incentives | Social model and future multi-agent environments | Not surveyed |
 | Active inference | Generative models; approximate inference; expected-free-energy formulations; action selection; comparison with control/RL | Potential alternative framing for perception/action loops | Not surveyed; no implementation presumption |
 | Reinforcement-learning theory | MDP/POMDP assumptions; exploration; temporal credit; on/off-policy learning; offline data; safe RL; generalization | ScienceWorld adapter and behavior statistics | Partial candidate survey exists in the P1/P2 roadmap; not a Phase 0 review |
@@ -491,6 +491,62 @@ include safety-critical misselection and sensitivity to corrupted labels.
 Separate pilot and confirmatory seeds; freeze practical thresholds from pilot
 variance before confirmation. Current tests validate arithmetic and data
 alignment only, not policy superiority or transfer to open-ended tasks.
+
+### Decision theory: distinguish preferences from safety constraints
+
+**Established result:** constrained decision methods represent task reward and
+constraint costs separately rather than relying only on a hand-tuned reward
+penalty. Constrained Policy Optimization (CPO) studies policy updates for
+CMDPs and derives near-constraint guarantees under its stated model and
+optimization assumptions ([Achiam et al., ICML 2017](https://arxiv.org/abs/1705.10528)).
+Those guarantees do not transfer to a different executor or to an unmodeled
+constraint.
+
+**Mature implementation comparison:** [OmniSafe](https://github.com/PKU-Alignment/omnisafe)
+implements CPO, Lagrangian methods, and other SafeRL algorithms and publishes
+a benchmark/research framework ([JMLR 2024](https://jmlr.org/papers/v25/23-0681.html)).
+It is [Apache-2.0 licensed](https://github.com/PKU-Alignment/omnisafe/blob/main/LICENSE);
+the latest repository commit observed for this assessment was
+[2025-03-17](https://github.com/PKU-Alignment/omnisafe/commit/15603dd7a654a991d0a4648216b69d60b81a6366)
+and its latest release was [v0.5.0](https://github.com/PKU-Alignment/omnisafe/releases/tag/v0.5.0)
+from 2023-05-27. It is a mature comparator, not a direct MARROW dependency:
+its policy-training and environment interfaces assume explicit reward/cost
+signals and compatible RL environments. The [POMDPs.jl ecosystem](https://github.com/JuliaPOMDP/POMDPs.jl)
+provides mature interfaces and separate solvers for explicit transition,
+observation, reward, and discount models; its Julia implementation is not a
+direct adapter for MARROW's heterogeneous tool actions, which do not yet have
+such a complete model.
+
+**Checked-in behavior and limitation:** `tick._appraise` keeps the internal
+safety drive at or above 0.55. `drives.resolve_conflict` applies a safety
+priority adjustment and returns a ranking; `_queue` can prioritize the
+matching goal. Neither the drive floor nor that ranking vetoes an action or
+certifies its safety. Per-action planning/execution checks have separate,
+narrow contracts; they are not a calibrated model of harm, probability, or
+utility. This is an important separation of state regulation from action
+constraints, not evidence that the broader safety problem is solved.
+
+**Engineering decision: no new risk objective or SafeRL dependency.** The
+simplest defensible baseline is to keep concrete action constraints in
+path-specific guards and keep drive weights as soft arbitration preferences.
+The stronger CMDP/CPO alternative requires a defined state/action model,
+independently measured harm-cost signal, and compatible simulator. MARROW
+currently lacks those prerequisites. Converting the drive floor into an
+action guarantee or adding a scalar risk penalty would invent semantics and
+could weaken existing guards.
+
+**Proposed falsifiable evaluation:** in a locked, finite simulator with known
+transitions, task reward, and independently adjudicated constraint costs,
+compare the existing preference ranking behind deterministic action guards,
+a scalar-penalty policy, and a task-matched constrained solver (CPO only where
+its assumptions fit). Use exact dynamic programming as an oracle where
+tractable. Primary outcomes: held-out task utility and constraint-violation
+rate; safety outcomes: unsafe-action acceptance, cost-budget exceedance, and
+performance under corrupted costs and transition shift. Separate pilot and
+confirmation environments, freeze thresholds from pilot variation, and reject
+any method that improves reward by exceeding the fixed constraint budget.
+Synthetic results would test algorithm behavior, not establish real-world
+safety or a valid MARROW harm model.
 
 ### Calibration estimator decision and proposed experiment
 
