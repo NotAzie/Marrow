@@ -79,7 +79,7 @@ or merge nodes when task/domain evidence calls for it.
 | Dynamical systems | State-space models; stability; observability/identifiability; stochastic dynamics; delay and drift | Drives, lifecycle, world model, environment interaction | Partial: exact scalar curiosity-homeostasis dynamics implemented and partition-invariance tested; broad stability, stochastic, and identification work remains unsurveyed |
 | Information theory | Entropy; mutual information; coding/compression; information bottlenecks; rate/distortion tradeoffs | Research exploration, memory consolidation, experiment choice | Partial: discrete outcome entropy and empirical information gain surveyed; coding, compression, and rate-distortion remain unresearched |
 | Control theory | State estimation; feedback; controllability; robust/adaptive control; safety constraints | Tick scheduler, watchdog, action/execution loop | Partial: one scalar first-order setpoint update assessed and tested; system-level feedback stability and safety constraints remain unsurveyed |
-| Cybernetics | Feedback-loop analysis; homeostasis; adaptation; requisite variety; controller/environment coupling | Drive regulation and persistent policy loops | Not surveyed |
+| Cybernetics | Feedback-loop analysis; homeostasis; adaptation; requisite variety; controller/environment coupling | Drive regulation and persistent policy loops | Partial: compared the implemented curiosity setpoint loop with homeostatic reinforcement learning; requisite variety, robustness, and controller/environment coupling remain unresearched |
 | Complexity theory | Time/space complexity; sample complexity; scaling; tractability; emergence versus finite-system behavior | Runtime budgets, benchmark interpretation, architecture limits | Not surveyed |
 | Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Partial: protected write-ahead transition checkpoints and startup compensation implemented and tested; filesystem power-loss durability assessed as a cross-store gap; concurrent writers and full multi-root atomicity remain open |
 | Computation theory | Computability; program semantics; resource-bounded computation; concurrency/distribution; verification limits | Executors, typed tasks, bounded planning | Not surveyed |
@@ -741,6 +741,50 @@ curiosity homeostasis to match the declared constant-target dynamics; at the
 default one-second step, the resulting difference from the previous
 rectangular-input approximation is small. This tests numerical/control
 consistency, not whether the chosen target or drive improves task outcomes.
+
+### Cybernetics and homeostatic reinforcement learning: boundary, not equivalence
+
+**Capability and checked-in evidence:** MARROW has an explicit but narrow
+feedback path: independently measured task-success progress changes a
+first-order curiosity target; drive levels and bounded learned weights enter
+heuristic goal arbitration; a work cycle incurs a fixed energy cost; verified
+action outcomes update per-skill records and bounded adaptive weights. The
+curiosity update is time-consistent under a constant progress signal, but this
+does not make the complete organism a stable or adaptive controller.
+
+**Established comparator:** Keramati and Gutkin's 2014 paper,
+["Homeostatic reinforcement learning for integrating reward collection and
+physiological stability"](https://doi.org/10.7554/eLife.04811), presents a
+normative model combining internal physiological state with associative
+reinforcement learning. It relates primary reward seeking to physiological
+stability, and derives effects of state-dependent reward and discounting on
+behavior. This is materially richer than a scalar drive target: it requires
+defined physiological variables, desired setpoints, action consequences, and
+learned associations. The source and abstract establish a theoretical model;
+they do not establish that its assumptions transfer to MARROW's software-task
+domain.
+
+**Comparison and integration decision:** MARROW's levels are hand-authored
+bounded software state, not measured physiology. Its curiosity target depends
+on aggregate verified success-rate change; action arbitration ranks deficits
+and does not infer a transition model or optimize a long-horizon physiological
+objective. The paper is therefore a conceptual comparator, not a drop-in
+implementation. General RL libraries would supply algorithms, not MARROW's
+missing environment state, evaluator, reward semantics, or safety guarantees.
+No new dependency or controller is justified without a consequential,
+repeatable environment and independent task outcomes. Preserve the existing
+bounded loop and report it as heuristic drive regulation, not homeostatic RL.
+
+**Open experiment:** if an environment exposes versioned internal state and
+verified task outcomes, compare the present fixed heuristic against a
+state-conditioned reward/controller baseline on held-out tasks and deliberate
+state perturbations. Predeclare task success and constraint violations as
+primary/safety outcomes; measure recovery, drive bounds, and action cost.
+Include a fixed-policy control, perturbation-free control, and ablations for
+state conditioning and outcome learning. Set numeric thresholds from pilot
+variance before confirmatory runs. Without such an environment, these
+behavioral and stability claims remain unknown; unit tests of the scalar
+equation are not a substitute.
 
 ### Calibration estimator decision and proposed experiment
 
