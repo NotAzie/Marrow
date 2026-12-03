@@ -7,6 +7,9 @@ below is limited to checked-in behavior recorded in
 [`PROBLEM_MAP.md`](./PROBLEM_MAP.md) and the capability scorecard.
 “MARROW contribution” means a testable integration hypothesis, not a novelty
 claim already established by publication or evaluation.
+The broader, open-ended Phase 0 foundations program is tracked separately in
+[`PHASE0_FOUNDATIONS.md`](./PHASE0_FOUNDATIONS.md); the P0–P15 map remains its
+initial MARROW capability baseline, not a complete discipline taxonomy.
 
 ## Using this roadmap
 
@@ -536,6 +539,291 @@ terminated; candidate action count 100 with `done=no` is a truncation):
 | 20261208 | 27 | 0 / 100 / no | 0 / 100 / no |
 | 20261208 | 28 | 0 / 100 / no | -100 / 46 / yes |
 | 20261208 | 29 | 0 / 100 / no | -100 / 13 / yes |
+
+**Next-stage research card — grounded policy boundary (2026-12-02; no new
+task episodes accessed).**
+
+1. **Capability and current understanding.** The measurable gap is whether a
+   MARROW-owned decision mechanism can select a currently legal ScienceWorld
+   action from task goal and current observation, then improve on unseen
+   variations using verified outcomes. Checked-in `cognition/goals.py`
+   chooses from MARROW's workspace-operation vocabulary; the ScienceWorld
+   adapter accepts a command from its caller and records
+   `action_source="external_caller"`. The freeze nearest-neighbor baseline is
+   not MARROW-owned and failed its completion gate. Thus current policy
+   grounding in ScienceWorld is still absent.
+2. **Decomposition and prior work.** ScienceWorld supplies a
+   `reset`/`step`-style environment seam, candidate commands, task variation
+   metadata, and a simulator-owned score (Wang et al., EMNLP 2022,
+   [paper](https://aclanthology.org/2022.emnlp-main.775/);
+   [Apache-2.0 repository](https://github.com/allenai/ScienceWorld)).
+   The paper reports an interactively trained 1.5M-parameter agent outperforming
+   an 11B demonstration-trained model in its studied setting; this is evidence
+   for that experiment, not evidence that a MARROW policy exists. It compares
+   DRRN, KG-A2C, CALM, and demonstration-trained language models; DRRN and a
+   T5 behavior-cloning baseline tie at 0.17 average test score in that paper.
+   The task-specific table reports DRRN 0.20 versus Random-Valid 0.00 for
+   unknown-substance conductivity, and DRRN 0.16 versus Random-Valid 0.02 for
+   grow-fruit ([paper, Table 2](https://arxiv.org/html/2203.07540v2)). These
+   are historical published results, not estimates for this installed
+   simulator build, and the DRRN result is not uniquely state of the art.
+   The
+   [ScienceWorld DRRN reference](https://github.com/cognitiveailab/drrn-scienceworld)
+   is MIT-licensed and implements a task-specific interactive RL baseline, but
+   documents Python 3.8, multi-environment training, GPU use, and 1–2 hours for
+   a 10k-step example. It is a useful reproduction target, not a maintained
+   drop-in cognition component; its latest observed commit is
+   [4ed8909 (2022-10-31)](https://github.com/cognitiveailab/drrn-scienceworld/commit/4ed890969f51d580985c83ca8ac22de4443a8343).
+   The simplest controls remain the official random agent and demonstration
+   retrieval. No newer prompt-driven ScienceWorld LLM-agent baseline was
+   verified in this source pass; that literature question remains open. The
+   reference
+   [requirements](https://github.com/cognitiveailab/drrn-scienceworld/blob/master/requirements.txt)
+   pin PyTorch 1.8.1 and other legacy packages. This host has Python 3.14.10
+   and Java 27, no `python3.8` executable, and no `nvidia-smi` command;
+   CUDA availability is unverified. DRRN cannot be treated as runnable in
+   the current project environment, and those requirements should not be
+   installed into MARROW's venv.
+3. **Coverage and limits.** For the bounded benchmark, environment dynamics,
+   legal-action strings, score, and train/dev/test metadata are externally
+   supplied. MARROW's memory and action-success statistics provide persistent
+   storage, but do not encode contextual action values, long-horizon reward
+   attribution, or language-action semantics. Reuse coverage is therefore
+   high for environment/evaluation plumbing and low for grounded sequential
+   policy learning. The 1.2.3 package installed here is also the latest
+   GitHub release observed (published 2025-07-13), while upstream
+   [`main` README](https://github.com/allenai/ScienceWorld/blob/main/README.md)
+   describes a potentially breaking deterministic-object-order change for
+   1.3.0 and its
+   [2026-08-20 commit](https://github.com/allenai/ScienceWorld/commit/e8216d6044e8e39be9fcb185e3b2dfb602584b52)
+   addresses inconsistent door-opening actions. The
+   [release page](https://github.com/allenai/ScienceWorld/releases) still lists
+   1.2.3; an untagged development branch must not silently replace the pinned
+   evaluator.
+4. **Alternatives and trade-offs.** Do not treat random selection as a
+   competence baseline. Nearest-neighbor imitation is cheap but the frozen
+   `freeze` test shows that score gains can coexist with severe truncation.
+   The task-matched DRRN is stronger prior work, but needs reproducible
+   dependency/runtime setup and task-specific training. Implementing a new
+   policy in MARROW now would duplicate established sequential-learning
+   machinery without specifying how its operation-level bandit maps onto
+   thousands of contextual natural-language commands. No independent
+   evidence justifies that adaptation yet.
+5. **Composition boundary.** Keep ScienceWorld's scorer and environment
+   authoritative. Any future policy adapter must receive only the task
+   description, observation, and current legal-action list; it must return an
+   exact member of that list plus policy/version provenance. It must not
+   receive reward, score, `done`, gold paths outside train, or test-split
+   metadata. The existing episodic bridge must label the action source
+   truthfully; environment outcomes must not be credited to a MARROW policy
+   unless that policy selected the action.
+6. **Experiment candidate and exposure boundary.** The primary candidate is
+   `test-conductivity-of-unknown-substances`: the paper's abstract explicitly
+   uses discovering the conductivity of an unknown material as the grounded
+   reasoning challenge, the
+   [official task catalog](https://github.com/allenai/ScienceWorld/blob/5d569f9e4ff43ab6242a3622f7e25f9bc367ccd1/scienceworld/tasks.json)
+   lists it as task 3-4, and no repository-wide search found prior MARROW use.
+   The paper reports a non-ceiling DRRN result on this task, which makes the
+   published comparator informative. `grow-fruit` is a possible second-domain
+   replication, not part of this primary experiment. The DRRN repository's
+   [historical task table](https://github.com/cognitiveailab/drrn-scienceworld/blob/4ed890969f51d580985c83ca8ac22de4443a8343/README.md#L41-L70)
+   lists 600 conductivity variations and 126 grow-fruit variations; the
+   installed ScienceWorld 1.2.3 API has now confirmed the primary task's 600
+   variations. Its official split is train 0–299, development 300–449, and
+   test 450–599 (300/150/150). This was a metadata-only call to the adapter's
+   `benchmark_metadata`; no episode was reset or stepped, and no observation,
+   legal-action list, gold path, reward, or score was inspected. Canonical
+   split-manifest SHA-256:
+   `f3ff05ecdd8f076c3081e687515881d48cf3caf8b74fc5d3dab7b18225c90185`.
+   This is only a project-level exposure check; it says nothing about exposure
+   in external model pretraining or the original benchmark authors' development
+   process.
+   No observations, legal-action lists, gold paths, or results for either
+   candidate task were inspected for this card. Before any run, pin the
+   released environment or an exact source commit, record runtime/JVM, and
+   choose a policy algorithm. The official split groups variation indices
+   based on each task's variation count, with special handling for small tasks;
+   the existing `benchmark.py` helper's fixed 0–29 split is unsuitable here.
+   If the policy is not yet a specified MARROW mechanism, do not claim a
+   MARROW policy comparison.
+7. **Evaluation and falsification.** Once a specific candidate exists,
+   freeze code and train-only data before development/test access. Compare
+   against paired official random control and train-only nearest-neighbor
+   imitation; reproduce DRRN on the same task/version if its legacy stack can
+   be isolated and its training recipe verified. Use all official test
+   variations, multiple paired seeds, and treat variation—not seed-variation
+   episodes—as the sampling unit. Obtain the exact official split from the
+   pinned API's
+   [variation-splitting implementation](https://github.com/allenai/ScienceWorld/blob/5d569f9e4ff43ab6242a3622f7e25f9bc367ccd1/simulator/src/main/scala/scienceworld/runtime/pythonapi/PythonInterface.scala#L169-L207);
+   do not assume 0–13/14–20/21–29. Predeclare full-score success
+   rate as the primary outcome, mean simulator score and completion as
+   secondary outcomes, and invalid actions, step-limit truncations, and
+   resource failures as safety outcomes. Require no increase in truncation or
+   invalid-action rate versus paired random control. Estimate practical-gain
+   thresholds from development variation-level variance only. Include
+   action-list mismatch, split/version mismatch, outcome-label shuffling,
+   memory/adaptation ablation, and repeated-run determinism checks. Falsify
+   the MARROW-policy hypothesis if it does not improve the preregistered
+   primary outcome over simple controls, if gains depend on non-training
+   information, or if completion and safety regress.
+8. **Decision.** No new policy or dependency is justified by this research
+   card. The next implementation gate is first a reproducibility/compatibility
+   assessment of the current ScienceWorld release versus the untagged upstream
+   fixes, and a feasibility check for reproducing DRRN. Only after selecting
+   an algorithm and pinning an untouched evaluation split should MARROW-specific
+   integration be proposed. No cognitive capability claim follows from the
+   prior heuristic result or a future baseline run.
+
+**DRRN reproducibility feasibility (2026-12-02).** This was a source/runtime
+audit only; no task episodes, models, or dependencies were run or installed.
+The host has Python 3.14.10, Java 27, 12 logical CPUs, and about 16 GB RAM, but
+no Python 3.8 executable, no installed `torch` or `sentencepiece`, and no
+`nvidia-smi` command (GPU presence remains unknown). The reference pins
+PyTorch 1.8.1 and SentencePiece 0.1.91, uses multiple ScienceWorld worker
+processes, and its README's example uses 8 environments. Consequently it is
+not reproducible in MARROW's current venv; do not install these packages into
+the project environment. This is an environment mismatch, not proof that
+DRRN cannot be run in a separate, provisioned legacy container.
+
+The pinned DRRN `evaluate()` source also resets `total_score` inside its
+episode loop, then returns `total_score / nb_episodes`; the returned average
+therefore reflects only the final episode divided by the episode count, rather
+than the mean of all evaluation scores
+([source at pinned commit](https://github.com/cognitiveailab/drrn-scienceworld/blob/4ed890969f51d580985c83ca8ac22de4443a8343/drrn/train-scienceworld.py)).
+The function separately returns the full `scoresOut` list, and the training
+loop prints each entry. The faulty aggregate is used for TensorBoard logging;
+source inspection found no evaluation-based checkpoint selection (checkpoints
+are saved periodically). A reproduction harness should calculate the mean
+from the returned per-episode rows and retain them, rather than describing
+checkpoint selection as affected. The reference evaluates 10 randomly selected
+development variations per call, not the full development split. The patched
+harness now seeds Python, NumPy, PyTorch, replay sampling, and worker streams;
+it selects training variations through seeded Python sampling, evaluates the
+full fixed 300–449 development split once at the final step, and computes the
+correct per-episode mean. The trainer requires launcher `PYTHONHASHSEED` to
+match `--seed`. This seed protocol does not guarantee bitwise identity across
+hardware, runtime versions, or Java-side behavior. Training-budget differences
+from the paper's 100,000 steps per environment thread must be reported. At
+this audit stage, training was deferred pending the train-only reset/step
+smokes and a frozen budget; later entries record those results.
+
+**Isolated-runtime and compatibility follow-up (2026-12-02).** A disposable
+image now combines Python 3.8.20 (`python:3.8-slim` digest
+`sha256:1d52838af602b4b5a831beb13a0e4d073280665ea7be7f69ce2382f29c5a613f`)
+and Java 17.0.21 (Temurin image digest
+`sha256:fd8fcfc0a08450cb9989b780d5c2d4e62d10d94bb7a0624e41d5431dc09fbaf9`).
+The Python 3.8 x86-64 dependency graph is hash-locked in
+`research/drrn/requirements.lock`; it uses CPU-only PyTorch 1.8.1, the
+reference's SentencePiece 0.1.91, and ScienceWorld 1.2.3. A network-disabled
+metadata-only preflight successfully imported the stack, started and shut down
+the simulator, confirmed the task index mapping and 300/150/150 split, and did
+not reset or step an episode. The patched `vec_env` task guard was separately
+imported and exercised with mocked environments; no task reset, model
+execution, training, or development/test outcome access occurred. The
+preflight files and exact build commands are in `research/drrn/README.md`.
+
+The preflight also established that the source is not API-compatible with the
+selected simulator release: the pinned DRRN constructor call passes four
+positional arguments, whereas ScienceWorld 1.2.3 accepts at most three;
+`resetWithVariation` and `shutdown` are absent (the current API exposes
+`load`/`reset` and `close`). A small, version-specific wrapper and source
+patch now adapt construction/lifecycle and require the selected task name to
+match the numeric index. The patch applies to the pinned commit, modified
+files compile, and adapter plus mocked task-guard tests pass. No real
+variation reset, multi-environment operation, training, or score reproduction
+has been validated. This is still only a preflight environment, not yet a
+reproduced DRRN baseline. At the pinned DRRN commit, `requirements.txt`
+pins PyTorch 1.8.1 and SentencePiece 0.1.91 but leaves `scienceworld>=1.0.0`,
+Py4J, and PyYAML unpinned. Its historical Dockerfile uses Python 3.7, installs
+a default JRE, and later replaces the requirements' PyTorch 1.8.1 with CUDA
+11.3 PyTorch 1.10.1; it is not a reproducible CPU recipe to reuse as-is. The
+README's historical task table lists the selected task at index 10, while
+runtime code indexes `ScienceWorldEnv.getTaskNames()`. ScienceWorld 1.2.3
+instead maps index 10 to `grow-fruit` and the selected conductivity task to
+index 28. Any reproduction must resolve and assert the task name before
+starting an episode. Source adaptation, checkpoint, and compute requirements
+remain unresolved. Phase 2 is in progress; the image and lock do not
+constitute a reproduced baseline.
+
+**Seed/evaluation harness update (2026-12-02).** The source patch rejects
+test-set evaluation, validates a checked-in manifest containing all 150
+official development variations against runtime metadata, runs that split
+once at the final training step, and fixes the logged mean. A network-disabled
+rebuild passed the metadata preflight, including the fixed-manifest check;
+twelve adapter/helper tests and four mocked patched-source tests pass. The
+source patch applies to a clean worktree at the pinned DRRN commit, and its
+modified Python files parse. `environment_smoke.py`, `worker_smoke.py`, and
+`agent_smoke.py` passed: two independent simulator instances reset/stepped,
+two `VecEnv` workers reset/stepped/shut down, and a random-initialized DRRN
+selected a legal action using the bundled tokenizer. Only training data was
+touched, and reward/score was neither reported nor used; these are plumbing
+tests, not benchmark results. The source tree is MIT-licensed and contains
+the tokenizer artifacts (hashes recorded in `research/drrn/README.md`) but
+no trained checkpoint. The paper's 100k-step protocol and the repository's
+10k-step example differ; the authorized 10k-per-worker pilot below is
+explicitly exploratory rather than a faithful paper reproduction. At the time
+of this harness update, no model training or development/test episode had run.
+
+**DRRN pilot preregistration (2026-12-02; frozen before training).** The
+primary paper's Appendix C specifies eight environment threads at 100,000
+steps per thread, episodes ending on a terminal state or after 100 steps,
+DRRN embedding/hidden sizes of 128, learning rate `0.0001`, replay capacity
+100,000, and priority fraction `0.50`; reported online RL results average five
+seeds. Its evaluation samples ten test variations during training. These are
+the published target, not the authorized pilot protocol
+([Wang et al., EMNLP 2022](https://aclanthology.org/2022.emnlp-main.775/)).
+
+Source inspection at pinned commit
+`4ed890969f51d580985c83ca8ac22de4443a8343` found a material conflict:
+`DRRN_Agent.observe` calls `memory.push(False, ...)` for every transition, and
+the replay sampler with `priority_fraction=0.50` draws half its requested
+batch from an empty prioritized buffer. Since a principled priority-labeling
+rule is neither implemented nor specified by this checkout, the frozen pilot
+uses the source default `priority_fraction=0.0` and full 64-transition batches
+rather than introducing an unsupported algorithmic change
+([agent source](https://github.com/cognitiveailab/drrn-scienceworld/blob/4ed890969f51d580985c83ca8ac22de4443a8343/drrn/drrn.py#L67-L70),
+[replay source](https://github.com/cognitiveailab/drrn-scienceworld/blob/4ed890969f51d580985c83ca8ac22de4443a8343/drrn/memory.py#L69-L78)).
+
+`research/drrn/pilot_protocol.json` freezes one seed (`20261202`), eight
+workers × 10,000 steps (80,000 total), the 100-step cap, and one greedy
+evaluation over all 150 ordered development variations after training. The
+primary outcome is full-score rate; secondary outputs are mean/per-variation
+score, environment done signals, and episodes reaching the step limit. The
+test split is prohibited. Resource limits are eight CPUs, 5 GiB RAM plus at
+most 2 GiB swap, and a 12-hour wall-time cap. The structured result writer
+rejects incomplete, unordered, non-finite, or out-of-range records and
+validates the simulator's full score range `[-100, 100]`. ScienceWorld 1.2.3
+ends only when `moves > envStepLimit`; the adapter subtracts one from the
+requested limit, and a train-only two-action check confirms the declared cap
+is exact. V1 then hit a Docker OOM at the 5 GiB hard memory limit after 1,107
+seconds (exit 137). The last buffered output entered step 64, but its completion
+is unverified; no checkpoint or development evaluation was produced and the
+test split remained untouched. The attempted partial run is excluded from all
+performance claims.
+`research/drrn/pilot_protocol_v2.json` records a manual restart from
+initialization with the same seed and all scientific settings unchanged; only
+the Docker memory ceiling increases to 7 GiB (9 GiB including swap). It
+explicitly prohibits resuming, automatic retries, replacing the seed, or
+evaluating partial results. V2 reached 131 buffered step-entry markers in
+1,306 seconds, with no checkpoint or evaluation, and was intentionally stopped
+before its fixed timeout after the user authorized a longer budget.
+`research/drrn/pilot_protocol_v3.json` records that user-authorized extension
+of wall time to 36 hours, changing no scientific settings or container
+CPU/memory caps. V3 reached step-entry marker 1,496 after 11,666
+training-runtime seconds with no checkpoint or evaluation, then was stopped
+at the user's request to shorten the pilot. `research/drrn/pilot_protocol_v4.json`
+freezes a user-directed 1,000-step-per-worker run (8,000 total), preserving the
+same seed, code, training settings, and final evaluation over all 150
+development variations. V4 starts from initialization; v1-v3 partial states
+are excluded and the test split remains unopened. The v4 outcome is pending.
+The source patch SHA-256 is
+`2de78c0c5cd0159fde83de886efaa70333e944c7efdda1c98868db3b5bc630df`; the
+development manifest SHA-256 is
+`e936aa886f9996ce08cad95e377253cfa78a9392bfb3053e8f72fb7f125b89dc`.
+Before running, the compatibility image's twelve helper tests, four mocked
+source tests, clean-checkout patch application, source syntax check, and
+trainer import pass. This remains an exploratory single-seed engineering
+study; it cannot establish a reproduction, generalization, or cognition.
 
 **MARROW gap and hypothesis.** The gap is an environment suite whose actions
 change durable state while remaining inspectable, reversible, and meaningful

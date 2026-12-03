@@ -15,6 +15,7 @@ contract is the source of truth and the code is wrong.
 ```
 marrow/
 ├── MANIFEST.md
+├── IMPLEMENTATION_PHASES.md staged P1/P2 ScienceWorld implementation and gates
 ├── STATUS.md            module table, definition-of-done ticks
 ├── BUILD_LOG.md         append-only record of what landed and why
 ├── DECISIONS.md         choices, rejected alternatives, reasons
@@ -23,6 +24,7 @@ marrow/
 ├── PROBLEM_MAP.md       audited P0–P15 gaps, dependencies, and regression risks
 ├── RESEARCH_ROADMAP.md  state-of-the-art survey and MARROW-specific hypotheses for P0–P15
 ├── INTEGRATION_MAP.md  capability decomposition, reusable implementations, composition seams, and coverage estimates for P0–P15
+├── PHASE0_FOUNDATIONS.md open-ended foundations graph, implementation register, and unresolved frontiers
 ├── __init__.py
 ├── config.py            settings
 ├── storage.py           shared durable filesystem writes
@@ -52,7 +54,7 @@ marrow/
 ├── environments/
 │   ├── __init__.py
 │   ├── scienceworld.py   optional adapter and opt-in episodic/world-model bridge
-│   ├── benchmark.py      random-control benchmark and paired comparisons
+│   ├── benchmark.py      task-aware manifests, random controls, paired comparisons
 │   └── scienceworld_pilot.py  exploratory benchmark-only heuristic baseline
 ├── senses/
 │   ├── __init__.py
@@ -83,7 +85,8 @@ marrow/
 │   ├── __init__.py
 │   ├── explore.py       next_question, read, challenge
 │   ├── extract.py        text, claims
-│   └── beliefs.py        assert_, contradict, resolve, calibration
+│   ├── beliefs.py        assert_, contradict, resolve, calibration
+│   └── drrn/             isolated legacy benchmark runtime; not app dependencies
 ├── comms/
 │   ├── __init__.py
 │   └── report.py         digest

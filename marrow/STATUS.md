@@ -2,6 +2,65 @@
 
 ## Research gate
 
+### P1/P2 implementation phase update — 2026-12-02
+
+Phase 1 is complete: `environments/benchmark.py` now exposes a canonical,
+task-aware official manifest with strict split validation and a SHA-256
+fingerprint over task, version, splits, seeds, and step limit. Unit coverage
+checks malformed/overlapping/incomplete metadata, digest sensitivity, and
+argument rejection; the pinned ScienceWorld 1.2.3 metadata-only integration
+check confirms the 300/150/150 split without resetting or stepping an episode.
+The ScienceWorld and structural-conformance suites pass 32 tests, and
+`compileall` plus `git diff --check` pass.
+
+Phase 2 has a digest-pinned Python 3.8.20/Java 17 CPU runtime and a Python 3.8
+hash lock outside MARROW's app dependencies. The network-disabled preflight
+confirms CPU PyTorch 1.8.1, SentencePiece 0.1.91, ScienceWorld 1.2.3, task
+index 28, the 300/150/150 split, and that the checked-in full development
+evaluation manifest matches runtime metadata. The compatibility source patch
+guards task-name/index mapping, seeds Python/NumPy/PyTorch and replay sampling,
+derives worker seeds, enforces a matching `PYTHONHASHSEED`, uses seeded Python
+train-variation selection, rejects test-set evaluation, and evaluates the
+fixed full dev split once at the final step. It corrects the evaluation mean,
+enforces a 100-step evaluation cap, and writes validated per-variation scores
+with predeclared summary metrics. The adapter offsets ScienceWorld 1.2.3's
+`moves > envStepLimit` condition, confirmed by a train-only two-action check.
+Scores are validated in the simulator's `[-100, 100]` range. The patch applies
+to a clean checkout of the pinned source. Twelve adapter/helper tests and four
+mocked source tests pass, and changed source syntax parses.
+
+The preregistered two-instance simulator smoke, two-worker vector smoke, and
+untrained DRRN/tokenizer action smoke all passed on training data only.
+Each performed one action per environment; no reward/score was reported or
+used and no model update/save occurred. The pinned source includes a tokenizer
+whose hashes and MIT source license are recorded in
+`research/drrn/README.md`, but no trained checkpoint. The first 8-worker
+attempt hit Docker's 5 GiB memory hard limit (OOM event, exit 137) after
+1,107 seconds; its last buffered marker was entry into step 64, with no
+checkpoint or evaluation. No development or test episode has been evaluated.
+Protocol v2 records a manual restart from initialization and changes only the
+memory ceiling to 7 GiB (9 GiB including swap). It reached only 131 buffered
+step-entry markers in 1,306 seconds and was stopped at the user's request to
+preserve the target with a longer budget; no checkpoint or evaluation was
+produced. User-authorized protocol v3 changes only the wall-time limit to 36
+hours. It reached buffered step-entry marker 1,496 after 11,666 training
+runtime seconds, then was stopped at the user's request to shorten the pilot;
+no checkpoint or evaluation was produced. User-directed protocol v4 reduces
+training to 1,000 steps per worker (8,000 total), retains the same seed and
+full final 150-variation development evaluation, and starts from initialization.
+All partial states are excluded; v4 training is now active, the final
+development evaluation is pending, and test variations remain unopened. The paper specifies 8 workers ×
+100,000 steps and 5 seeds; the frozen exploratory protocol intentionally uses
+8 workers × 10,000 steps and one seed, so it is not a reproduction. The paper
+reports replay priority fraction 0.50, but the pinned source labels every
+transition non-prioritized, yielding half-sized batches at that setting. The
+pilot records this departure and uses the source default 0.0 without
+inventing a priority-labeling rule. `research/drrn/pilot_protocol.json`
+freezes the seed, hyperparameters, full final development evaluation, metrics,
+test-set exclusion, and resource limits before training. These setup checks
+and the preregistration do not establish a reproduced DRRN baseline or
+authorize a MARROW policy/cognitive-capability claim.
+
 ### Current implementation update — 2026-12-01
 
 The external task boundary accepts version 2 one-step file-content tasks and
@@ -71,6 +130,32 @@ safety gate therefore failed. Candidate fallback rate was zero, mean actions
 91.666667, and completion 3/27 (control: 25.962963 mean actions, completion
 26/27). The exposed split is exploratory only; no policy rerun on it is
 confirmatory and the result does not measure MARROW policy competence.
+
+The 2026-12-02 P1/P2 research card recommends
+`test-conductivity-of-unknown-substances` as a fresh primary candidate and
+`grow-fruit` as a possible second-domain replication. Metadata-only access to
+the pinned 1.2.3 adapter confirmed train 0–299, development 300–449, and test
+450–599 for the primary task; no observations, legal actions, gold paths, or
+outcomes were accessed. The paper's historical
+DRRN results make these task-matched comparisons more informative than another
+state-change task, but are not estimates for MARROW's installed simulator.
+MARROW's workspace-operation selector still does not ground ScienceWorld
+commands, and its per-operation success counts do not solve contextual
+long-horizon learning. No new MARROW policy or dependency is justified yet.
+The DRRN reference is MIT-licensed but task-specific and tied to an older
+Python/GPU training stack; this host has Python 3.14 and no Python 3.8
+executable, and GPU availability is unverified. First assess reproducibility
+and the ScienceWorld version boundary (released 1.2.3 versus untagged upstream
+fixes). The pinned DRRN source has a malformed mean for TensorBoard logging,
+but also returns per-episode scores and does not use this mean for checkpoint
+selection. Its default evaluation samples ten random development episodes per
+call and its parsed seed is not wired into Python, NumPy, or PyTorch RNGs.
+The later isolated-runtime follow-up has added a hash-locked Python 3.8/Java
+container, a version-specific API wrapper, and a task-name guard. Only the
+patched task-selection function has been run with mocks; there has been no
+DRRN model execution, training, or task episode. Explicit RNG control and a
+fixed development evaluation protocol remain prerequisites. Details and
+preregistration requirements are in `RESEARCH_ROADMAP.md`.
 
 Rewritten 2026-11-30 (Asia/Kolkata). All 38 implementation modules are DONE.
 Latest full suite: 386 tests passed in 1,274.275 seconds with the documented
@@ -265,7 +350,8 @@ Autonomous experiment selection remains absent.
 P5 is partially improved: `world_model.calibrate()` computes prequential
 multiclass Brier score and top-label expected calibration error from stored
 transition outcomes, using only earlier same-key evidence. `beliefs.resolve()`
-records a single independently sourced binary outcome per semantic fact under
+records a single externally supplied binary outcome per semantic fact, rejecting
+only a source-id string equal to the fact's source-id string, under
 a checkpoint; `beliefs.calibration()` reports Brier and five-bin ECE while
 leaving the original confidence unchanged. Outcome sources are external and
 unauthenticated, so this is calibration against supplied assessments, not
@@ -301,7 +387,7 @@ Latest verification:
 - [x] P3 replay labeling: `simulate()` and planner dry-run identify indexed historical successors as `observed_replay`, distinct from forecasts; a one-sample dry-run test confirms predictive abstention remains intact.
 - [x] P5 predictive calibration: chronological Brier/ECE diagnostics pass; semantic-belief outcomes now also have separate source-linked Brier/ECE diagnostics (386-test suite verified below).
 - [x] P5 targeted counterevidence search: exact-target sourced challenges and autonomous weak-belief selection pass focused checks; full 366-test suite passes in 744.142 seconds.
-- [x] P5 semantic-belief calibration: independent source-linked outcomes yield Brier/ECE; injected write failure removes staged temporary residue and rolls back its checkpoint; 386-test full suite passes in 1,274.275 seconds.
+- [x] P5 semantic-belief calibration: externally supplied outcomes with distinct source-id strings yield Brier/ECE; source identity and independence are not established. Injected write failure removes staged temporary residue and rolls back its checkpoint; 386-test full suite passes in 1,274.275 seconds.
 
 - [x] Full suite after separating verified task progress from effect-prediction accuracy: 334 tests pass in 991.844 seconds; compileall and `git diff --check` pass.
 - [x] Historical version 1 inbox contracts executed through the fixed tick path; the 2026-12-01 version 2 update rejects them and replaces their separate objective/predicate fields with a derived typed file-state goal.

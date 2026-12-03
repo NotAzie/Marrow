@@ -1,0 +1,101 @@
+{
+  "protocol_id": "scienceworld-conductivity-drrn-pilot-2026-12-02-v1",
+  "status": "frozen-before-training",
+  "purpose": "One-seed exploratory DRRN feasibility pilot; not a reproduction or a MARROW capability evaluation.",
+  "reference": {
+    "paper": "Wang et al., ScienceWorld: Is your Agent Smarter than a 5th Grader? (EMNLP 2022)",
+    "paper_url": "https://aclanthology.org/2022.emnlp-main.775/",
+    "repository": "https://github.com/cognitiveailab/drrn-scienceworld",
+    "commit": "4ed890969f51d580985c83ca8ac22de4443a8343",
+    "source_patch_sha256": "2de78c0c5cd0159fde83de886efaa70333e944c7efdda1c98868db3b5bc630df"
+  },
+  "runtime": {
+    "python": "3.8.20",
+    "java": "17",
+    "pytorch": "1.8.1+cpu",
+    "scienceworld": "1.2.3",
+    "container_image": "marrow-drrn-preflight",
+    "container_image_id": "sha256:a3b790e34c2751d94a7ef27ad953ec34f35207de77b7b197f5641af69d27a85d",
+    "requirements_lock_sha256": "c0d964f56d56ba4731d1423e087f0cbcd5ce37aecd081be0c1c3a80e1d55d0b7",
+    "adapter_sha256": "b3e8a2c0f7453ba6c71f231dc8d3be7c7782c793b40440723d0d890edafe96bc"
+  },
+  "task": {
+    "name": "test-conductivity-of-unknown-substances",
+    "scienceworld_task_index": 28,
+    "train_variation_range_inclusive": [0, 299],
+    "development_variation_range_inclusive": [300, 449],
+    "test_variation_range_inclusive": [450, 599],
+    "development_manifest": "evaluation_variations.json",
+    "development_manifest_sha256": "e936aa886f9996ce08cad95e377253cfa78a9392bfb3053e8f72fb7f125b89dc",
+    "test_split_access": "Prohibited; no test variation may be reset, evaluated, or inspected."
+  },
+  "training": {
+    "seed": 20261202,
+    "pythonhashseed": "20261202",
+    "cpu_thread_environment": {
+      "OMP_NUM_THREADS": "1",
+      "MKL_NUM_THREADS": "1",
+      "OPENBLAS_NUM_THREADS": "1"
+    },
+    "workers": 8,
+    "steps_per_worker": 10000,
+    "total_environment_steps": 80000,
+    "environment_step_limit": 100,
+    "scienceworld_api_step_threshold": 99,
+    "step_limit_mapping": "ScienceWorld 1.2.3 terminates when moves > envStepLimit; the adapter passes requested_limit - 1 so the actual maximum is the declared 100 actions.",
+    "simplifications": "",
+    "batch_size": 64,
+    "gamma": 0.9,
+    "learning_rate": 0.0001,
+    "gradient_clip": 5,
+    "embedding_dim": 128,
+    "hidden_dim": 128,
+    "update_frequency": 1,
+    "replay_capacity": 100000,
+    "priority_fraction": 0.0,
+    "checkpoint_frequency": 10001,
+    "evaluation_frequency": 10000,
+    "log_frequency": 100,
+    "rationale_for_priority_fraction": "The paper reports 0.50, but the pinned source calls replay_memory.push(False, ...) for every transition. With an empty prioritized buffer, sampling at 0.50 returns only half the requested batch. Use the source default 0.0 so updates receive full batches; do not invent a prioritization rule. This is a declared departure from the paper."
+  },
+  "development_evaluation": {
+    "when": "Once, after the final training step",
+    "variations": "All 150 ordered official development variations (300-449)",
+    "action_selection": "Greedy; choose only from the environment-provided legal action list",
+    "checkpoint_selection": "None; no development score is used to select or change a checkpoint.",
+    "maximum_steps_per_episode": 100,
+    "primary_outcome": "Full-score success rate: number of episodes with score exactly 100 divided by 150.",
+    "secondary_outcomes": [
+      "Mean score across all 150 development variations",
+      "Per-variation score",
+      "Environment done-signal count and rate",
+      "Episodes reaching the configured 100-step limit"
+    ],
+    "interpretation_limit": "The environment done signal does not distinguish task completion from its step-limit termination. Report the 100-step count separately; do not label either measure as an independent completion rate."
+  },
+  "run_limits": {
+    "docker_cpu_limit": 8,
+    "docker_memory_limit": "5g",
+    "docker_memory_plus_swap_limit": "7g",
+    "wall_time_limit_seconds": 43200,
+    "failure_policy": "No automatic restart, seed replacement, or partial-score evaluation. Preserve and report failures; amend and version the protocol before any rerun."
+  },
+  "retention": {
+    "keep": [
+      "pilot_protocol.json",
+      "compatibility.patch",
+      "evaluation_variations.json",
+      "Structured development score JSON with per-variation records"
+    ],
+    "discard_after_extraction": [
+      "Model and replay-memory checkpoints",
+      "Raw training and evaluation histories",
+      "Verbose logs and TensorBoard output"
+    ]
+  },
+  "scope_and_claims": {
+    "paper_budget_comparison": "The paper reports 8 workers at 100000 steps per worker and averages results over 5 seeds; this pilot uses 10000 steps per worker and one seed.",
+    "evaluation_comparison": "The paper reports test-set evaluations during training; this protocol forbids test access and uses the complete development split once at the end.",
+    "claim_limit": "Exploratory engineering evidence only. A single short run cannot establish a reproduced baseline, generalization, task competence, cognition, or a MARROW capability."
+  }
+}

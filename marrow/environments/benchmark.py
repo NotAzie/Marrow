@@ -1,5 +1,8 @@
 """Frozen benchmark helpers for optional environment-policy comparisons."""
 
+import hashlib
+import json
+
 DEFAULT_HELD_OUT_VARIATIONS = (5, 10, 15, 20, 25)
 DEFAULT_HELD_OUT_SEEDS = (20261203, 20261204, 20261205)
 DEFAULT_TRAIN_VARIATIONS = tuple(index for index in range(30) if index not in DEFAULT_HELD_OUT_VARIATIONS)
@@ -21,6 +24,103 @@ def manifest(task_name):
         "locked": True,
         "limit": "Split disclosure does not prove independence or transfer validity.",
     }
+
+
+# Contract signature: official_manifest(task_name, seeds, step_limit=100) -> report
+def official_manifest(task_name, seeds, step_limit=100):
+    """Fingerprint a validated task-specific split from the official adapter."""
+    if not isinstance(task_name, str) or not task_name.strip():
+        raise ValueError("task_name must be a non-empty string")
+    if not isinstance(seeds, (list, tuple)) or not seeds:
+        raise ValueError("seeds must be a non-empty list or tuple")
+    normalized_seeds = []
+    for seed in seeds:
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise ValueError("every seed must be an int")
+        normalized_seeds.append(seed)
+    if len(set(normalized_seeds)) != len(normalized_seeds):
+        raise ValueError("seeds must be unique")
+    if isinstance(step_limit, bool) or not isinstance(step_limit, int) or step_limit < 1:
+        raise ValueError("step_limit must be a positive int")
+
+    from marrow.environments.scienceworld import Episode
+
+    with Episode(step_limit=step_limit) as episode:
+        metadata = episode.benchmark_metadata(task_name)
+    if not isinstance(metadata, dict):
+        raise RuntimeError("official benchmark metadata must be an object")
+    version = metadata.get("environment_version")
+    if not isinstance(version, str) or not version.strip():
+        raise RuntimeError("official benchmark metadata has no environment version")
+
+    split_names = {
+        "train_variations": "train_variations",
+        "development_variations": "development_variations",
+        "test_variations": "test_variations",
+    }
+    splits = {}
+    seen = set()
+    for output_name, metadata_name in split_names.items():
+        values = metadata.get(metadata_name)
+        if not isinstance(values, list) or not values:
+            raise RuntimeError(
+                f"official {metadata_name} must be a non-empty list"
+            )
+        normalized = []
+        for variation in values:
+            if (
+                isinstance(variation, bool)
+                or not isinstance(variation, int)
+                or variation < 0
+            ):
+                raise RuntimeError(
+                    f"official {metadata_name} contains an invalid variation"
+                )
+            normalized.append(variation)
+        if len(set(normalized)) != len(normalized):
+            raise RuntimeError(f"official {metadata_name} contains duplicates")
+        if normalized != sorted(normalized):
+            raise RuntimeError(f"official {metadata_name} is not ordered")
+        if seen.intersection(normalized):
+            raise RuntimeError("official variation splits overlap")
+        seen.update(normalized)
+        splits[output_name] = normalized
+
+    if seen != set(range(len(seen))):
+        raise RuntimeError("official variation splits do not cover a contiguous task")
+
+    report = {
+        "task_name": task_name,
+        "environment": "ScienceWorld",
+        "environment_version": version,
+        **splits,
+        "seeds": normalized_seeds,
+        "step_limit": step_limit,
+        "split_source": "pinned ScienceWorld adapter official API",
+        "limit": (
+            "A canonical split fingerprint supports reproducibility; it does "
+            "not establish evaluator independence or policy competence."
+        ),
+    }
+    canonical = {
+        key: report[key]
+        for key in (
+            "task_name",
+            "environment",
+            "environment_version",
+            "train_variations",
+            "development_variations",
+            "test_variations",
+            "seeds",
+            "step_limit",
+        )
+    }
+    report["manifest_sha256"] = hashlib.sha256(
+        json.dumps(
+            canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    return report
 
 
 # Contract signature: random_control(task_name, variations, seeds, step_limit=100) -> report

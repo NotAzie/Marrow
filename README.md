@@ -1,45 +1,55 @@
 # MARROW
 
-[![MARROW CI](https://github.com/NotAzie/Marrow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NotAzie/Marrow/actions/workflows/ci.yml)
-[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+MARROW is a persistent, local-first autonomous cognitive system. It tracks
+internal drives, generates goals, acts in a path-confined workspace, records
+outcomes, and can rest and resume from saved state. Its design treats autonomy,
+memory, self-maintenance, and correction as core system functions.
 
-MARROW is an experimental, local-first agent architecture. It runs bounded
-cycles of goal selection, sandboxed action, verification, rollback, and
-persistent record-keeping.
+MARROW is built as a serious systems effort, with capability claims tied to
+observable behavior. It does not claim sentience, subjective experience, or
+consciousness. See the [capability scorecard](marrow/docs/STATE.md) for current
+evidence and limits, and [STATUS](marrow/STATUS.md) for test and soak results.
 
-The project treats capability claims as empirical questions: behavior and
-limitations matter more than component names or fluent explanations. MARROW
-makes no claim of sentience, subjective experience, or consciousness.
+## Requirements
 
-## What it does
+- Python 3
+- `pypdf` for PDF extraction and its tests.
+- Optional `scienceworld==1.2.3` for the controlled ScienceWorld environment
+  adapter; it requires Java 8 or newer. The core runtime remains standard
+  library-only.
 
-- Maintains internal state, drives, goals, and persistent records.
-- Executes bounded actions inside a path-confined workspace.
-- Verifies outcomes and uses checkpoints and rollback around task execution.
-- Accepts structured tasks and can reuse narrowly generalized procedures.
+## Run
 
-These are engineering mechanisms, not evidence that MARROW understands a
-sender's intent, chooses worthwhile goals, or has subjective experience. See
-the [capability scorecard](marrow/docs/STATE.md) and
-[project status](marrow/STATUS.md) for evidence and known limits.
-
-## Quick start
-
-MARROW's runtime uses the Python standard library. Install `pypdf` for PDF
-extraction and its tests:
+Create an environment and install the optional PDF reader:
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install pypdf
 ```
 
-Run the test suite:
+To run the optional ScienceWorld adapter and its integration tests:
 
 ```sh
-.venv/bin/python -m unittest discover -s marrow/tests -t .
+.venv/bin/python -m pip install -r requirements-scienceworld.txt
 ```
 
-Start a bounded session with separate data and workspace directories:
+The adapter exposes explicit task variations, observations, candidate actions,
+rewards, task scores, and the simulator's `done` flag; it does not turn `done`
+into a success claim. Experience recording is opt-in and appends
+external-caller-sourced transitions to MARROW's episodic store for the
+existing empirical world model; it does not connect the simulator to the tick
+policy or imply autonomous action selection. Use an isolated `MARROW_DATA` root
+when collecting experiment data:
+
+```python
+from marrow.environments.scienceworld import Episode
+
+with Episode(step_limit=100, record_experience=True) as episode:
+    observation = episode.reset("boil", variation=0)
+    result = episode.step("look around")
+```
+
+Run a bounded session:
 
 ```sh
 MARROW_DATA="$PWD/marrow/data" \
@@ -47,7 +57,7 @@ MARROW_SANDBOX="$PWD/marrow/workspace" \
 .venv/bin/python -m marrow.main --ticks 10 --seed 7
 ```
 
-To keep running until interrupted:
+Run continuously until interrupted:
 
 ```sh
 MARROW_DATA="$PWD/marrow/data" \
@@ -55,62 +65,103 @@ MARROW_SANDBOX="$PWD/marrow/workspace" \
 .venv/bin/python -m marrow.main --continuous
 ```
 
-Both storage roots are configurable. Actions are confined to the workspace.
-Generate a state summary with `--docs [PATH]`.
+The data and sandbox roots can be set elsewhere with `MARROW_DATA` and
+`MARROW_SANDBOX`. Actions are confined to the sandbox. Generated state
+documentation is written with `--docs [PATH]`.
 
-## Supplying a task
+## Supplying a typed file-state task
 
-The inbox accepts ordinary messages and version 1 JSON task envelopes. A task
-defines an objective, a sequence of sandbox actions (or a learned procedure),
-and acceptance predicates that cover the actions. For example, add this record
-to `$MARROW_DATA/inbox.json`:
+The inbox accepts ordinary messages and version 2 JSON task envelopes. The
+first task adapter is intentionally narrow: one typed exact-file-content goal
+and one sandbox `write`, `append`, or `compose_file` action targeting that
+file. MARROW generates the verifier predicate from the typed goal; callers
+cannot submit a separate acceptance predicate or free-form objective that
+could contradict it. For example, put the following record in
+`$MARROW_DATA/inbox.json`:
 
 ```json
 [
   {
     "id": "in-1",
-    "text": "{\"marrow_task\":1,\"id\":\"note-1\",\"objective\":\"Write the requested note\",\"steps\":[{\"op\":\"write\",\"args\":{\"path\":\"note.txt\",\"text\":\"approved text\"}}],\"acceptance\":[{\"kind\":\"file_content\",\"name\":\"note contents match\",\"op\":\"write\",\"path\":\"note.txt\",\"expected\":\"approved text\"}]}",
+    "text": "{\"marrow_task\":2,\"id\":\"note-1\",\"goal\":{\"kind\":\"file_content\",\"path\":\"note.txt\",\"expected\":\"approved text\"},\"steps\":[{\"op\":\"write\",\"args\":{\"path\":\"note.txt\",\"text\":\"approved text\"}}]}",
     "read": false
   }
 ]
 ```
 
-MARROW processes queued tasks through its sandbox, checkpoint, and rollback
-path. A passing acceptance predicate verifies only the stated condition; it
-does not establish that the objective is valuable, safe, or aligned with a
-person's intent. The sender supplies the task objective and acceptance tests.
+MARROW runs one queued task per tick through its normal sandbox, checkpoints,
+and rollback path. `goal_verified` means only that the typed postcondition was
+observed. It does not show that MARROW understood free-form intent, judged the
+goal worthwhile, or authenticated the sender. Legacy version 1 tasks with
+separate objective prose and caller-authored acceptance predicates are rejected.
+Ordinary autonomous goals still use their narrower operation checks.
 
-After two accepted examples share an action and argument structure, MARROW can
-store a parameterized procedure. Reuse generalizes scalar argument values
-within that structure; it does not learn semantic preconditions or decide when
-to invoke the procedure. Longer projects can use ordered milestones, which
-commit individually and remain retryable after a failed milestone. This is
-durable sequencing, not autonomous project planning.
+For a bounded catalog-controlled case, the inbox can reference a
+code-versioned goal rather than supplying its own:
 
-## Verification
+```json
+{
+  "marrow_task": 2,
+  "id": "alpha-evaluation",
+  "evaluator_case": "file-content-alpha-v1",
+  "steps": [{
+    "op": "write",
+    "args": {
+      "path": "evaluator-alpha.txt",
+      "text": "catalog-controlled alpha\n"
+    }
+  }]
+}
+```
 
-Run tests and compile the package from the repository root:
+The catalog fixes the goal and path; the sender can propose an action but
+cannot override the goal or evaluation-authority marker. Catalog cases are
+code-versioned in-process fixtures, not a separately isolated evaluator or a
+general oracle, and they do not establish human intent or goal value.
+
+After two distinct catalog-verified task examples share the same action and
+argument structure, MARROW may store a parameterized procedure. Sender-authored
+goals cannot induce procedures. Existing procedures can still be referenced by
+later tasks, with every invocation checked against a fresh typed goal:
+
+```json
+{
+  "marrow_task": 2,
+  "id": "note-3",
+  "goal": {
+    "kind": "file_content",
+    "path": "three.txt",
+    "expected": "third note"
+  },
+  "procedure_id": "proc-0123456789abcdef",
+  "bindings": {
+    "step_1_args_path": "three.txt",
+    "step_1_args_text": "third note"
+  }
+}
+```
+
+The learned template only reuses scalar argument structure; it does not infer
+semantic preconditions, optimize the routine, or decide when to use it. For
+longer work, a version 2 envelope may instead contain an ordered `milestones`
+array. Each milestone has a `name`, typed `goal`, and one action. MARROW queues
+one milestone per tick; each commits separately and a failed milestone rolls
+back its tick while remaining retryable. This is durable linear sequencing,
+not autonomous project planning or a judgment that the overall goal has value.
+
+## Verify
+
+From the repository root:
 
 ```sh
 .venv/bin/python -m unittest discover -s marrow/tests -t .
 .venv/bin/python -m compileall -q marrow
 ```
 
-GitHub Actions runs these checks on Python 3.11 and 3.14. One live arXiv search
-test requires network access; the remaining tests are local or use isolated
-stores and workspaces.
+The behavior and soak procedures are documented in [MARROW's manifest](marrow/MANIFEST.md).
 
-## Project status and research
+## Project status
 
-MARROW is a research prototype, not a finished cognitive architecture. For
-implementation details, evidence, and limitations, see:
-
-- [Status and verification results](marrow/STATUS.md)
-- [Capability scorecard](marrow/docs/STATE.md)
-- [Research roadmap](marrow/RESEARCH_ROADMAP.md)
-- [Problem map](marrow/PROBLEM_MAP.md)
-- [Manifest and test procedures](marrow/MANIFEST.md)
-
-## License
-
-Distributed under the MIT License; see [LICENSE](LICENSE).
+The current implementation and recorded verification results are in
+[STATUS.md](marrow/STATUS.md). This repository is distributed under the MIT
+License; see [LICENSE](LICENSE).

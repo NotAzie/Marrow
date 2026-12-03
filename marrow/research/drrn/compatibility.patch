@@ -1,0 +1,286 @@
+diff --git a/drrn/drrn.py b/drrn/drrn.py
+index f5eef08..7c31bac 100644
+--- a/drrn/drrn.py
++++ b/drrn/drrn.py
+@@ -54,7 +54,7 @@ class DRRN_Agent:
+         self.sp.Load(args.spm_path)
+         self.network = DRRN(len(self.sp), args.embedding_dim, args.hidden_dim).to(device)
+         ## self.memory = ReplayMemory(args.memory_size)     ## PJ: Changing to more memory efficient memory, since the pickle files are enormous
+-        self.memory = PrioritizedReplayMemory(capacity = args.memory_size, priority_fraction = args.priority_fraction)     ## PJ: Changing to more memory efficient memory, since the pickle files are enormous
++        self.memory = PrioritizedReplayMemory(capacity = args.memory_size, priority_fraction = args.priority_fraction, seed=args.seed)     ## PJ: Changing to more memory efficient memory, since the pickle files are enormous
+         self.save_path = args.output_dir
+         self.clip = args.clip
+         self.optimizer = torch.optim.Adam(self.network.parameters(),
+diff --git a/drrn/train-scienceworld.py b/drrn/train-scienceworld.py
+index c706bbb..03da55e 100644
+--- a/drrn/train-scienceworld.py
++++ b/drrn/train-scienceworld.py
+@@ -2,6 +2,7 @@ import subprocess
+ import time
+ import math
+ import timeit
++import os
+ import torch
+ import logger
+ import argparse
+@@ -9,8 +10,14 @@ from drrn import DRRN_Agent
+ from vec_env import VecEnv
+ import random
+ 
+-from scienceworld import ScienceWorldEnv, BufferedHistorySaver
+-from vec_env import resetWithVariation, resetWithVariationDev, resetWithVariationTest, initializeEnv, sanitizeInfo, sanitizeObservation
++from scienceworld import BufferedHistorySaver
++from drrn_compat import (
++    ScienceWorldEnv,
++    load_development_variations,
++    seed_rngs,
++    write_development_results,
++)
++from vec_env import resetWithVariation, resetWithVariationDev, initializeEnv, sanitizeInfo, sanitizeObservation
+ 
+ 
+ def configure_logger(log_dir):
+@@ -29,55 +36,82 @@ def clean(strIn):
+     return strIn.strip()
+ 
+ 
+-def evaluate(agent, args, env_step_limit, bufferedHistorySaverEval, extraSaveInfo, nb_episodes=10):    
+-    # Initialize a ScienceWorld thread for serial evaluation
+-    env = initializeEnv(threadNum = args.num_envs+10, args=args) # A threadNum (and therefore port) that shouldn't be used by any of the regular training workers
+-
+-    scoresOut = []
+-    with torch.no_grad():
+-        
+-        for ep in range(nb_episodes):
+-            total_score = 0
+-            log("Starting evaluation episode {}".format(ep))   
+-            print("Starting evaluation episode " + str(ep) + " / " + str(nb_episodes))         
+-            extraSaveInfo['evalIdx'] = ep
+-            score = evaluate_episode(agent, env, env_step_limit, args.simplification_str, bufferedHistorySaverEval, extraSaveInfo, args.eval_set)
+-            log("Evaluation episode {} ended with score {}\n\n".format(ep, score))
+-            total_score += score
+-            scoresOut.append(total_score)
+-            print("")
+-
+-        avg_score = total_score / nb_episodes
+-        
+-        env.shutdown()
+-        
++def evaluate(agent, args, env_step_limit, bufferedHistorySaverEval, extraSaveInfo):
++    if args.eval_set != "dev":
++        raise ValueError("the reproducibility harness permits development evaluation only")
++    env = initializeEnv(threadNum=args.num_envs + 10, args=args)
++    try:
++        eval_variations = load_development_variations(
++            args.eval_variations_file,
++            args.task_name,
++            env.get_variations_dev(),
++        )
++        scoresOut = []
++        episode_results = []
++        with torch.no_grad():
++            for ep, variationIdx in enumerate(eval_variations):
++                log("Starting evaluation episode {}".format(ep))
++                print("Starting evaluation episode {} / {}".format(
++                    ep, len(eval_variations),
++                ))
++                extraSaveInfo['evalIdx'] = ep
++                score, environment_done, steps = evaluate_episode(
++                    agent, env, env_step_limit, args.simplification_str,
++                    bufferedHistorySaverEval, extraSaveInfo, args.eval_set,
++                    variationIdx,
++                )
++                log("Evaluation episode {} ended with score {}\n\n".format(
++                    ep, score,
++                ))
++                scoresOut.append(score)
++                episode_results.append({
++                    "variation": variationIdx,
++                    "score": score,
++                    "environment_done": environment_done,
++                    "steps": steps,
++                })
++                print("")
++        avg_score = sum(scoresOut) / len(scoresOut)
++        write_development_results(
++            os.path.join(args.output_dir, "development_scores.json"),
++            args.task_name,
++            args.seed,
++            args.num_envs,
++            env_step_limit,
++            eval_variations,
++            episode_results,
++            {
++                "steps_per_worker": args.max_steps,
++                "num_workers": args.num_envs,
++                "seed": args.seed,
++                "memory_size": args.memory_size,
++                "priority_fraction": args.priority_fraction,
++                "batch_size": args.batch_size,
++                "gamma": args.gamma,
++                "learning_rate": args.learning_rate,
++                "gradient_clip": args.clip,
++                "embedding_dim": args.embedding_dim,
++                "hidden_dim": args.hidden_dim,
++                "update_freq": args.update_freq,
++                "simplification_str": args.simplification_str,
++            },
++        )
+         return scoresOut, avg_score
++    finally:
++        env.shutdown()
+ 
+     
+ 
+ 
+-def evaluate_episode(agent, env, env_step_limit, simplificationStr, bufferedHistorySaverEval, extraSaveInfo, evalSet):
++def evaluate_episode(agent, env, env_step_limit, simplificationStr, bufferedHistorySaverEval, extraSaveInfo, evalSet, variationIdx):
+     step = 0
+     done = False
+     numSteps = 0
+-    ob = ""
+-    info = {}
+-    if (evalSet == "dev"):
+-        ob, info = resetWithVariationDev(env, simplificationStr)
+-        info = sanitizeInfo(info)
+-        ob = sanitizeObservation(ob, info)
+-
+-    elif (evalSet == "test"):
+-        ob, info = resetWithVariationTest(env, simplificationStr)
+-        info = sanitizeInfo(info)
+-        ob = sanitizeObservation(ob, info)
+-
+-    else:
+-        print("evaluate_episode: unknown evaluation set (expected 'dev' or 'test', found: " + str(evalSet) + ")")
+-        env.shutdown()
+-
+-        exit(1)
+-
++    if evalSet != "dev":
++        raise ValueError("only the fixed development split is available")
++    ob, info = resetWithVariationDev(env, simplificationStr, variationIdx)
++    info = sanitizeInfo(info)
++    ob = sanitizeObservation(ob, info)
+ 
+     state = agent.build_state([ob], [info])[0]
+     log('Obs{}: {} Inv: {} Desc: {}'.format(step, clean(ob), clean(info['inv']), clean(info['look'])))    
+@@ -112,7 +146,7 @@ def evaluate_episode(agent, env, env_step_limit, simplificationStr, bufferedHist
+         state = agent.build_state([ob], [info])[0]        
+ 
+         numSteps +=1        
+-        if (numSteps > env_step_limit):
++        if (numSteps >= env_step_limit and not done):
+             print("Maximum number of evaluation steps reached (" + str(env_step_limit) + ").")
+             break    
+ 
+@@ -125,7 +159,7 @@ def evaluate_episode(agent, env, env_step_limit, simplificationStr, bufferedHist
+     print("Completed saving")
+ 
+ 
+-    return info['score']
++    return info['score'], bool(done), numSteps
+ 
+ 
+ def train(agent, envs, max_steps, update_freq, eval_freq, checkpoint_freq, log_freq, args, bufferedHistorySaverTrain, bufferedHistorySaverEval):
+@@ -264,6 +298,8 @@ def parse_args():
+     parser.add_argument('--clip', default=5, type=float)
+     parser.add_argument('--embedding_dim', default=128, type=int)
+     parser.add_argument('--hidden_dim', default=128, type=int)
++    parser.add_argument('--task_name', default=None, type=str)
++    parser.add_argument('--eval_variations_file', default=None, type=str)
+ 
+     parser.add_argument('--task_idx', default=0, type=int)    
+     parser.add_argument('--maxHistoriesPerFile', default=1000, type=int)
+@@ -280,6 +316,22 @@ def parse_args():
+ def main():
+     ## assert jericho.__version__ == '2.1.0', "This code is designed to be run with Jericho version 2.1.0."
+     args = parse_args()
++    if args.seed < 0 or args.seed >= 2 ** 32:
++        raise ValueError("--seed must be in [0, 2**32)")
++    if os.environ.get("PYTHONHASHSEED") != str(args.seed):
++        raise ValueError("set PYTHONHASHSEED to the same value as --seed")
++    if args.eval_set != "dev":
++        raise ValueError("the reproducibility harness permits development evaluation only")
++    if not args.eval_variations_file:
++        raise ValueError("--eval_variations_file is required")
++    if args.max_steps <= 0 or args.eval_freq != args.max_steps:
++        raise ValueError("evaluate once at the final training step")
++    args.eval_variations = load_development_variations(
++        args.eval_variations_file,
++        args.task_name,
++        range(300, 450),
++    )
++    seed_rngs(args.seed)
+     print(args)
+     configure_logger(args.output_dir)    
+     agent = DRRN_Agent(args)
+diff --git a/drrn/vec_env.py b/drrn/vec_env.py
+index 1ff0ccd..1ef1dd3 100644
+--- a/drrn/vec_env.py
++++ b/drrn/vec_env.py
+@@ -1,4 +1,4 @@
+-from scienceworld import ScienceWorldEnv
++from drrn_compat import ScienceWorldEnv, seed_rngs, worker_seed
+ from multiprocessing import Process, Pipe
+ 
+ import numpy as np
+@@ -40,23 +40,24 @@ def resetWithVariation(env, variationMin, variationMax, simplificationStr):
+     variationIdx = random.randrange(variationMin, variationMax)          # train on range 0-20    
+     env.reset()        
+     initialObs, initialDict = env.resetWithVariation(variationIdx, simplificationStr)
+-    print("Simplifications: " + env.getSimplificationsUsed() )
++    print("Simplifications: " + env.get_simplifications_used() )
+     
+     return initialObs, initialDict
+ 
+ def resetWithVariationTrain(env, simplificationStr):
+-    variationIdx = env.getRandomVariationTrain()        ## Random variation on train
++    variationIdx = random.choice(list(env.get_variations_train()))
+     env.reset()    
+     initialObs, initialDict = env.resetWithVariation(variationIdx, simplificationStr)
+-    print("Simplifications: " + env.getSimplificationsUsed() )
++    print("Simplifications: " + env.get_simplifications_used() )
+ 
+     return initialObs, initialDict    
+ 
+-def resetWithVariationDev(env, simplificationStr):
+-    variationIdx = env.getRandomVariationDev()          ## Random variation on dev
++def resetWithVariationDev(env, simplificationStr, variationIdx):
++    if variationIdx not in list(env.get_variations_dev()):
++        raise ValueError("variation is outside the official development split")
+     env.reset()        
+     initialObs, initialDict = env.resetWithVariation(variationIdx, simplificationStr)
+-    print("Simplifications: " + env.getSimplificationsUsed() )
++    print("Simplifications: " + env.get_simplifications_used() )
+     
+     return initialObs, initialDict    
+ 
+@@ -72,8 +73,19 @@ def resetWithVariationTest(env, simplificationStr):
+ def initializeEnv(threadNum, args):    
+     env = ScienceWorldEnv("", None, args.env_step_limit, threadNum)
+ 
+-    taskNames = env.getTaskNames()    
++    taskNames = env.get_task_names()
++    if not args.task_name:
++        env.shutdown()
++        raise ValueError("--task_name is required for the pinned ScienceWorld runtime")
++    if args.task_idx < 0 or args.task_idx >= len(taskNames):
++        env.shutdown()
++        raise ValueError("task_idx is outside the pinned runtime task list")
+     taskName = taskNames[args.task_idx]
++    if taskName != args.task_name:
++        env.shutdown()
++        raise ValueError(
++            "task_idx does not resolve to the requested task_name in this runtime"
++        )
+ 
+     # Just reset to variation 0, as another call (e.g. resetWithVariation...) will setup an appropriate variation (train/dev/test)
+     env.load(taskName, 0, args.simplification_str)
+@@ -90,6 +102,7 @@ def initializeEnv(threadNum, args):
+ def worker(remote, parent_remote, threadNum, args):
+     parent_remote.close()
+     print ("------------------------------------ NEW (Thread " + str(threadNum) + ")")
++    seed_rngs(worker_seed(args.seed, threadNum))
+ 
+     # Create unique thread
+     # Note, it doesn't matter what the variation is initially initialized to -- we reset it to a proper variation # (train/dev/test) before use. 

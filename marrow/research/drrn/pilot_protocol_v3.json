@@ -1,0 +1,50 @@
+{
+  "protocol_id": "scienceworld-conductivity-drrn-pilot-2026-12-02-v3",
+  "status": "amended-after-user-authorization-before-clean-restart",
+  "base_protocol": {
+    "path": "pilot_protocol_v2.json",
+    "sha256": "e240bef22af004742aa4a2218108587f213a1b37c249082ea628c7c0d0a9a061",
+    "amendment_scope": "Increase only the wall-time limit to 36 hours, as authorized by the user. Keep all v2 and v1 scientific settings and resource caps unchanged."
+  },
+  "v2_partial_run_record": {
+    "termination_reason": "User authorized extending the time budget; the active launcher has a fixed 12-hour timeout that cannot be changed in place.",
+    "observed_wall_time_seconds": 1306,
+    "last_buffered_step_marker": 131,
+    "last_marker_completion": "Not established; the marker denotes entry into that step.",
+    "docker_memory_at_observation": "3.876 GiB of 7 GiB",
+    "checkpoint_saved": false,
+    "development_evaluation_run": false,
+    "test_split_accessed": false,
+    "partial_training_result_use": "None; discard v2 partial state and restart from initialization."
+  },
+  "restart_policy": {
+    "automatic_retry": false,
+    "resume_from_partial_state": false,
+    "seed_replacement": false,
+    "restart_from_initialization": true,
+    "partial_score_evaluation": false,
+    "result_accounting": "Report v1 as an OOM failure and v2 as an intentionally stopped, incomplete run. Only a complete v3 run may produce the preregistered exploratory development result."
+  },
+  "resource_amendment": {
+    "docker_cpu_limit": 8,
+    "docker_memory_limit": "7g",
+    "docker_memory_plus_swap_limit": "9g",
+    "wall_time_limit_seconds": 129600,
+    "wall_time_limit_hours": 36,
+    "rationale": "V2 completed about 131 vector-step markers in 1,306 seconds, which projects beyond 12 hours for the 10,000-step target before final development evaluation. The user authorized extending the time limit to preserve the frozen step target."
+  },
+  "unchanged_settings": {
+    "base_protocol_authoritative_for_all_other_fields": true,
+    "seed": 20261202,
+    "workers": 8,
+    "steps_per_worker": 10000,
+    "total_environment_steps": 80000,
+    "task": "test-conductivity-of-unknown-substances",
+    "task_index": 28,
+    "environment_step_limit": 100,
+    "replay_capacity": 100000,
+    "priority_fraction": 0.0,
+    "evaluation": "Once after training, greedy on all 150 ordered development variations 300-449.",
+    "test_split_access": "Prohibited."
+  }
+}

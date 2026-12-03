@@ -28,6 +28,150 @@ class ScienceWorldOptionalDependencyTests(unittest.TestCase):
         self.assertFalse(train & held_out)
         self.assertEqual(train | held_out, set(range(30)))
 
+    def test_official_manifest_validates_and_fingerprints_task_specific_metadata(self):
+        from marrow.environments import benchmark
+
+        metadata = {
+            "environment_version": "1.2.3",
+            "train_variations": [0, 1, 2, 3],
+            "development_variations": [4, 5],
+            "test_variations": [6, 7],
+        }
+        episode = mock.MagicMock()
+        episode.__enter__.return_value = episode
+        episode.benchmark_metadata.return_value = metadata
+        with mock.patch(
+            "marrow.environments.scienceworld.Episode", return_value=episode,
+        ) as episode_factory:
+            report = benchmark.official_manifest(
+                "example-task", seeds=(11, 12), step_limit=75,
+            )
+
+        episode_factory.assert_called_once_with(step_limit=75)
+        episode.benchmark_metadata.assert_called_once_with("example-task")
+        episode.reset.assert_not_called()
+        episode.step.assert_not_called()
+        self.assertEqual(report["train_variations"], [0, 1, 2, 3])
+        self.assertEqual(report["development_variations"], [4, 5])
+        self.assertEqual(report["test_variations"], [6, 7])
+        self.assertEqual(report["seeds"], [11, 12])
+        repeated_episode = mock.MagicMock()
+        repeated_episode.__enter__.return_value = repeated_episode
+        repeated_episode.benchmark_metadata.return_value = metadata
+        with mock.patch(
+            "marrow.environments.scienceworld.Episode",
+            return_value=repeated_episode,
+        ):
+            repeated = benchmark.official_manifest(
+                "example-task", seeds=(11, 12), step_limit=75,
+            )
+        self.assertEqual(report["manifest_sha256"], repeated["manifest_sha256"])
+
+        variants = (
+            {
+                "task_name": "other-task",
+                "seeds": (11, 12),
+                "step_limit": 75,
+                "metadata": metadata,
+            },
+            {
+                "task_name": "example-task",
+                "seeds": (11, 13),
+                "step_limit": 75,
+                "metadata": metadata,
+            },
+            {
+                "task_name": "example-task",
+                "seeds": (11, 12),
+                "step_limit": 76,
+                "metadata": metadata,
+            },
+            {
+                "task_name": "example-task",
+                "seeds": (11, 12),
+                "step_limit": 75,
+                "metadata": {
+                    **metadata,
+                    "train_variations": [0, 1, 2],
+                    "development_variations": [3, 4],
+                    "test_variations": [5, 6, 7],
+                },
+            },
+            {
+                "task_name": "example-task",
+                "seeds": (11, 12),
+                "step_limit": 75,
+                "metadata": {**metadata, "environment_version": "1.2.4"},
+            },
+        )
+        for variant in variants:
+            with self.subTest(variant=variant):
+                changed_episode = mock.MagicMock()
+                changed_episode.__enter__.return_value = changed_episode
+                changed_episode.benchmark_metadata.return_value = variant["metadata"]
+                with mock.patch(
+                    "marrow.environments.scienceworld.Episode",
+                    return_value=changed_episode,
+                ):
+                    changed = benchmark.official_manifest(
+                        variant["task_name"],
+                        seeds=variant["seeds"],
+                        step_limit=variant["step_limit"],
+                    )
+                self.assertNotEqual(
+                    report["manifest_sha256"], changed["manifest_sha256"],
+                )
+
+    def test_official_manifest_rejects_malformed_or_overlapping_splits(self):
+        from marrow.environments import benchmark
+
+        valid = {
+            "environment_version": "1.2.3",
+            "train_variations": [0, 1],
+            "development_variations": [2],
+            "test_variations": [3],
+        }
+        invalid_metadata = (
+            {**valid, "development_variations": [1]},
+            {**valid, "development_variations": [2, 2]},
+            {**valid, "development_variations": [True]},
+            {**valid, "test_variations": [4]},
+            {**valid, "test_variations": [1_000_000_000]},
+            {**valid, "train_variations": [1, 0]},
+            {**valid, "test_variations": []},
+            {**valid, "environment_version": ""},
+        )
+        for metadata in invalid_metadata:
+            with self.subTest(metadata=metadata):
+                episode = mock.MagicMock()
+                episode.__enter__.return_value = episode
+                episode.benchmark_metadata.return_value = metadata
+                with mock.patch(
+                    "marrow.environments.scienceworld.Episode",
+                    return_value=episode,
+                ):
+                    with self.assertRaises(RuntimeError):
+                        benchmark.official_manifest("example-task", seeds=(1,))
+
+    def test_official_manifest_validates_seed_and_step_limit_before_environment(self):
+        from marrow.environments import benchmark
+
+        invalid = (
+            {"seeds": (), "step_limit": 10},
+            {"seeds": (1, 1), "step_limit": 10},
+            {"seeds": (True,), "step_limit": 10},
+            {"seeds": (1,), "step_limit": 0},
+            {"seeds": (1,), "step_limit": True},
+        )
+        for kwargs in invalid:
+            with self.subTest(kwargs=kwargs):
+                with mock.patch(
+                    "marrow.environments.scienceworld.Episode",
+                ) as episode_factory:
+                    with self.assertRaises(ValueError):
+                        benchmark.official_manifest("example-task", **kwargs)
+                episode_factory.assert_not_called()
+
     def test_missing_optional_package_has_an_actionable_error(self):
         with mock.patch.dict(sys.modules, {"scienceworld": None}):
             with self.assertRaisesRegex(RuntimeError, "requirements-scienceworld.txt"):
@@ -110,6 +254,30 @@ class ScienceWorldOptionalDependencyTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_SCIENCEWORLD, "install requirements-scienceworld.txt")
 class ScienceWorldIntegrationTests(unittest.TestCase):
+    def test_drrn_historical_task_index_does_not_match_pinned_task_order(self):
+        task = "test-conductivity-of-unknown-substances"
+
+        with Episode() as episode:
+            task_names = episode._env.getTaskNames()
+
+        self.assertEqual(episode._environment_version, "1.2.3")
+        self.assertEqual(task_names[10], "grow-fruit")
+        self.assertEqual(task_names.index(task), 28)
+
+    def test_official_manifest_reads_metadata_without_reset_or_step(self):
+        from marrow.environments import benchmark
+
+        report = benchmark.official_manifest(
+            "test-conductivity-of-unknown-substances",
+            seeds=(20261209, 20261210),
+        )
+
+        self.assertEqual(report["environment_version"], "1.2.3")
+        self.assertEqual(report["train_variations"], list(range(300)))
+        self.assertEqual(report["development_variations"], list(range(300, 450)))
+        self.assertEqual(report["test_variations"], list(range(450, 600)))
+        self.assertEqual(len(report["manifest_sha256"]), 64)
+
     def test_adapter_exposes_environment_observations_and_score(self):
         with Episode(step_limit=100) as episode:
             initial = episode.reset("boil", variation=0)
