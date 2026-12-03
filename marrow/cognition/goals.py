@@ -87,7 +87,10 @@ def score(g, state):
     # Contract signature: score(g, state) -> float
     """`progress * reversibility / cost`, exactly, with the inputs validated."""
     progress, reversibility, cost = _fields(g)
-    return progress * reversibility / cost
+    result = progress * reversibility / cost
+    if not math.isfinite(result):
+        raise ValueError("goal score is not representable as a finite float")
+    return result
 
 
 def queue(candidates, k):
