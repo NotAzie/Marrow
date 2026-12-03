@@ -738,6 +738,11 @@ checkpoint writers remain unsupported; directory fsync and process-restart
 tests still do not establish power-loss durability or an atomic transaction
 across data and sandbox roots. These checks are engineering evidence for this
 storage path, not evidence that all filesystem failure modes are exhausted.
+An added subprocess test calls `os._exit` after flushing bytes to a uniquely
+named stage: the previous destination remains intact, and the next
+reference-index rebuild removes the orphan stage without deleting an ordinary
+user `.tmp` file. This tests process termination only, not host-crash
+durability.
 
 **Engineering decision:** make the bounded sync paths strict rather than
 silently best-effort; do not migrate to SQLite or claim complete durability.

@@ -680,6 +680,62 @@ class TestCheckpoint(unittest.TestCase):
             self.assertEqual(user_file.read_text(encoding="utf-8"), "keep")
             self.assertIn("user-data.tmp", checkpoint._manifest()["sandbox"])
 
+    def test_process_exit_orphan_stage_is_cleaned_on_checkpoint_rebuild(self):
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+        from marrow.hands import checkpoint
+
+        with support.temp_dir(), support.isolated_store() as root:
+            checkpoint_dir = root / "checkpoints"
+            checkpoint_dir.mkdir()
+            target = checkpoint_dir / "staged-record.bin"
+            target.write_bytes(b"previous")
+            user_file = root / "user-data.tmp"
+            user_file.write_text("keep", encoding="utf-8")
+            child_code = """
+import os
+from marrow import storage
+original = storage.tempfile.NamedTemporaryFile
+class ExitAfterWrite:
+    def __init__(self, *args, **kwargs):
+        self.handle = original(*args, **kwargs)
+    def __enter__(self):
+        self.handle.__enter__()
+        return self
+    def __exit__(self, *args):
+        return self.handle.__exit__(*args)
+    def __getattr__(self, name):
+        return getattr(self.handle, name)
+    def write(self, data):
+        self.handle.write(data)
+        self.handle.flush()
+        os._exit(73)
+storage.tempfile.NamedTemporaryFile = ExitAfterWrite
+storage.atomic_write_bytes(os.environ["TARGET"], b"unfinished")
+"""
+            env = os.environ.copy()
+            env["TARGET"] = str(target)
+            crashed = subprocess.run(
+                [sys.executable, "-c", child_code],
+                cwd=Path(__file__).resolve().parents[2],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+
+            self.assertEqual(crashed.returncode, 73, crashed.stderr)
+            self.assertEqual(target.read_bytes(), b"previous")
+            self.assertEqual(len(list(checkpoint_dir.glob(".marrow-*.tmp"))), 1)
+
+            checkpoint.save(support.make_state())
+
+            self.assertEqual(list(checkpoint_dir.glob(".marrow-*.tmp")), [])
+            self.assertEqual(user_file.read_text(encoding="utf-8"), "keep")
+
     def test_checkpoint_rebuilds_same_size_corrupt_blob_before_reuse(self):
         import hashlib
         from marrow.hands import checkpoint
