@@ -156,6 +156,18 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertIn("not open-ended intent", entry["limit"])
         self.assertIn("multi-step tasks", entry["limit"])
 
+    def test_formal_logical_inference_is_absent_from_current_mechanisms(self):
+        from marrow.self.capabilities import render, scorecard
+
+        entry = next(row for row in scorecard() if row["name"] == "Formal logical inference")
+        self.assertEqual(entry["status"], "Absent")
+        self.assertIn("explicit predicates", entry["evidence"])
+        self.assertIn("lexical overlap", entry["evidence"])
+        self.assertIn("entailment", entry["limit"])
+        self.assertIn("satisfiability solver", entry["limit"])
+        self.assertIn("do not establish general reasoning", entry["limit"])
+        self.assertIn("| Formal logical inference | Absent |", render())
+
     def test_environment_adapter_is_not_claimed_as_policy_grounding(self):
         from marrow.self.capabilities import scorecard
 

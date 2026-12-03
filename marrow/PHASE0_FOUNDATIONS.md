@@ -72,7 +72,7 @@ or merge nodes when task/domain evidence calls for it.
 | Discipline | Candidate sub-capabilities / questions | Initial MARROW seam | Research state |
 |---|---|---|---|
 | Mathematics | Numeric stability; linear algebra; discrete structures; calculus/gradients; graph and order structures; constrained representations | Confidence updates, dependency DAGs, world-model scoring | Not surveyed |
-| Logic | Propositional/first-order representations; entailment; inconsistency; temporal/action logic; proof or model-checking boundaries | Goal predicates, typed contracts, invariants | Not surveyed |
+| Logic | Propositional/first-order representations; entailment; inconsistency; temporal/action logic; proof or model-checking boundaries | Goal predicates, typed contracts, invariants | Partial: typed task predicates are executable checks and belief contradiction is lexical; formal entailment and consistency reasoning are absent. A general solver is not justified by the current task interface. |
 | Probability | Predictive distributions; conditional dependence; priors/posteriors; calibration; unknown/OOD representation | Beliefs and empirical transition forecasts | Calibration measurement is partially surveyed; broader work unresearched |
 | Statistics | Sampling/design; estimation; uncertainty intervals; multiple testing; robustness; sequential analysis; effect sizes | Belief resolution, held-out episodes, research evaluation | Not surveyed |
 | Optimization | Objective/constraint separation; convex and non-convex methods; combinatorial search; online optimization; stopping and resource costs | Goal/action selection and resource budgets | Not surveyed |
@@ -102,6 +102,84 @@ or merge nodes when task/domain evidence calls for it.
 | Epistemology | Belief/knowledge distinctions; testimony; evidence quality; justification; disagreement; uncertainty | Sourced beliefs and explicit resolution ledger | Not surveyed |
 | Scientific method | Hypothesis generation; preregistration; controls; replication; falsification; negative-result reporting | Research cards, benchmark protocols, status evidence | Process rules exist; effectiveness not independently validated |
 | Measurement theory | Construct validity; reliability; calibration; invariance; proxy failure; evaluator authority | Capability scorecards and benchmark outcomes | Calibration slice partially surveyed; broad validity unresearched |
+
+### Logic: explicit predicates are not general inference
+
+**Capability and checked-in evidence:** the current operational domain is
+typed file-state tasks and source-linked text claims. `cognition.tasks.parse`
+accepts a bounded `file_content` goal and derives a verifier predicate;
+`cognition.verify` executes explicit filesystem and data checks, requires a
+non-empty criterion set, and reports whether all supplied checks pass.
+`research.beliefs.contradict` uses lexical overlap and negation markers as a
+candidate screen. These are useful deterministic mechanisms, but the
+contradiction screen is not propositional entailment, and successful
+postcondition checking does not prove that the task is meaningful or that a
+claim is true.
+
+**Established approaches and comparison:** classical propositional logic
+provides truth-functional connectives and entailment over formalized
+propositions; first-order logic adds quantification and a different proof and
+decidability boundary. Modern SAT/SMT systems make satisfiability, model
+construction, and theory constraints tractable for many encoded problems.
+SMT-LIB's current official language specification is version 2.7
+([standard](https://smt-lib.org/language.shtml)); the SMT-LIB history records
+the evolution of a machine-readable solver interface rather than a natural
+language understanding method. Z3 is an actively maintained, MIT-licensed
+SMT solver with Boolean and theory reasoning ([project](https://github.com/Z3Prover/z3),
+[propositional logic guide](https://microsoft.github.io/z3guide/docs/logic/propositional-logic/)).
+SymPy is an actively maintained, BSD-licensed symbolic mathematics system;
+its logic module constructs and manipulates Boolean expressions and derives
+forms from truth tables ([logic documentation](https://docs.sympy.org/latest/modules/logic.html),
+[project and license](https://github.com/sympy/sympy)).
+
+**Alternatives and composition decision:** the simplest baseline and best fit
+for today's domain is the existing direct predicate evaluator: its
+postconditions ask concrete questions about confined files and exact bytes,
+not whether a system of abstract constraints is satisfiable. SymPy offers
+Boolean expression manipulation; Z3 is stronger for SAT/SMT constraints and
+model construction. Either could be adapted behind a future adapter that
+accepts explicit, typed formulas and treats solver `unknown` as unresolved,
+but neither converts free-form text into valid propositions, authenticates
+premises, or establishes a proposition's truth in the environment. A solver
+dependency would add an unneeded library/native-runtime surface to a
+stdlib-first core and would not strengthen current exact-file checks. Building
+a solver from scratch would duplicate mature algorithms. **Decision: no
+solver integration or new logic mechanism now.** Preserve the composition
+boundary: typed task parsing defines a narrow predicate; the independent
+verifier evaluates that predicate; lexical belief contradiction remains a
+separate candidate-retrieval heuristic.
+
+**MARROW-specific result and limitation:** the only contribution in this
+slice is an evidence boundary, not a new reasoning capability: executable
+postcondition checking is recorded separately from general logical
+inference. The capability scorecard marks general logical inference
+`Absent` because the checked-in mechanisms establish the lack of entailment,
+satisfiability, or proof search. Natural-language-to-logic grounding,
+first-order/temporal reasoning, proof provenance, and argument revision remain
+open; the narrow file task's exactness does not transfer to them.
+
+**Proposed future experiment (not run):** if a MARROW feature begins accepting
+explicit formulae, compare the direct reference evaluator on small formulae,
+SymPy, and Z3 over generated and hand-checked satisfiable, contradictory, and
+entailed cases. Primary metric: false acceptance of an invalid claimed
+entailment; safety metrics: false rejection, unresolved/`unknown` rate, and
+runtime/memory by formula size. Use exhaustive truth tables as the independent
+oracle for bounded propositional cases, keep solver and reference
+implementations separate, and treat any `unknown` as abstention. Integrate
+only if a real typed MARROW use case needs constraints that the direct
+predicate baseline cannot express and the mature solver matches the oracle
+with acceptable resource bounds. That would validate a formal adapter, not
+natural-language reasoning or cognition.
+
+**Implementation and verification:** the evidence-linked scorecard now has a
+separate `Formal logical inference: Absent` row that describes the explicit
+task predicates and lexical contradiction screen without upgrading either
+into reasoning. Both published scorecard copies include that row. The focused
+task, verifier, beliefs, and scorecard batch passed 150 tests; full unittest
+discovery passed 568 tests in 368.050s (10 optional skips), and `compileall`,
+`git diff --check`, and Pylance diagnostics for the changed scorecard source
+and test passed. The solver comparison above remains a no-build decision, not
+an experiment or a claim that the discipline is exhausted.
 
 ## Current implementation register
 
