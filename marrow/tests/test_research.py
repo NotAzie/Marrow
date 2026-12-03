@@ -8,6 +8,49 @@ from marrow.tests import support
 HAS_PYPDF = importlib.util.find_spec("pypdf") is not None
 
 
+class TestCalibrationStudy(unittest.TestCase):
+    def test_population_error_is_zero_for_calibrated_forecasts(self):
+        from marrow.research.calibration_study import _population_error
+
+        self.assertAlmostEqual(
+            _population_error("uniform", lambda probability: probability),
+            0.0,
+            places=12,
+        )
+
+    def test_clustered_samples_share_forecast_probability_per_group(self):
+        import random
+        from marrow.research.calibration_study import (
+            _forecast,
+            _sample,
+        )
+
+        rows = _sample(
+            random.Random(7),
+            10,
+            "uniform",
+            "clustered_5",
+            lambda probability: _forecast(probability, "overconfident"),
+        )
+        self.assertEqual(len(rows), 10)
+        self.assertEqual(len({row[0] for row in rows[:5]}), 1)
+        self.assertEqual(len({row[0] for row in rows[5:]}), 1)
+        self.assertNotEqual(rows[0][0], rows[5][0])
+
+    def test_equal_frequency_estimator_uses_rank_bins(self):
+        from marrow.research.calibration_study import _ece
+
+        rows = [(0.1, 0), (0.2, 0), (0.3, 1), (0.9, 1)]
+        self.assertAlmostEqual(_ece(rows, 2), 0.125)
+        self.assertAlmostEqual(_ece(rows, 2, equal_frequency=True), 0.275)
+
+    def test_confirmatory_run_requires_frozen_threshold(self):
+        from marrow.research.calibration_study import run_study
+
+        with self.assertRaisesRegex(ValueError, "requires the frozen pilot threshold"):
+            run_study("confirmatory")
+
+
 @unittest.skipUnless(HAS_PYPDF, "pypdf is not installed; run the suite with .venv/bin/python")
 class TestExtract(unittest.TestCase):
     def test_text_from_the_pdf_fixture(self):

@@ -145,6 +145,15 @@ or merge nodes when task/domain evidence calls for it.
   fixed-bin ECE as a complete calibration verdict; those image-classification
   results do not directly establish a preferred estimator for MARROW's
   one-outcome-per-fact ledger.
+- **Finite-sample estimation alternative:** Kumar, Liang, and Ma, “Verified
+  Uncertainty Calibration,” NeurIPS 2019 spotlight,
+  [arXiv:1909.10155](https://arxiv.org/abs/1909.10155). They distinguish
+  recalibrators from estimators of true calibration error, analyze sample
+  efficiency, and propose scaling-binning and improved calibration-error
+  estimation. Their results concern classifier probability outputs and
+  supported data assumptions, not authenticated or dependent belief
+  resolution records; this remains a possible offline comparison, not
+  justification for adding a runtime dependency.
 - **Alternative scope:** Kuleshov et al., “Accurate Uncertainties for Deep
   Learning Using Calibrated Regression,” ICML 2018,
   [paper](https://arxiv.org/abs/1807.00263), and Levi et al., “Evaluating and
@@ -262,18 +271,74 @@ and stratification by declared source/domain will better distinguish genuine
 confidence miscalibration from binning and composition effects than the
 current five-bin ECE alone.
 
-**Proposed exploratory experiment (not run):** generate known binary
-probability/outcome populations spanning calibrated, overconfident,
-underconfident, subgroup-shifted, and dependent-review cases; vary sample size
-and confidence distribution. Compare the current five-bin ECE, uniform and
-adaptive binning, Brier score, and selected netcal metrics if input contracts
-fit. Report bias, interval coverage where applicable, ranking stability across
-bin choices, subgroup sensitivity, runtime, and failure under dependent
-samples. Use independent random seeds; separate method-selection simulations
-from confirmatory cases. Establish a minimum practically meaningful
-improvement and thresholds from exploratory variance before confirmatory
-evaluation. No real-data claim is permitted until an evaluator/source protocol
-and representative sampling frame are specified.
+**Preregistered synthetic measurement study (decision frozen before running):**
+compare the production-like five-bin equal-width ECE with ten-bin
+equal-frequency ECE as estimators of the same population binary calibration
+error. Also report ten-bin equal-width ECE as a secondary comparator; Brier
+score remains a separate proper overall score, not a calibration-error
+substitute. Generate latent event probability `p` from either Uniform[0.01,
+0.99] or a 50/50 mixture of Uniform[0.01, 0.20] and Uniform[0.80, 0.99].
+Generate forecasts `q` by identity, `logistic(2*logit(p))`, or
+`logistic(0.5*logit(p))`, and outcomes from Bernoulli(p). For each monotone
+forecast transform the population calibration error is `E[abs(p-q)]`; compute
+it by a fixed deterministic 100,000-point midpoint quadrature under the
+specified probability distribution. Use n=50, 200, and 1,000. A clustered
+stress condition uses clusters of five outcomes sharing one sampled p (with
+conditional Bernoulli outcomes); it is reported separately because those
+observations are dependent. The equal-frequency method uses stable sorting and
+ten approximately equal-count bins.
+
+Use 500 pilot replications from a fixed seed block, then freeze the threshold
+`delta = 2 * SD(paired baseline-minus-alternative absolute-error differences)
+/ sqrt(500)` from the primary pilot cases. Primary cases are the three forecast
+transforms, Uniform p, independent outcomes, and n in {200, 1,000}; aggregate
+within each seed across these six matched cases. The confirmatory block uses
+2,000 disjoint seeds and no method or threshold changes. Adopt no production
+metric change unless the confirmatory 95% normal interval for mean paired
+improvement is wholly above `delta` and no individual n>=200 iid or clustered
+stress case has the alternative's MAE worse by more than `delta`. Report bias,
+MAE, Monte Carlo SD, Brier context, and the worst-case stress difference;
+do not infer evaluator independence, real-data validity, or system competence
+from synthetic outcomes. If the gate fails, retain the current descriptive
+metrics and report the null/negative result. The seed schedule, estimands,
+methods, sample sizes, and decision rule are fixed here before pilot execution.
+
+**Unresolved extensions (not run):** evaluate subgroup-specific forecast
+distortion, temporal prevalence shift, missing-not-at-random outcomes, and
+formal coverage intervals for estimator error; compare verified calibration
+estimators only if their assumptions and data interface transfer. Any such
+study must use independent random seeds, keep method selection separate from
+confirmation, and freeze decision thresholds from pilot variance before
+confirmatory evaluation. No real-data claim is permitted until an
+evaluator/source protocol and representative sampling frame are specified.
+
+**Pilot threshold frozen before confirmation:** the preregistered pilot used
+the 500 seeds at offset 0. The primary paired absolute-error improvement
+(five-bin fixed-width MAE minus ten-bin equal-frequency MAE), averaged per seed
+over the six primary cases, was -0.0059773; its across-seed SD was 0.0053563
+and SE was 0.00023954. Therefore the predeclared threshold is
+`delta = 2*SE = 0.00047908`. The pilot itself disfavors the proposed
+alternative: it has negative mean benefit, and the worst n>=200 iid/cluster
+stress harm was +0.029239 MAE (bimodal, n=200, calibrated transform). The
+confirmatory seeds remain untouched. This pilot-derived threshold and the
+fixed protocol above will not be changed after viewing confirmation results.
+
+**Confirmatory result:** [`research/calibration_study.py`](./research/calibration_study.py)
+implements the frozen seed schedule, population quadrature, estimators, and
+summaries using only the Python standard library. The separate 2,000-replication
+confirmatory block began at seed offset 1,000,000. Primary improvement was
+-0.006079 ECE MAE (95% normal interval [-0.006315, -0.005843]), below the
+frozen positive threshold and in the direction favoring the current five-bin
+fixed-width estimate. The worst n>=200 iid/cluster stress difference was
++0.029158 MAE against equal-frequency ten-bin ECE (bimodal iid, n=200,
+calibrated forecasts). The preregistered decision is **retain current
+metrics**. No production estimator, dependency, or confidence claim was
+changed. This negative result applies only to the stated synthetic binary
+populations and estimand; it does not rank estimators for real, source-labelled
+belief outcomes. Reproduce the pilot with
+`.venv/bin/python -m marrow.research.calibration_study pilot`; confirmation
+requires the pilot-frozen threshold:
+`.venv/bin/python -m marrow.research.calibration_study confirmatory --threshold 0.0004790842080145461`.
 
 **Exploratory pilot (run 2026-12-02; not confirmatory):** A local
 standard-library simulation compared 10 equal-width confidence bins with 10
