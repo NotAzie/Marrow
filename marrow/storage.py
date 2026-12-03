@@ -35,6 +35,15 @@ def mkdir_durable(path):
 
 def atomic_write_text(path, text, encoding="utf-8"):
     """Replace a text file after syncing its contents and parent directory."""
+    _atomic_write(path, text, "w", encoding)
+
+
+def atomic_write_bytes(path, data):
+    """Replace a binary file after syncing its contents and parent directory."""
+    _atomic_write(path, data, "wb")
+
+
+def _atomic_write(path, data, mode, encoding=None):
     path = Path(path)
     mkdir_durable(path.parent)
     try:
@@ -50,18 +59,20 @@ def atomic_write_text(path, text, encoding="utf-8"):
 
     staging = None
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding=encoding,
-            prefix=".marrow-",
-            suffix=".tmp",
-            dir=path.parent,
-            delete=False,
-        ) as handle:
+        options = {
+            "mode": mode,
+            "prefix": ".marrow-",
+            "suffix": ".tmp",
+            "dir": path.parent,
+            "delete": False,
+        }
+        if encoding is not None:
+            options["encoding"] = encoding
+        with tempfile.NamedTemporaryFile(**options) as handle:
             staging = Path(handle.name)
             if target_mode is not None:
                 os.fchmod(handle.fileno(), target_mode)
-            handle.write(text)
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(staging, path)

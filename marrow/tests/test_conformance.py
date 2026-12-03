@@ -188,6 +188,7 @@ SIGNATURES = {
         "fsync_directory": ("path",),
         "mkdir_durable": ("path",),
         "atomic_write_text": ("path", "text", "encoding"),
+        "atomic_write_bytes": ("path", "data"),
     },
     "main.py": {"main": ("argv",)},
 }

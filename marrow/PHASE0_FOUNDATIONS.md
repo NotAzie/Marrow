@@ -723,6 +723,22 @@ which passed in isolation (326.698s), with subsequent full suites passing.
 No watchdog threshold was changed. Neither this test suite nor the process
 termination tests inject kernel crash or power loss.
 
+**Checkpoint staging and content-integrity follow-up:** the checkpoint code
+had fixed `.tmp` paths in manifest, blob, and restore writes; the shared
+atomic writer now handles both text and bytes with unique same-directory
+staging. A pre-existing `state.tmp`-style user file was also silently omitted
+from snapshots by a suffix-wide filter. The root walker now includes ordinary
+`.tmp` files, while reference-index rebuild removes orphan staging files only
+inside the checkpoint system's reserved metadata/blob directories. Blob
+reuse and restoration now verify both length and SHA-256, preventing a
+same-size corrupt blob from being accepted or written into a restored root.
+The current tests exercise suffix-preserving rollback, cleanup isolation,
+fixed-stage symlink resistance, and same-length corruption. Concurrent
+checkpoint writers remain unsupported; directory fsync and process-restart
+tests still do not establish power-loss durability or an atomic transaction
+across data and sandbox roots. These checks are engineering evidence for this
+storage path, not evidence that all filesystem failure modes are exhausted.
+
 **Engineering decision:** make the bounded sync paths strict rather than
 silently best-effort; do not migrate to SQLite or claim complete durability.
 SQLite's atomic-commit protocol is mature for database-resident records, but

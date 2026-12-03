@@ -6,6 +6,8 @@ import os
 import re
 from pathlib import Path
 
+from marrow.storage import atomic_write_bytes as _atomic_write_bytes
+from marrow.storage import atomic_write_text as _atomic_write_text
 from marrow.storage import fsync_directory as _fsync_dir
 from marrow.storage import mkdir_durable
 
@@ -258,7 +260,7 @@ def _walk_root(root, skip_checkpoints):
         relative = path.relative_to(root).as_posix()
         if skip_checkpoints and relative.split("/")[0] == _CHECKPOINT_DIR:
             continue
-        if path.suffix == ".tmp" or not path.is_file() or path.is_symlink():
+        if not path.is_file() or path.is_symlink():
             continue
         yield relative, path
 
@@ -272,16 +274,14 @@ def _blob_path(digest):
 def _put_blob(digest, data):
     """Store `data` under its digest, once; identical content costs nothing."""
     path = _blob_path(digest)
-    if path.is_file() and path.stat().st_size == len(data):
-        return
-    mkdir_durable(path.parent)
-    staging = path.with_name(path.name + ".tmp")
-    with staging.open("wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(staging, path)
-    _fsync_dir(path.parent)
+    if path.is_file() and not path.is_symlink():
+        existing = path.read_bytes()
+        if (
+            len(existing) == len(data)
+            and hashlib.sha256(existing).hexdigest() == digest
+        ):
+            return
+    _atomic_write_bytes(path, data)
 
 
 def _read_blob(checkpoint_id, name, blob):
@@ -291,6 +291,8 @@ def _read_blob(checkpoint_id, name, blob):
     data = path.read_bytes()
     if len(data) != blob["size"]:
         raise ValueError(f"checkpoint {checkpoint_id} has a truncated blob for {name!r}")
+    if hashlib.sha256(data).hexdigest() != blob["sha256"]:
+        raise ValueError(f"checkpoint {checkpoint_id} has a corrupt blob for {name!r}")
     return data
 
 
@@ -356,11 +358,24 @@ def _delete_unreferenced_blobs(directory, referenced):
         return
     removed = False
     for entry in sorted(directory.iterdir()):
-        if entry.is_file() and entry.suffix != ".tmp" and entry.name not in referenced:
+        if entry.is_file() and entry.name not in referenced:
             entry.unlink()
             removed = True
     if removed:
         _fsync_dir(directory)
+
+
+def _cleanup_orphan_staging():
+    for directory in (_checkpoint_dir(), _blob_dir()):
+        if not directory.is_dir():
+            continue
+        removed = False
+        for entry in directory.iterdir():
+            if entry.suffix == ".tmp" and (entry.is_file() or entry.is_symlink()):
+                entry.unlink()
+                removed = True
+        if removed:
+            _fsync_dir(directory)
 
 
 def _ensure_blob_refs():
@@ -369,6 +384,7 @@ def _ensure_blob_refs():
     key = _ref_root_key()
     if _BLOB_REF_ROOT == key:
         return True
+    _cleanup_orphan_staging()
     counts = {}
     checkpoints = {}
     for checkpoint_id in _ids():
@@ -444,13 +460,7 @@ def _revert_root(root, files, skip_checkpoints, checkpoint_id):
                 os.fsync(handle.fileno())
             continue
         data = _read_blob(checkpoint_id, name, blob)
-        staging = target.with_name(target.name + ".tmp")
-        with staging.open("wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(staging, target)
-        _fsync_dir(target.parent)
+        _atomic_write_bytes(target, data)
 
     for path in sorted(root.rglob("*"), reverse=True):
         relative = path.relative_to(root)
@@ -465,14 +475,10 @@ def _revert_root(root, files, skip_checkpoints, checkpoint_id):
 
 def _write_atomic(path, payload):
     try:
-        mkdir_durable(path.parent)
-        staging = path.with_name(path.name + ".tmp")
-        with staging.open("w", encoding="utf-8") as handle:
-            json.dump(payload, handle, sort_keys=True, allow_nan=False)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(staging, path)
-        _fsync_dir(path.parent)
+        _atomic_write_text(
+            path,
+            json.dumps(payload, sort_keys=True, allow_nan=False),
+        )
     except OSError:
         raise
     except (TypeError, ValueError) as exc:

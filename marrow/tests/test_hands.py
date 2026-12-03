@@ -496,6 +496,39 @@ class TestCheckpoint(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), '{"generation": 99}')
             self.assertEqual(list(root.glob(".marrow-*.tmp")), [])
 
+    def test_atomic_byte_write_does_not_follow_a_fixed_staging_symlink(self):
+        from marrow import storage
+
+        with support.temp_dir() as root:
+            target = root / "state.bin"
+            victim = root / "victim.bin"
+            victim.write_bytes(b"untouched")
+            target.with_name(target.name + ".tmp").symlink_to(victim)
+
+            storage.atomic_write_bytes(target, b"new bytes")
+
+            self.assertEqual(victim.read_bytes(), b"untouched")
+            self.assertFalse(target.is_symlink())
+            self.assertEqual(target.read_bytes(), b"new bytes")
+            self.assertEqual(list(root.glob(".marrow-*.tmp")), [])
+
+    def test_atomic_byte_write_cleans_staging_after_file_sync_failure(self):
+        import errno
+        from unittest import mock
+        from marrow import storage
+
+        with support.temp_dir() as root:
+            target = root / "state.bin"
+            target.write_bytes(b"previous")
+            with mock.patch.object(
+                storage.os, "fsync", side_effect=OSError(errno.EIO, "sync failed")
+            ):
+                with self.assertRaisesRegex(OSError, "sync failed"):
+                    storage.atomic_write_bytes(target, b"replacement")
+
+            self.assertEqual(target.read_bytes(), b"previous")
+            self.assertEqual(list(root.glob(".marrow-*.tmp")), [])
+
     def test_append_only_log_snapshots_store_offsets_and_truncate_on_undo(self):
         import json
         from marrow.hands import checkpoint, rollback
@@ -612,6 +645,72 @@ class TestCheckpoint(unittest.TestCase):
             self.assertEqual(_tree(blobs), (count, size),
                              "five snapshots of the same bytes must add no bytes")
             self.assertEqual(len(checkpoint.list()), 5)
+
+    def test_checkpoint_round_trips_user_files_ending_in_tmp(self):
+        from marrow.hands import checkpoint, rollback
+        with support.temp_dir() as sandbox, support.isolated_store():
+            target = sandbox / "user-data.tmp"
+            target.write_bytes(b"before")
+            checkpoint_id = checkpoint.save(support.make_state())
+            target.write_bytes(b"after")
+
+            rollback.undo(checkpoint_id)
+
+            self.assertEqual(target.read_bytes(), b"before")
+
+    def test_checkpoint_rebuild_cleans_only_internal_orphan_stages(self):
+        from unittest import mock
+        from marrow.hands import checkpoint
+        with support.temp_dir() as sandbox, support.isolated_store() as root:
+            user_file = sandbox / "user-data.tmp"
+            user_file.write_text("keep", encoding="utf-8")
+            checkpoint.save(support.make_state())
+            checkpoint_dir = root / "checkpoints"
+            blob_dir = checkpoint_dir / "blobs"
+            orphan_manifest = checkpoint_dir / ".marrow-abandoned.tmp"
+            orphan_blob = blob_dir / ".marrow-abandoned.tmp"
+            orphan_manifest.write_text("partial", encoding="utf-8")
+            orphan_blob.write_bytes(b"partial")
+
+            with mock.patch.object(checkpoint, "_BLOB_REF_ROOT", None):
+                checkpoint.save(support.make_state(tick=1))
+
+            self.assertFalse(orphan_manifest.exists())
+            self.assertFalse(orphan_blob.exists())
+            self.assertEqual(user_file.read_text(encoding="utf-8"), "keep")
+            self.assertIn("user-data.tmp", checkpoint._manifest()["sandbox"])
+
+    def test_checkpoint_rebuilds_same_size_corrupt_blob_before_reuse(self):
+        import hashlib
+        from marrow.hands import checkpoint
+        with support.temp_dir() as sandbox, support.isolated_store() as root:
+            target = sandbox / "note.bin"
+            target.write_bytes(b"good")
+            checkpoint.save(support.make_state())
+            digest = hashlib.sha256(b"good").hexdigest()
+            blob = root / "checkpoints" / "blobs" / digest
+            blob.write_bytes(b"evil")
+
+            checkpoint._put_blob(digest, b"good")
+
+            self.assertEqual(blob.read_bytes(), b"good")
+
+    def test_revert_refuses_a_same_size_corrupt_blob_before_replacing_target(self):
+        import hashlib
+        from marrow.hands import checkpoint, rollback
+        with support.temp_dir() as sandbox, support.isolated_store() as root:
+            target = sandbox / "note.bin"
+            target.write_bytes(b"good")
+            checkpoint_id = checkpoint.save(support.make_state())
+            digest = hashlib.sha256(b"good").hexdigest()
+            (root / "checkpoints" / "blobs" / digest).write_bytes(b"evil")
+            target.write_bytes(b"after")
+
+            with self.assertRaisesRegex(RuntimeError, "corrupt blob"):
+                rollback.undo(checkpoint_id)
+
+            self.assertEqual(target.read_bytes(), b"after")
+            self.assertIn(checkpoint_id, checkpoint.list())
 
     def test_an_added_file_costs_only_its_own_bytes(self):
         from marrow.hands import checkpoint
