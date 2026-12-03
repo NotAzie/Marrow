@@ -739,6 +739,19 @@ class TestImprovement(unittest.TestCase):
 
 
 class TestNarrative(unittest.TestCase):
+    def test_append_syncs_the_parent_directory(self):
+        from unittest import mock
+        from marrow.self import narrative
+
+        with support.isolated_store() as root:
+            with mock.patch.object(
+                narrative,
+                "fsync_directory",
+                wraps=narrative.fsync_directory,
+            ) as sync:
+                narrative.append({"t": 1, "kind": "act", "text": "I acted."})
+            sync.assert_called_once_with(root)
+
     def test_append_only_and_first_person(self):
         from marrow.self import narrative
         with support.isolated_store():
@@ -791,6 +804,19 @@ class TestNarrative(unittest.TestCase):
 
 
 class TestJournal(unittest.TestCase):
+    def test_write_syncs_the_parent_directory(self):
+        from unittest import mock
+        from marrow.self import journal
+
+        with support.isolated_store() as root:
+            with mock.patch.object(
+                journal,
+                "fsync_directory",
+                wraps=journal.fsync_directory,
+            ) as sync:
+                journal.write({"tick": 1, "summary": "first wake"})
+            sync.assert_called_once_with(root)
+
     def test_one_entry_per_wake_cycle(self):
         from marrow.self.journal import write
         with support.isolated_store():

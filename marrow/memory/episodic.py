@@ -5,6 +5,8 @@ import math
 import os
 from pathlib import Path
 
+from marrow.hands.durability import fsync_directory, mkdir_durable
+
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
 REQUIRED_FIELDS = ("t", "kind", "body")
@@ -14,7 +16,7 @@ def append(entry):
     """Store `entry` and return its id. Writes nothing the log can later edit."""
     _check_entry(entry)
     path = _store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(path.parent)
     previous = _tail_records(1)
     number = int(previous[-1]["id"].split("-")[1]) + 1 if previous else 1
     record_id = f"ep-{number}"
@@ -23,6 +25,7 @@ def append(entry):
         handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
+    fsync_directory(path.parent)
     return record_id
 
 

@@ -5,6 +5,8 @@ import math
 import os
 from pathlib import Path
 
+from marrow.hands.durability import fsync_directory, mkdir_durable
+
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
 RECENT_LIMIT = 20
@@ -17,7 +19,7 @@ def append(event):
     _check_event(event)
 
     path = _store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(path.parent)
     previous = _tail_records(1)
     number = int(previous[-1]["id"].split("-")[1]) + 1 if previous else 1
     entry_id = f"nar-{number}"
@@ -26,6 +28,7 @@ def append(event):
         handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
+    fsync_directory(path.parent)
     return entry_id
 
 

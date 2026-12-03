@@ -5,6 +5,8 @@ import math
 import os
 from pathlib import Path
 
+from marrow.hands.durability import fsync_directory, mkdir_durable
+
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
 REQUIRED_FIELDS = ("tick", "summary")
@@ -22,13 +24,14 @@ def write(entry):
     if previous is not None and tick <= previous["entry"]["tick"]:
         raise ValueError(f"wake cycle {tick} must follow tick {previous['entry']['tick']}")
 
-    path.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(path.parent)
     entry_id = f"jrn-{tick}"
     record = {"id": entry_id, "entry": _copy(entry)}
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
+    fsync_directory(path.parent)
     return entry_id
 
 

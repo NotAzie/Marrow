@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+from marrow.hands.durability import fsync_directory, mkdir_durable
+
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
 
@@ -32,13 +34,14 @@ def reply(text):
         raise ValueError("reply text must be a non-empty string")
 
     path = _path("outbox.jsonl")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(path.parent)
     delivery_id = f"out-{_count(path) + 1}"
     record = {"id": delivery_id, "text": text}
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
+    fsync_directory(path.parent)
     return delivery_id
 
 
@@ -68,12 +71,14 @@ def _load(path):
 
 
 def _write_atomic(path, messages):
+    mkdir_durable(path.parent)
     staging = path.with_name(path.name + ".tmp")
     with staging.open("w", encoding="utf-8") as handle:
         json.dump(messages, handle, sort_keys=True, allow_nan=False)
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(staging, path)
+    fsync_directory(path.parent)
 
 
 def _count(path):

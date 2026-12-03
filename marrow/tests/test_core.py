@@ -233,6 +233,30 @@ class TestRng(unittest.TestCase):
 
 
 class TestTick(unittest.TestCase):
+    def test_inbox_directory_sync_failure_rolls_back_message_consumption(self):
+        import errno
+        import json
+        from unittest import mock
+        from marrow.hands import checkpoint
+        from marrow.senses import user
+        from marrow.core.tick import run_tick
+
+        with support.isolated_store() as root:
+            inbox = root / "inbox.json"
+            inbox.write_text(json.dumps([
+                {"id": "message-1", "text": "hello", "read": False},
+            ]), encoding="utf-8")
+            with mock.patch.object(
+                user,
+                "fsync_directory",
+                side_effect=OSError(errno.EIO, "sync failed"),
+            ):
+                with self.assertRaisesRegex(OSError, "sync failed"):
+                    run_tick(support.make_state())
+
+            self.assertFalse(json.loads(inbox.read_text(encoding="utf-8"))[0]["read"])
+            self.assertEqual(checkpoint.list(), [])
+
     def test_legacy_objective_acceptance_mismatch_is_rejected_before_execution(self):
         import json
         import os

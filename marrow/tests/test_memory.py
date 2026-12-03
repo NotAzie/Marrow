@@ -6,6 +6,19 @@ from marrow.tests import support
 
 
 class TestEpisodic(unittest.TestCase):
+    def test_append_syncs_the_parent_directory(self):
+        from unittest import mock
+        from marrow.memory import episodic
+
+        with support.isolated_store() as root:
+            with mock.patch.object(
+                episodic,
+                "fsync_directory",
+                wraps=episodic.fsync_directory,
+            ) as sync:
+                episodic.append(support.make_episode(t=1))
+            sync.assert_called_once_with(root)
+
     def test_tail_is_append_order_oldest_first(self):
         from marrow.memory import episodic
         with support.isolated_store():

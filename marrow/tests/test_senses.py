@@ -298,6 +298,30 @@ class TestPapers(unittest.TestCase):
 
 
 class TestUser(unittest.TestCase):
+    def test_reply_and_inbox_replacement_sync_the_parent_directory(self):
+        from unittest import mock
+        from marrow.senses import user
+
+        with support.isolated_store() as root:
+            with mock.patch.object(
+                user,
+                "fsync_directory",
+                wraps=user.fsync_directory,
+            ) as sync:
+                user.reply("queued")
+            sync.assert_called_once_with(root)
+
+            (root / "inbox.json").write_text(json.dumps([
+                {"id": "message-1", "text": "hello", "read": False},
+            ]), encoding="utf-8")
+            with mock.patch.object(
+                user,
+                "fsync_directory",
+                wraps=user.fsync_directory,
+            ) as sync:
+                user.pending()
+            sync.assert_called_once_with(root)
+
     def test_pending_with_nothing_waiting_is_an_empty_list(self):
         from marrow.senses.user import pending
         with support.isolated_store():
