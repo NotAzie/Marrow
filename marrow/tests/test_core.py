@@ -153,9 +153,35 @@ class TestRng(unittest.TestCase):
     def test_same_seed_same_sequence(self):
         from marrow.core.rng import Rng
         seq = ["a", "b", "c"]
-        a, b = Rng(11), Rng(11)
-        self.assertEqual([a.choice(seq) for _ in range(20)],
-                         [b.choice(seq) for _ in range(20)])
+        for seed in (11, -11, 10**1000):
+            with self.subTest(seed_digits=len(str(abs(seed)))):
+                a, b = Rng(seed), Rng(seed)
+                self.assertEqual([a.choice(seq) for _ in range(20)],
+                                 [b.choice(seq) for _ in range(20)])
+
+    def test_seed_requires_a_non_boolean_integer(self):
+        from marrow.core.rng import Rng
+
+        for seed in (None, True, False, 1.0, "1", b"1", bytearray(b"1")):
+            with self.subTest(seed=repr(seed)):
+                with self.assertRaisesRegex(TypeError, "seed must be an int"):
+                    Rng(seed)
+
+    def test_integer_seed_reproduces_draws_across_processes(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        code = (
+            "from marrow.core.rng import Rng; "
+            "rng = Rng(-37); "
+            "print([rng.pick(range(97)) for _ in range(20)])"
+        )
+        command = [sys.executable, "-c", code]
+        cwd = Path(__file__).resolve().parents[2]
+        first = subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=True)
+        second = subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=True)
+        self.assertEqual(first.stdout, second.stdout)
 
     def test_weighted_never_picks_zero_weight(self):
         from marrow.core.rng import Rng

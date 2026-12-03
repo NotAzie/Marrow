@@ -19,6 +19,8 @@ class Rng:
     """
 
     def __init__(self, seed):
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise TypeError("seed must be an int")
         self._random = random.Random(seed)
 
     def choice(self, seq):
