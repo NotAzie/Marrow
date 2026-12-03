@@ -109,6 +109,7 @@ or merge nodes when task/domain evidence calls for it.
 |---|---|---|---|---|---|
 | Finite numeric inputs for Beta-Bernoulli confidence summaries | Probability, numerical analysis, software contracts | [`research/beliefs.py`](./research/beliefs.py) `revision` used range checks for confidence but accepted `NaN` and positive infinity for `prior_weight`; tiny finite weights could underflow both Beta parameters to zero | Adapt existing stdlib implementation; reject non-finite numeric values and prior weights whose derived parameters cannot both be represented. Keep the existing model, API shape, and no-dependency policy. | [`tests/test_research.py`](./tests/test_research.py) covers NaN, both infinities, minimum positive subnormal, huge integers, and a 45-case confidence/prior/outcome boundary grid. The full research test module (34 tests) and project conformance tests (12 tests) pass. This arithmetic guard has no meaningful benchmark metric; it changes no hot path or algorithmic complexity. | The posterior still assumes exchangeable independent binary outcomes and a user-selected prior strength. The resolution ledger does not authenticate evaluators, ensure representative sampling, or establish truth. |
 | Finite and domain-correct drive arithmetic | Mathematics, numerical analysis, control-state contracts | [`core/drives.py`](./core/drives.py) accepted NaN time in `decay`, which could propagate a NaN into drive state; `satisfy` accepted negative reductions contrary to its contract; `demote_stalled` accepted fractional tick counts and did not validate per-goal progress ticks | Preserve standard-library floating-point semantics; reject non-finite numeric values, require nonnegative drive reductions, and enforce nonnegative integer tick fields and thresholds. Do not introduce NumPy/Decimal for bounded [0,1] state and scalar decay. | [`tests/test_core.py`](./tests/test_core.py) checks NaN/infinities/oversized integers across drive APIs, zero/negative satisfaction, malformed goal timestamps, integer thresholds, and a 25-case finite-unit-interval decay grid through `dt=1e308`. Core (65 tests), combined core/cognition (135 tests), lifecycle/whole-organism (19 tests), and conformance (12 tests) passed. The guards add no meaningful hot-path benchmark target. | These are input and state invariants, not evidence that the hand-authored drive model is psychologically valid or that its thresholds optimize behavior. Long-duration behavior still needs environment-linked evaluation. |
+| Separate drive state from learned preferences | Dynamical systems, control theory, decision theory, measurement theory | `core/tick.py::_appraise` decayed each drive, multiplied curiosity/competence/safety by its adaptive value weight, then `run_tick` passed the same weights to `resolve_conflict`; before the change, a deterministic 500-tick trace drove competence/safety from 0.5 to saturation by tick 9 at weight 1.2. | Remove preference-weight multiplication from state appraisal; preserve homeostatic state updates and safety floor, and apply learned weights once at conflict arbitration. This is a semantic separation, not a new control algorithm or dependency. | Regression proves same appraised state under different weights while weighted conflict selection still changes. Core, cognition, entry, self-model, lifecycle, and whole-organism tests pass (232 tests, 28.786s) in `.venv`. A 500-tick post-change stress test across weights 0.5, 1.0, 1.2, and 1.5 confirms identical finite [0,1] trajectories and safety floor; curiosity reaches 1.0 at tick 24. Pylance reports no diagnostics in `core/tick.py` or `self/capabilities.py`; `test_core.py` has two pre-existing unused-import warnings outside the changed lines. | Setpoints and curiosity's homeostatic gain remain hand-authored; under no measured progress curiosity still reaches 1.0 by tick 24 at the default weight. The change does not establish optimal drive dynamics or beneficial value adaptation. |
 | Bounded appraisal of verified learning progress | Measurement theory, numerical analysis, control-state contracts | [`core/tick.py`](./core/tick.py) averaged JSON-native per-skill `learning_progress` values after checking only their numeric type and attempt count; arbitrary-size JSON integers can overflow when divided into a float, and finite values outside the success-rate-difference range [-1, 1] could distort curiosity regulation | Preserve the standard-library runtime and current valid behavior; include only finite, non-boolean progress values within the mathematical difference range [-1, 1]. Ignore malformed stored metrics rather than clamp them into plausible evidence or reject the entire persisted state. | Adversarial regression test compares appraisal with neutral progress against oversized positive/negative integers and finite out-of-range values. Core (66 tests), combined core/cognition (136 tests), lifecycle/whole-organism (19 tests), and conformance (12 tests) passed; compile and `git diff --check` passed. Pylance reports no diagnostics in `core/tick.py`; its only test-file warnings are pre-existing unused imports outside the changed lines. No hot-path performance target is warranted for a short per-skill list. | This guards the use of a measured statistic; it does not validate the success-rate measure, evaluator independence, or the causal claim that progress should alter curiosity. |
 | Numerically stable UCB exploration for large counts | Probability, decision theory, optimization, numerical analysis | [`cognition/goals.py`](./cognition/goals.py) computes the exploration bonus by converting arbitrary-size integer counters to floats; a valid 1,001-digit task count raises `OverflowError` during action scoring | Preserve the original expression for ordinary counts; use its algebraically equivalent log-space form only when float conversion overflows. Python's [`math.log`](https://docs.python.org/3/library/math.html#math.log) handles large positive integers, so no arbitrary cap, arbitrary-precision dependency, or change to the UCB policy is needed. | Existing ordinary-count UCB assertion protects scores for the normal domain; adversarial tests cover a 1,001-digit balanced counter and a huge total with zero exposure, requiring finite scores. Cognition/core (137 tests), lifecycle/whole-organism (19 tests), and conformance (12 tests) passed; compile and `git diff --check` passed. Pylance reports only two pre-existing unused-symbol warnings in `goals.py`, outside the edited code. | This fixes numeric evaluation, not the empirical validity of the UCB assumptions, reward definition, tie policy, or observed task-success data. |
 | Finite random bounds and overflow-safe weighted sampling | Probability, numerical analysis, software contracts | [`core/rng.py`](./core/rng.py) implemented `lo + (hi-lo)*U`, which returned infinity for finite bounds `[-1e308, 1e308]`; weighted sampling over `[1e308, 1e308]` overflowed its total and indexed past the item list. NaN, infinity, and boolean weights were also accepted. | Retain the standard-library `random.Random` source and reproducibility contract. Use convex interpolation only when a finite span cannot be represented, clamp to the greatest float below `hi`, reject invalid scalar bounds/weights, and normalize weights only when direct cumulative summation overflows. The official [`random.uniform`](https://docs.python.org/3/library/random.html#random.uniform) implementation follows the same subtraction-based formula, while [`math.nextafter`](https://docs.python.org/3/library/math.html#math.nextafter) supplies the adjacent representable half-open bound; no new package or RNG replacement is justified. | Adversarial tests cover extreme finite bounds, invalid bounds/weights (including invalid trailing weights after overflow), overflowing finite totals, arbitrary-size and mixed-type weights, and seeded equal-weight selection. Core/cognition (140 tests), lifecycle/whole-organism (19 tests), and conformance (12 tests) passed; compile and `git diff --check` passed. Pylance reports no diagnostics in `core/rng.py`; its only test-file warnings are pre-existing unused imports outside the edited lines. | The Mersenne Twister is deterministic simulation randomness, not cryptographic entropy; this change does not evaluate distribution quality or establish randomness sufficient for safety-critical choices. |
@@ -253,6 +254,65 @@ assessments; safety measures include false rejection of legitimate reviewers,
 availability under authority outage, and unauthorized trust changes. Do not
 run or report a security claim until the trust authority and threat model are
 specified.
+
+### Control and homeostatic drive dynamics
+
+**Established implementation fact:** `core.drives.decay` applies
+`exp(-0.1 * dt)`. At the normal one-second tick, `_appraise` multiplies
+curiosity, competence, and safety levels by their adaptive value weight, then
+`run_tick` passes those same weights to the deficit-based conflict resolver.
+For a constant weight `w` and absent other inputs, the unsaturated recurrence
+for competence is `x[t+1] = w * exp(-0.1) * x[t]`; it contracts only when
+`w < exp(0.1) ~= 1.1052`, and otherwise grows to the [0, 1] clamp. This is a
+property of the checked-in equation, not an empirical stability guarantee.
+Curiosity also receives a no-learning-progress homeostatic increment, while
+safety has a fixed floor, so their trajectories differ.
+
+**Observed trace:** a deterministic in-memory stress probe ran the actual
+`_appraise` for 500 consecutive ticks from drive levels 0.5, with empty skill
+progress and constant weights. At `w=1.0`, curiosity reached 1.0 at tick 24
+while competence decayed to 0; at `w=1.2`, curiosity saturated by tick 4 and
+competence/safety by tick 9; at `w=1.5`, they saturated by ticks 2 and 3.
+At `w=0.5`, curiosity ended at 0.182621, competence at 0, and safety at its
+0.55 floor. This is a synthetic recurrence probe with no action/outcome
+feedback; it does not show real-task harm or benefit. It does show the same
+preference parameter both changes the state representation and reweights
+choice, and can dominate the state dynamics.
+
+**Alternative comparison:** keeping the current dual use is the smallest
+change but conflates preference with internal need, can make preferences
+masquerade as need satisfaction, and exposes affect labels to preference
+weights before applying the weights again in arbitration. The simplest
+principled baseline is to keep drive levels as homeostatic state and apply
+learned weights only to conflict arbitration. The recent
+[homeostatic RL perspective](https://arxiv.org/abs/2507.04998) proposes
+predictive control of internal states, but does not validate MARROW's
+hand-authored variables or gains. [Constrained Policy Optimization](https://arxiv.org/abs/1705.10528)
+provides near-constraint guarantees for policy updates under its MDP and
+trust-region assumptions, not for a direct state update. [OmniSafe](https://github.com/PKU-Alignment/omnisafe),
+an Apache-2.0 safe-RL framework with a 2024 JMLR paper, implements families
+of constrained policy algorithms and environment adapters; its repository's
+latest recorded push was 2025-03-17. This is a mature research framework, but
+its RL environment/training boundary and PyTorch stack do not fit MARROW's
+small deterministic drive recurrence. No external package is selected.
+
+**Composition decision / bounded change:** keep drive values as need state,
+the existing `resolve_conflict` weight as preference, and the safety floor as
+a fixed policy constraint. Remove the second application of preference during
+appraisal. This preserves current non-adaptive dynamics and the existing
+choice-weight interface while stopping learned preferences from directly
+changing state/affect readings. The system-specific contribution is this
+explicit seam, not a new control law.
+
+**Falsifiable follow-up:** under controlled state/action simulations, compare
+the current dual-weight policy, action-only preference weighting, and fixed
+weights. Primary outcomes: drive saturation frequency and independently scored
+task utility; verify on held-out tasks and deliberate outcome-label corruption.
+Safety outcomes: safety-floor violations and safety-critical choice reversals.
+The current one-step invariant is tested directly; freeze any statistical
+acceptance thresholds from pilot variance before a confirmatory run. Do not
+interpret a passed unit test or this synthetic trace as evidence of useful
+motivation, stable behavior in an external environment, or subjective affect.
 
 ### Causal inference composition decision
 

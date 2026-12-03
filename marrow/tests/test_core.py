@@ -988,6 +988,35 @@ class TestTick(unittest.TestCase):
             self.assertIsNone(episodic.tail(1)[0]["body"]["goal"])
             self.assertLess(progressing.drives["curiosity"], 0.5)
 
+    def test_adaptive_values_change_conflict_not_appraised_drive_state(self):
+        from marrow.core import drives
+        from marrow.core.state import State
+        from marrow.core.tick import _appraise
+
+        levels = {"curiosity": 0.2, "safety": 0.4}
+
+        def state(weights):
+            return State(
+                drives=levels,
+                memory_ref="mem:separate-values",
+                self_model={"adaptive_values": weights},
+                goal_queue=[],
+                tick=0,
+                seed=1,
+            )
+
+        neutral = {"curiosity": 1.0, "safety": 1.0}
+        safety_weighted = {"curiosity": 1.0, "safety": 1.5}
+        self.assertEqual(_appraise(state(neutral)), _appraise(state(safety_weighted)))
+        self.assertEqual(
+            drives.resolve_conflict(levels, neutral)["selected"],
+            "curiosity",
+        )
+        self.assertEqual(
+            drives.resolve_conflict(levels, safety_weighted)["selected"],
+            "safety",
+        )
+
     def test_appraise_ignores_learning_progress_outside_its_mathematical_range(self):
         from marrow.core.state import State
         from marrow.core.tick import _appraise

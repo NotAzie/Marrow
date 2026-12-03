@@ -594,17 +594,6 @@ def _appraise(state):
     multiplier = _dt_multiplier()
     decaying = {name: level for name, level in state.drives.items() if name != "energy"}
     levels = drives.decay(decaying, TICK_DECAY_SECONDS * multiplier) if decaying else {}
-    weights = state.self_model.get("adaptive_values")
-    if isinstance(weights, dict):
-        for name in ("curiosity", "competence", "safety"):
-            weight = weights.get(name)
-            if (
-                name in levels
-                and isinstance(weight, (int, float))
-                and not isinstance(weight, bool)
-                and 0.5 <= weight <= 1.5
-            ):
-                levels[name] = min(1.0, max(0.0, levels[name] * float(weight)))
     if "safety" in levels:
         levels["safety"] = max(0.55, levels["safety"])
     if "energy" in state.drives:
