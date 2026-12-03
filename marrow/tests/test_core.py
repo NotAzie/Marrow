@@ -188,6 +188,48 @@ class TestRng(unittest.TestCase):
         rng = Rng(3)
         self.assertEqual({rng.weighted(["a", "b"], [1, 0]) for _ in range(50)}, {"a"})
 
+    def test_weighted_matches_standard_library_for_ordinary_weights(self):
+        import random
+        from marrow.core.rng import Rng
+
+        items = ["a", "b", "c"]
+        weights = [1.0, 3.0, 6.0]
+        seed = 1701
+        draws = 1000
+        actual_rng = Rng(seed)
+        reference_rng = random.Random(seed)
+
+        actual = [actual_rng.weighted(items, weights) for _ in range(draws)]
+        expected = reference_rng.choices(items, weights=weights, k=draws)
+
+        self.assertEqual(actual, expected)
+
+    def test_weighted_sampling_frequencies_stay_within_six_binomial_sigmas(self):
+        import math
+        from collections import Counter
+        from marrow.core.rng import Rng
+
+        draws = 100_000
+        cases = (
+            (["a", "b", "c"], [1, 3, 6], [0.1, 0.3, 0.6]),
+            (["a", "b"], [1e308, 1e308], [0.5, 0.5]),
+        )
+        for case_index, (items, weights, probabilities) in enumerate(cases):
+            with self.subTest(case=case_index):
+                rng = Rng(1701 + case_index)
+                counts = Counter(
+                    rng.weighted(items, weights) for _ in range(draws)
+                )
+                for item, probability in zip(items, probabilities):
+                    observed = counts[item]
+                    expected = draws * probability
+                    sigma = math.sqrt(draws * probability * (1.0 - probability))
+                    self.assertLessEqual(
+                        abs(observed - expected),
+                        6 * sigma + 1,
+                        f"{item}: observed {observed}, expected {expected}",
+                    )
+
     def test_float_stays_in_half_open_range(self):
         from marrow.core.rng import Rng
         rng = Rng(5)

@@ -10,4 +10,4 @@
 
 **Failure modes:** non-integer or boolean seed (TypeError); empty sequence (ValueError) for `choice`/`pick`/`weighted`; non-numeric or boolean bounds (TypeError); non-finite or unrepresentable bounds, non-finite weights, `lo >= hi`, length mismatch, negative or all-zero weights (ValueError); missing seed (TypeError).
 
-**Invariant:** All randomness funnels here. No other module may call `random`, `secrets`, `os.urandom`, or `numpy.random`. `float` stays finite and in `[lo, hi)` even when the finite span overflows; `weighted` rescales only when its cumulative total overflows. Same seed plus same sequence of calls yields the same sequence of results, in any process.
+**Invariant:** All randomness funnels here. No other module may call `random`, `secrets`, `os.urandom`, or `numpy.random`. `float` stays finite and in `[lo, hi)` even when the finite span overflows; `weighted` delegates to `random.Random.choices` and rescales weights only when their cumulative total overflows. Same seed plus same sequence of calls yields the same sequence of results, in any process.

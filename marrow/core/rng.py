@@ -1,6 +1,5 @@
 """Single randomness funnel. Contract: contracts/core/rng.md"""
 
-import bisect
 import math
 import random
 
@@ -63,7 +62,6 @@ class Rng:
             raise ValueError("items and weights must be the same length")
         if not items:
             raise ValueError("weighted() needs at least one item")
-        cumulative = []
         total = 0.0
         overflowed = False
         for weight in weights:
@@ -78,14 +76,11 @@ class Rng:
                 continue
             if not math.isfinite(total):
                 overflowed = True
-                continue
-            cumulative.append(total)
         if not overflowed and total == 0:
             raise ValueError("weights must not all be zero")
         if overflowed:
-            cumulative = []
             maximum = max(weights)
-            total = 0.0
+            scaled_weights = []
             for weight in weights:
                 if weight == 0:
                     scaled = 0.0
@@ -94,11 +89,9 @@ class Rng:
                         scaled = weight / maximum
                     except OverflowError:
                         scaled = math.exp(math.log(weight) - math.log(maximum))
-                total += scaled
-                cumulative.append(total)
-        target = self._random.random() * total
-        index = min(bisect.bisect_right(cumulative, target), len(items) - 1)
-        return items[index]
+                scaled_weights.append(scaled)
+            weights = scaled_weights
+        return self._random.choices(items, weights=weights, k=1)[0]
 
     def _index(self, length):
         if length == 0:
