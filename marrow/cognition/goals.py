@@ -217,7 +217,10 @@ def _audit_weight(state):
     observations = state.self_model.get("observations", 0)
     if isinstance(observations, bool) or not isinstance(observations, int) or observations < 0:
         observations = 0
-    return 1.0 + min(3.0, max(0, observations - 50) / 100.0)
+    excess = observations - 50
+    if excess >= 300:
+        return 4.0
+    return 1.0 + max(0, excess) / 100.0
 
 
 def _research_spike(state):

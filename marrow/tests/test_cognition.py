@@ -161,6 +161,14 @@ class TestGoals(unittest.TestCase):
         self.assertGreater(_audit_weight(late), _audit_weight(established))
         self.assertLessEqual(_audit_weight(late), 4.0)
 
+    def test_memory_review_weight_caps_before_float_conversion(self):
+        from marrow.cognition.goals import _audit_weight
+        from marrow.tests.support import make_state
+
+        state = make_state()
+        state.self_model["observations"] = 10**1000
+        self.assertEqual(_audit_weight(state), 4.0)
+
     def test_goal_progress_peak_survives_goal_reactivation(self):
         from marrow.core.tick import _goal_lifecycle
         from marrow.tests.support import make_goal, make_state
