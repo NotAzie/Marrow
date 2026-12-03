@@ -194,7 +194,7 @@ scoring; not general abduction or safe autonomous experimentation.
 |---|---|---|---|
 | Candidate construction | Bayesian model selection, program synthesis, scientific discovery; abductive systems survey ([paper](https://arxiv.org/abs/2507.08264)) | Generate typed candidates from observed state variables and known operators | Broad candidate generation without domain-specific language/prior |
 | Candidate ranking | Bayesian evidence, MDL/simplicity penalties, predictive scoring | Rank with fit, complexity, provenance, and uncertainty kept separate | Avoiding priors that exclude genuinely novel explanations |
-| Discriminating observation | Active learning and experimental design | Select low-risk observation expected to separate candidates | Feasible, safe interventions in external world |
+| Discriminating observation | Bayesian experimental design and task-aware value of information; empirical entropy/MI as a descriptive baseline | Rank observational discriminators only; require a utility, cost, and risk model before selecting costly or safety-sensitive experiments | No intervention model, acquisition-cost model, or decision utility; empirical MI is not expected utility |
 | Falsification and revision | Held-out predictive tests, counterexample generation | Store candidate, test, result, and revision link as episodic evidence | Avoiding post-hoc rationalization and confirmation loops |
 
 **Integration architecture.** A hypothesis is a versioned object with evidence,

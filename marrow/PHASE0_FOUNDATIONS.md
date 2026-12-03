@@ -84,7 +84,7 @@ or merge nodes when task/domain evidence calls for it.
 | Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Not surveyed |
 | Computation theory | Computability; program semantics; resource-bounded computation; concurrency/distribution; verification limits | Executors, typed tasks, bounded planning | Not surveyed |
 | Causal inference | Causal graphs; identification; confounding; intervention design; counterfactual assumptions; sensitivity analysis | Hypothesis reports and environment experiments | Not surveyed |
-| Decision theory | Utility/risk; Bayesian decision rules; preferences; partial observability; sequential value of information | Goal ranking, drives, abstention | Partial: verified-reward UCB and the boundary between drive-state floors and action constraints assessed; task-conditioned utility, calibrated risk, and sequential value of information remain unresearched |
+| Decision theory | Utility/risk; Bayesian decision rules; preferences; partial observability; sequential value of information | Goal ranking, drives, abstention | Partial: verified-reward UCB, drive-state/action-constraint separation, and the decision-scoped value-of-information boundary assessed; task-conditioned utility, calibrated risk, and runtime VOI remain unimplemented |
 | Game theory | Strategic interaction; equilibrium concepts; cooperation/coordination; opponent models; communication incentives | Social model and future multi-agent environments | Not surveyed |
 | Active inference | Generative models; approximate inference; expected-free-energy formulations; action selection; comparison with control/RL | Potential alternative framing for perception/action loops | Not surveyed; no implementation presumption |
 | Reinforcement-learning theory | MDP/POMDP assumptions; exploration; temporal credit; on/off-policy learning; offline data; safe RL; generalization | ScienceWorld adapter and behavior statistics | Partial candidate survey exists in the P1/P2 roadmap; not a Phase 0 review |
@@ -547,6 +547,65 @@ confirmation environments, freeze thresholds from pilot variation, and reject
 any method that improves reward by exceeding the fixed constraint budget.
 Synthetic results would test algorithm behavior, not establish real-world
 safety or a valid MARROW harm model.
+
+### Decision theory: sequential value of information
+
+**Established result:** experimental information can be valued either by
+expected uncertainty reduction or by its effect on a later decision.
+Lindley's measure of experimental information is an expected information
+quantity ([Lindley, 1956](https://doi.org/10.1214/aoms/1177728069)); Howard's
+information-value theory places information in a decision context
+([Howard, 1966](https://doi.org/10.1109/TSSC.1966.300074)). These objectives
+are not interchangeable: a high-entropy observation can have no decision
+value when it cannot change the preferred action. Decision-scoped value of
+sample information requires a specified belief, observation model, action
+set, utility, and acquisition cost; a simple net value is
+`E_o[max_a E[U(a) | o]] - max_a E[U(a)] - cost`. Risk constraints must remain
+explicit.
+
+**Mature implementation comparison:** the
+[POMDPs.jl ecosystem](https://github.com/JuliaPOMDP/POMDPs.jl) provides
+explicit state/action, transition, observation, reward, and discount
+interfaces plus separate solver packages. Its canonical Tiger example makes
+the decision value of a costly noisy observation concrete: listening costs
+reward but can prevent a much more costly mistaken door choice. The interface
+is Julia-based; the repository was updated 2026-12-01, but its license
+metadata is `NOASSERTION`, so it is a research comparator rather than a
+dependency recommendation. Solver resource costs vary with the model and
+solver. This ecosystem also requires the explicit model components MARROW
+does not have for its heterogeneous tool actions.
+
+**Checked-in behavior and limitation:** `world_model.hypothesize` estimates
+same-action observational associations using empirical mutual information.
+`select_experiment` validates those counts and ranks a discriminating
+observation, but does not estimate its cost or effect on downstream task
+utility, execute it, or establish that the association is causal.
+`_least_attempted_action` ranks measured task-success outcomes, not expected
+information value. MARROW has no calibrated action/outcome posterior or
+declared utility model with which to compute decision-scoped VOI. The empirical
+information-gain score is therefore a descriptive hypothesis-ranking
+heuristic, not a sequential experiment policy.
+
+**Engineering decision: no VOI runtime or dependency.** Keep validated
+information gain as an observational ranking signal and do not call it
+decision value. A VOI adapter is gated on a reversible, safe simulator with
+independently measured task utility/cost and a calibrated model of candidate
+observations and their consequences. The MARROW-specific work would be
+preserving provenance and hard constraints across that adapter, not
+reimplementing a general POMDP solver.
+
+**Proposed falsifiable evaluation:** on locked finite tasks with known
+transition and observation models, compare no-information action selection,
+an entropy/MI-ranked observation policy, and an exact decision-scoped VOI
+policy (expected post-observation utility minus current best utility and
+acquisition cost). Use exact
+dynamic-programming values as the oracle where tractable. Primary outcomes:
+held-out task utility net of observation cost and regret to the oracle.
+Safety outcomes: constraint violations, unsafe experiment selection, and
+utility under corrupted outcome/cost models and distribution shift. Separate
+pilot and confirmation instances; freeze practical thresholds from pilot
+variance before confirmation. Synthetic results would validate only those
+finite models, not justify autonomous experimentation in MARROW's workspace.
 
 ### Calibration estimator decision and proposed experiment
 
