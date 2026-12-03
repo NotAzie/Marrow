@@ -201,31 +201,43 @@ class TestMain(unittest.TestCase):
             self.assertEqual(checkpoint.list(), [])
 
     def test_startup_recovers_after_abrupt_transition_termination(self):
-        from unittest import mock
-        from marrow.body import lifecycle
+        import os
+        from pathlib import Path
+        import subprocess
+        import sys
         from marrow.hands import checkpoint
-        from marrow.main import main
         from marrow.memory import episodic
-        import contextlib
-        import io
-
-        class SimulatedProcessDeath(BaseException):
-            pass
 
         with support.temp_dir() as sandbox, support.isolated_store():
-            def terminate_after_partial_work(state):
-                for _ in range(checkpoint.MAX_CHECKPOINTS + 3):
-                    checkpoint.save(state)
-                (sandbox / "partial.txt").write_text("unfinished")
-                episodic.append(support.make_episode(t=state.tick + 1))
-                raise SimulatedProcessDeath
+            child_code = """
+import os
+from pathlib import Path
+from marrow.body import lifecycle
+from marrow.hands import checkpoint
+from marrow.memory import episodic
+from marrow.main import main
+from marrow.tests import support
 
-            with mock.patch.object(
-                lifecycle, "advance", side_effect=terminate_after_partial_work
-            ):
-                with contextlib.redirect_stdout(io.StringIO()):
-                    with self.assertRaises(SimulatedProcessDeath):
-                        main(["--ticks", "1"])
+def terminate_after_partial_work(state):
+    for _ in range(checkpoint.MAX_CHECKPOINTS + 3):
+        checkpoint.save(state)
+    (Path(os.environ["MARROW_SANDBOX"]) / "partial.txt").write_text("unfinished")
+    episodic.append(support.make_episode(t=state.tick + 1))
+    os._exit(73)
+
+lifecycle.advance = terminate_after_partial_work
+main(["--ticks", "1"])
+"""
+            crashed = subprocess.run(
+                [sys.executable, "-c", child_code],
+                cwd=Path(__file__).resolve().parents[2],
+                env=os.environ.copy(),
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(crashed.returncode, 73, crashed.stderr)
 
             self.assertTrue((sandbox / "partial.txt").exists())
             self.assertIsNotNone(checkpoint.protected())
@@ -234,15 +246,26 @@ class TestMain(unittest.TestCase):
                 checkpoint.MAX_CHECKPOINTS,
             )
 
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                self.assertEqual(main(["--ticks", "0", "--json"]), 0)
+            recovered = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "from marrow.main import main; raise SystemExit(main(['--ticks', '0', '--json']))",
+                ],
+                cwd=Path(__file__).resolve().parents[2],
+                env=os.environ.copy(),
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(recovered.returncode, 0, recovered.stderr)
 
             self.assertFalse((sandbox / "partial.txt").exists())
             self.assertEqual(episodic.tail(10), [])
             self.assertIsNone(checkpoint.protected())
             self.assertEqual(checkpoint.list(), [])
-            self.assertEqual(json.loads(output.getvalue())["tick"], 0)
+            self.assertEqual(json.loads(recovered.stdout)["tick"], 0)
 
     def test_startup_rolls_back_if_process_dies_before_commit_marker_release(self):
         from unittest import mock

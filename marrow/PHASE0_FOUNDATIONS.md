@@ -624,20 +624,21 @@ manifest and content-addressed snapshots for the data and sandbox roots.
 state, and only then consumes the checkpoint. `main` now protects a pre-
 transition checkpoint as a write-ahead intent until successor state and wake
 records are saved; startup undoes all newer retained checkpoints before state
-load. Interruption after one root restore is retryable, and a simulated
-process death during transition is recovered on the next invocation.
+load. Interruption after one root restore is retryable. A child process
+terminated with `os._exit` after mutating checkpointed state is recovered by
+a fresh interpreter invocation, which rolls back before loading durable state.
 
 **Engineering decision and verification:** reuse local checkpoint
 compensation rather than introduce a distributed transaction dependency.
 Protection may temporarily exceed the retention bound and is released only
 after commit or verified rollback. Targeted entry/checkpoint tests pass,
 including interrupted root-restore retry, protected retention, and startup
-recovery after simulated abrupt termination both before persistence and after
-the successor state/event records are written but before commit-marker
+recovery after abrupt termination before persistence and in a fresh process
+after successor state/event records are written but before commit-marker
 release. Retention stress creates more than 20 nested checkpoints and verifies
 the protected recovery point survives pruning. The full suite passes:
 **517 tests**. These results prove only the tested process-interruption
-boundaries, not power-loss atomicity, concurrent-process safety, arbitrary
+boundaries, not power-loss atomicity, concurrent-writer safety, arbitrary
 filesystem failures, or cross-root atomic visibility.
 
 **Falsifiable stress plan:** inject interruption/failure before and after each
