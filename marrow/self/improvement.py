@@ -7,6 +7,8 @@ import os
 import threading
 from pathlib import Path
 
+from marrow.storage import atomic_write_text, mkdir_durable
+
 
 _MUTATION_LOCK = threading.RLock()
 
@@ -18,7 +20,7 @@ def _store():
 @contextmanager
 def _store_lock():
     store = _store()
-    store.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(store)
     with _MUTATION_LOCK, (store / "improvement.lock").open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
@@ -64,14 +66,12 @@ def _load():
 
 def _save(value):
     path = _store()
-    path.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(path)
     target = path / "improvement.json"
-    temporary = path / "improvement.json.tmp"
-    temporary.write_text(
+    atomic_write_text(
+        target,
         json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False),
-        encoding="utf-8",
     )
-    os.replace(temporary, target)
 
 
 def _copy(value):

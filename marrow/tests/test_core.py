@@ -238,6 +238,7 @@ class TestTick(unittest.TestCase):
         import json
         from unittest import mock
         from marrow.hands import checkpoint
+        from marrow import storage
         from marrow.senses import user
         from marrow.core.tick import run_tick
 
@@ -247,7 +248,7 @@ class TestTick(unittest.TestCase):
                 {"id": "message-1", "text": "hello", "read": False},
             ]), encoding="utf-8")
             with mock.patch.object(
-                user,
+                storage,
                 "fsync_directory",
                 side_effect=OSError(errno.EIO, "sync failed"),
             ):

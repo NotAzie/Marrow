@@ -6,6 +6,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+from marrow.storage import atomic_write_text, mkdir_durable
+
 # Episodes read per pass, and the confidence floor below which facts are pruned.
 BATCH = 50
 PRUNE_FLOOR = 0.2
@@ -121,7 +123,7 @@ def _extract_concepts(episodes):
         return 0
 
     root = Path(os.environ.get("MARROW_DATA", str(Path(__file__).resolve().parents[1] / "data")))
-    root.mkdir(parents=True, exist_ok=True)
+    mkdir_durable(root)
     path = root / "concepts.json"
     existing = []
     if path.exists():
@@ -142,15 +144,13 @@ def _extract_concepts(episodes):
         if previous is None:
             added += 1
         by_name[concept["name"]] = concept
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(
+    atomic_write_text(
+        path,
         json.dumps(
             [by_name[name] for name in sorted(by_name)],
             sort_keys=True,
             ensure_ascii=False,
             allow_nan=False,
         ),
-        encoding="utf-8",
     )
-    os.replace(temporary, path)
     return added

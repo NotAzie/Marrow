@@ -5,7 +5,7 @@ import math
 import os
 from pathlib import Path
 
-from marrow.hands.durability import fsync_directory, mkdir_durable
+from marrow.storage import fsync_directory, mkdir_durable
 
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 

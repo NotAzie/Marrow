@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+from marrow.storage import atomic_write_text
+
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
 # Size of a fresh budget when none has been recorded; MARROW_BUDGET overrides it.
@@ -77,10 +79,4 @@ def _path():
 
 def _store(units):
     path = _path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    staging = path.with_name(path.name + ".tmp")
-    with staging.open("w", encoding="utf-8") as handle:
-        json.dump({"units": units}, handle, sort_keys=True)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(staging, path)
+    atomic_write_text(path, json.dumps({"units": units}, sort_keys=True))

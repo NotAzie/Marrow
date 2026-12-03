@@ -314,10 +314,11 @@ class TestUser(unittest.TestCase):
             (root / "inbox.json").write_text(json.dumps([
                 {"id": "message-1", "text": "hello", "read": False},
             ]), encoding="utf-8")
+            from marrow import storage
             with mock.patch.object(
-                user,
+                storage,
                 "fsync_directory",
-                wraps=user.fsync_directory,
+                wraps=storage.fsync_directory,
             ) as sync:
                 user.pending()
             sync.assert_called_once_with(root)

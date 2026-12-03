@@ -6,6 +6,8 @@ import os
 import re
 from pathlib import Path
 
+from marrow.storage import atomic_write_text
+
 from marrow.memory import semantic
 from marrow.hands import checkpoint, rollback
 
@@ -267,17 +269,7 @@ def _load_resolutions():
 # Contract signature: _save_resolutions(rows) -> None
 def _save_resolutions(rows):
     path = _resolution_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    staging = path.with_name(path.name + ".tmp")
-    try:
-        with staging.open("w", encoding="utf-8") as stream:
-            json.dump(rows, stream, sort_keys=True, allow_nan=False)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(staging, path)
-    except BaseException:
-        staging.unlink(missing_ok=True)
-        raise
+    atomic_write_text(path, json.dumps(rows, sort_keys=True, allow_nan=False))
 
 
 # Contract signature: _resolution_path() -> Path

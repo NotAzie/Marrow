@@ -6,6 +6,7 @@ from pathlib import Path
 
 from marrow.cognition import evaluator_catalog, verify
 from marrow.hands import sandbox
+from marrow.storage import atomic_write_text
 
 _TASK_MARKER = "marrow_task"
 MAX_PENDING_TASKS = 100
@@ -450,10 +451,4 @@ def _value_type(value):
 
 def _save_queue(queue):
     path = _store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    staging = path.with_name(path.name + ".tmp")
-    with staging.open("w", encoding="utf-8") as stream:
-        json.dump(queue, stream, sort_keys=True, allow_nan=False)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(staging, path)
+    atomic_write_text(path, json.dumps(queue, sort_keys=True, allow_nan=False))

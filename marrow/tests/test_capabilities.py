@@ -1,7 +1,18 @@
 import unittest
 
+from marrow.tests import support
+
 
 class TestCapabilityScorecard(unittest.TestCase):
+    def test_cli_writes_the_scorecard_without_staging_residue(self):
+        from marrow.self.capabilities import main
+
+        with support.temp_dir() as root:
+            path = root / "nested" / "CAPABILITIES.md"
+            self.assertEqual(main([str(path)]), 0)
+            self.assertIn("# MARROW capability scorecard", path.read_text(encoding="utf-8"))
+            self.assertFalse(path.with_name(path.name + ".tmp").exists())
+
     def test_scorecard_is_reproducible_and_marks_unproven_capabilities(self):
         from marrow.self.capabilities import render
 

@@ -47,14 +47,14 @@ class TestMain(unittest.TestCase):
 
     def test_atomic_write_syncs_the_parent_directory(self):
         from unittest import mock
-        from marrow import main
+        from marrow import main, storage
 
         with support.temp_dir() as root:
             path = root / "state.json"
             with mock.patch.object(
-                main, "fsync_directory", wraps=main.fsync_directory
+                storage, "fsync_directory", wraps=storage.fsync_directory
             ) as sync:
-                main._write(path, '{"tick": 1}')
+                self.assertEqual(main._write(path, '{"tick": 1}'), str(path))
             self.assertEqual(path.read_text(encoding="utf-8"), '{"tick": 1}')
             sync.assert_called_once_with(root)
 

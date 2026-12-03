@@ -7,7 +7,7 @@ import shlex
 
 from marrow.body import budget
 from marrow.hands import checkpoint, rollback, sandbox
-from marrow.hands.durability import fsync_directory, mkdir_durable
+from marrow.storage import fsync_directory, mkdir_durable
 
 _CHARGED_OPS = frozenset({
     "write", "append", "mkdir", "delete", "move", "fetch_url", "fetch_paper",

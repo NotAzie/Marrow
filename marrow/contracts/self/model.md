@@ -25,11 +25,14 @@ goal/active-goal contradictions and does not establish subjective continuity.
 **Failure modes:** non-JSON-native observation (`ValueError`); observation
 with no identifiable source (`ValueError`); malformed outcome fields or
 inconsistent task flags (`ValueError`); malformed procedure evidence (ignored
-for learning, never trusted as a procedure); `describe()` before any update
-(returns an explicit "no model yet" text, not an exception).
+for learning, never trusted as a procedure); storage or synchronization error
+(`OSError`, rolled back by the enclosing tick checkpoint); `describe()` before
+any update (returns an explicit "no model yet" text, not an exception).
 
 **Model:** The model lives in `$MARROW_DATA/self_model.json`, written
-atomically (staging file, `fsync`, `os.replace`). Its fields are
+atomically (staging file, file `fsync`, `os.replace`, and parent-directory
+`fsync`). A successful call confirms these system calls completed, not survival
+under every filesystem/device power-loss mode. Its fields are
 `observations`, `updated`, `kinds`, `last`, `source`, `last_kind`, `skills`,
 `procedures`, `research`, `prediction_errors`,
 `last_prediction_error_tick`, `prediction_error_ticks`, `goal_last_selected`,

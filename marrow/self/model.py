@@ -5,6 +5,8 @@ import json
 import math
 import os
 from pathlib import Path
+
+from marrow.storage import atomic_write_text
 import re
 
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
@@ -503,13 +505,10 @@ def _load():
 
 def _save(model):
     path = _store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    staging = path.with_name(path.name + ".tmp")
-    with staging.open("w", encoding="utf-8") as handle:
-        json.dump(model, handle, sort_keys=True, allow_nan=False, indent=2)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(staging, path)
+    atomic_write_text(
+        path,
+        json.dumps(model, sort_keys=True, allow_nan=False, indent=2),
+    )
 
 
 def _copy(value):

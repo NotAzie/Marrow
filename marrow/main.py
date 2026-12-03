@@ -14,7 +14,7 @@ from marrow.core.state import State
 from marrow.memory import episodic
 from marrow.self import docs, journal, narrative
 from marrow.hands import checkpoint, rollback
-from marrow.hands.durability import fsync_directory, mkdir_durable
+from marrow.storage import atomic_write_text, fsync_directory, mkdir_durable
 
 
 def main(argv=None):
@@ -255,17 +255,7 @@ def _record(episode):
 
 def _write(path, text):
     """Write `text` to `path` atomically; returns the path as a string."""
-    mkdir_durable(path.parent)
-    staging = path.with_name(path.name + ".tmp")
-    try:
-        staging.write_text(text, encoding="utf-8")
-        with staging.open("rb") as handle:
-            os.fsync(handle.fileno())
-        os.replace(staging, path)
-        fsync_directory(path.parent)
-    except Exception:
-        staging.unlink(missing_ok=True)
-        raise
+    atomic_write_text(path, text)
     return str(path)
 
 

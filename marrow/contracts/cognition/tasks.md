@@ -53,6 +53,8 @@ from the goal; unknown procedure or incomplete/invalid bindings; or malformed
 project. Projects with fewer than two milestones, invalid
 milestone contracts, or queue overflow are rejected without partial enqueue.
 Invalid task messages are never silently accepted.
+Queue write or directory-sync errors propagate; the enclosing tick checkpoint
+restores the prior queue before retry.
 
 **Invariant:** The parser has no planner, state, storage, network, or execution
 access. It does not interpret prose or establish goal value or sender identity.
@@ -65,7 +67,8 @@ the sandbox.
 `dequeue` resolves procedure references using learned templates, substitutes
 type-matched scalar bindings, validates the expanded task through `parse`, and
 stores expanded envelopes and pending project milestones in
-`$MARROW_DATA/tasks.json`. It returns one task per call, retaining later
+`$MARROW_DATA/tasks.json` through staged replacement, file fsync, atomic rename,
+and parent-directory fsync. It returns one task per call, retaining later
 contracts and milestones in FIFO order. A procedure can be learned only after
 two distinct committed episodes, each verified against a curated catalog case,
 share its exact operation/argument structure; each invocation supplies a fresh

@@ -7,6 +7,8 @@ import os
 import re
 from pathlib import Path
 
+from marrow.storage import atomic_write_text
+
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
 _WORD = re.compile(r"[a-z0-9]+")
@@ -148,13 +150,10 @@ def _load():
 
 def _save(records):
     path = _store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    staging = path.with_name(path.name + ".tmp")
-    with staging.open("w", encoding="utf-8") as handle:
-        json.dump(records, handle, sort_keys=True, allow_nan=False, indent=2)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(staging, path)
+    atomic_write_text(
+        path,
+        json.dumps(records, sort_keys=True, allow_nan=False, indent=2),
+    )
 
 
 def _terms(statement):

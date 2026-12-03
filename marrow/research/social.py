@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+from marrow.storage import atomic_write_text
+
 
 def _store():
     return Path(os.environ.get("MARROW_DATA", str(Path(__file__).resolve().parents[1] / "data")))
@@ -24,14 +26,11 @@ def _load():
 
 def _save(value):
     path = _store()
-    path.mkdir(parents=True, exist_ok=True)
     target = path / "social.json"
-    temporary = path / "social.json.tmp"
-    temporary.write_text(
+    atomic_write_text(
+        target,
         json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False),
-        encoding="utf-8",
     )
-    os.replace(temporary, target)
 
 
 def _copy(value):

@@ -25,6 +25,7 @@ marrow/
 ├── INTEGRATION_MAP.md  capability decomposition, reusable implementations, composition seams, and coverage estimates for P0–P15
 ├── __init__.py
 ├── config.py            settings
+├── storage.py           shared durable filesystem writes
 ├── main.py              main
 ├── core/
 │   ├── __init__.py
@@ -87,6 +88,7 @@ marrow/
 │   ├── __init__.py
 │   └── report.py         digest
 ├── contracts/            one .md per module, same relative path
+│   ├── storage.md
 │   ├── core/{state,drives,rng,tick,clock}.md
 │   ├── memory/{episodic,semantic,consolidate,index}.md
 │   ├── cognition/{goals,plan,verify,evaluator_catalog,critic,world_model,tasks}.md
@@ -140,7 +142,7 @@ except `core/tick.py`, which orchestrates everything and is last.
 
 | Layer | Modules | Depends on |
 |---|---|---|
-| 0 | `core/clock.py`, `core/rng.py`, `self/model.py` | stdlib only |
+| 0 | `core/clock.py`, `core/rng.py`, `self/model.py`, `storage.py` | stdlib only |
 | 1 | `core/drives.py` (pure), `core/state.py` | layer 0 |
 | 2 | `memory/episodic.py` (clock), `memory/semantic.py`, `memory/index.py` | layer 0–1 |
 | 3 | `hands/sandbox.py`, `hands/checkpoint.py` (state), `body/budget.py`, `body/health.py` | layers 1–2 |
@@ -201,7 +203,7 @@ Never reordered.
 
 ## Implementation status
 
-All 40 package modules have full bodies. Hardening gates cover action and
+All 45 package modules have full bodies. Hardening gates cover action and
 subject variety, seeded replay, loop bounds, goal lifecycle, rest, and watchdog
 recovery. `MARROW_DT_MULTIPLIER` defaults to 1; the accelerated harness sets it
 to 60 and samples all ten gates every 60 work ticks. Current runs and module

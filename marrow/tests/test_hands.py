@@ -340,25 +340,123 @@ class TestCheckpoint(unittest.TestCase):
     def test_directory_sync_errors_are_not_suppressed(self):
         import errno
         from unittest import mock
-        from marrow.hands import durability
+        from marrow import storage
 
         with support.temp_dir() as root:
             with mock.patch.object(
-                durability.os, "fsync", side_effect=OSError(errno.EIO, "sync failed")
+                storage.os, "fsync", side_effect=OSError(errno.EIO, "sync failed")
             ):
                 with self.assertRaisesRegex(OSError, "sync failed"):
-                    durability.fsync_directory(root)
+                    storage.fsync_directory(root)
 
     def test_durable_mkdir_syncs_each_new_parent_entry(self):
         from unittest import mock
-        from marrow.hands import durability
+        from marrow import storage
 
         with support.temp_dir() as root:
             target = root / "first" / "second"
-            with mock.patch.object(durability.os, "fsync", wraps=durability.os.fsync) as sync:
-                durability.mkdir_durable(target)
+            with mock.patch.object(storage.os, "fsync", wraps=storage.os.fsync) as sync:
+                storage.mkdir_durable(target)
             self.assertTrue(target.is_dir())
             self.assertEqual(sync.call_count, 2)
+
+    def test_atomic_text_write_syncs_file_and_parent_before_returning(self):
+        from unittest import mock
+        from marrow import storage
+
+        with support.temp_dir() as root:
+            target = root / "state.json"
+            with mock.patch.object(
+                storage, "fsync_directory", wraps=storage.fsync_directory
+            ) as sync_directory, mock.patch.object(
+                storage.os, "fsync", wraps=storage.os.fsync
+            ) as sync_file:
+                storage.atomic_write_text(target, '{"ready": true}')
+
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"ready": true}')
+            self.assertEqual(sync_file.call_count, 2)
+            sync_directory.assert_called_once_with(root)
+            self.assertFalse(target.with_name(target.name + ".tmp").exists())
+
+    def test_atomic_text_write_reports_parent_sync_failure(self):
+        import errno
+        from unittest import mock
+        from marrow import storage
+
+        with support.temp_dir() as root:
+            target = root / "state.json"
+            with mock.patch.object(
+                storage,
+                "fsync_directory",
+                side_effect=OSError(errno.EIO, "sync failed"),
+            ):
+                with self.assertRaisesRegex(OSError, "sync failed"):
+                    storage.atomic_write_text(target, '{"ready": true}')
+
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"ready": true}')
+            self.assertFalse(target.with_name(target.name + ".tmp").exists())
+
+    def test_atomic_text_write_cleans_staging_after_file_sync_failure(self):
+        import errno
+        from unittest import mock
+        from marrow import storage
+
+        with support.temp_dir() as root:
+            target = root / "state.json"
+            with mock.patch.object(
+                storage.os, "fsync", side_effect=OSError(errno.EIO, "sync failed")
+            ):
+                with self.assertRaisesRegex(OSError, "sync failed"):
+                    storage.atomic_write_text(target, '{"ready": true}')
+
+            self.assertFalse(target.exists())
+            self.assertFalse(target.with_name(target.name + ".tmp").exists())
+
+    def test_atomic_text_write_preserves_previous_file_on_staging_sync_failure(self):
+        import errno
+        from unittest import mock
+        from marrow import storage
+
+        with support.temp_dir() as root:
+            target = root / "state.json"
+            target.write_text("previous", encoding="utf-8")
+            with mock.patch.object(
+                storage.os, "fsync", side_effect=OSError(errno.EIO, "sync failed")
+            ):
+                with self.assertRaisesRegex(OSError, "sync failed"):
+                    storage.atomic_write_text(target, "replacement")
+
+            self.assertEqual(target.read_text(encoding="utf-8"), "previous")
+            self.assertFalse(target.with_name(target.name + ".tmp").exists())
+
+    def test_atomic_text_write_preserves_write_error_if_cleanup_fails(self):
+        import errno
+        from pathlib import Path
+        from unittest import mock
+        from marrow import storage
+
+        with support.temp_dir() as root:
+            target = root / "state.json"
+            with mock.patch.object(
+                storage.os, "fsync", side_effect=OSError(errno.EIO, "write sync failed")
+            ), mock.patch.object(
+                Path, "unlink", side_effect=OSError(errno.EACCES, "cleanup failed")
+            ):
+                with self.assertRaisesRegex(OSError, "write sync failed") as raised:
+                    storage.atomic_write_text(target, '{"ready": true}')
+
+            self.assertRegex(str(raised.exception.__cause__), "cleanup failed")
+
+    def test_atomic_text_write_repeated_overwrites_leave_only_final_record(self):
+        from marrow import storage
+
+        with support.temp_dir() as root:
+            target = root / "state.json"
+            for index in range(100):
+                storage.atomic_write_text(target, f'{{"generation": {index}}}')
+
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"generation": 99}')
+            self.assertEqual(list(root.glob("*.tmp")), [])
 
     def test_append_only_log_snapshots_store_offsets_and_truncate_on_undo(self):
         import json

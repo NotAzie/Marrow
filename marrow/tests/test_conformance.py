@@ -60,6 +60,7 @@ MODULES = (
     "self/improvement.py",
     "comms/report.py",
     "config.py",
+    "storage.py",
     "main.py",
 )
 
@@ -183,6 +184,11 @@ SIGNATURES = {
     },
     "comms/report.py": {"digest": ("state",)},
     "config.py": {"settings": ("env",)},
+    "storage.py": {
+        "fsync_directory": ("path",),
+        "mkdir_durable": ("path",),
+        "atomic_write_text": ("path", "text", "encoding"),
+    },
     "main.py": {"main": ("argv",)},
 }
 

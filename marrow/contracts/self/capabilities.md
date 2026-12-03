@@ -6,7 +6,7 @@
 
 **Inputs:** No runtime inputs. Evidence is the checked-in catalog and its cited tests or implementation. Output path is a CLI argument; default is `docs/CAPABILITIES.md`.
 
-**Outputs:** `scorecard` returns fresh JSON-native records with `name`, `status`, `evidence`, and `limit`. `render` returns deterministic Markdown. `main` writes the rendered report as UTF-8 and returns zero.
+**Outputs:** `scorecard` returns fresh JSON-native records with `name`, `status`, `evidence`, and `limit`. `render` returns deterministic Markdown. `main` atomically writes the rendered report as UTF-8, syncing the staged file and parent directory, and returns zero.
 
 **Failure modes:** Invalid catalog records raise `ValueError`; an unwritable output path propagates `OSError`.
 

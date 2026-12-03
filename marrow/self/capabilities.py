@@ -3,6 +3,8 @@
 import argparse
 from pathlib import Path
 
+from marrow.storage import atomic_write_text
+
 
 # Contract signature: scorecard() -> list[dict]
 _ENTRIES = (
@@ -100,8 +102,7 @@ def main(argv=None):
     parser.add_argument("path", nargs="?", default="docs/CAPABILITIES.md")
     args = parser.parse_args(argv)
     path = Path(args.path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render(), encoding="utf-8")
+    atomic_write_text(path, render())
     return 0
 
 

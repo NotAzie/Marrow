@@ -671,20 +671,33 @@ the parent of atomically replaced main state/docs files. Core episodic,
 journal, narrative, and user-channel append/replacement paths also sync their
 parent directories. Executor sandbox mutations now sync file contents and
 affected directories for write, append, journal, split, mkdir, delete, and
-move operations; directory-sync errors
-propagate into the checkpoint rollback path. This improves the write ordering
+move operations; directory-sync errors propagate into the checkpoint rollback
+path. This improves the write ordering
 and avoids reporting success after a failed sync call. Other independent
-data-store write paths, atomicity across the two roots, and whether a device
-and filesystem honor sync requests remain unresolved. The actual `os._exit`
-test establishes recovery after process termination when the OS remains
-running; it does not establish survival across kernel crash or power loss.
+JSON stores now use the same staged-write primitive: budget, queued tasks,
+belief resolutions, social observations, self-model, semantic facts,
+consolidated concepts, improvement proposals, and consumed human inbox
+records. The main state/docs and generated capability scorecard also use the
+primitive. The two-root transaction and whether a device and filesystem honor
+sync requests remain unresolved.
+The actual `os._exit` test establishes recovery after process termination when
+the OS remains running; it does not establish survival across kernel crash or
+power loss.
 
 **Validation:** the workspace runtime reported Linux with ext4 and Python
-3.14.10. Targeted persistence/core tests passed (241); full unittest
-discovery passed (551 tests, 430.877s). Regressions verify parent-sync calls,
-directory creation sync counts, propagation of an injected `EIO`, and
-checkpoint rollback for failed sandbox and inbox directory syncs; direct
-append/replacement paths assert parent-sync calls. They do not inject a kernel
+3.14.10. The shared writer's targeted entrypoint, inbox, contract, and
+checkpoint tests passed (108); critical injected-sync, previous-file
+preservation, and 100-overwrite cases passed (5). `compileall` and
+`git diff --check` passed. Final full unittest discovery passed 558 tests in
+311.068s. One intermediate full run exposed that the inbox rollback test
+mocked the old module-local sync alias after the inbox was moved to the shared
+helper; the test now injects failure at the shared boundary. Another
+intermediate run hit the unchanged 60-second `dry_run` watchdog during the
+seeded determinism behavior test (61.267s); that test passed in isolation
+(326.698s), and a subsequent full run passed. No watchdog threshold was
+changed. Regressions verify parent-sync calls, directory creation sync
+counts, propagation of injected `EIO`, preservation of the prior target on
+pre-replace failure, and cleanup-error chaining. They do not inject a kernel
 crash or power cut.
 
 **Engineering decision:** make the bounded sync paths strict rather than

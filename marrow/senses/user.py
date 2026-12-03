@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-from marrow.hands.durability import fsync_directory, mkdir_durable
+from marrow.storage import atomic_write_text, fsync_directory, mkdir_durable
 
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
@@ -22,7 +22,7 @@ def pending():
 
     for message in messages:
         message["read"] = True
-    _write_atomic(path, messages)
+    atomic_write_text(path, json.dumps(messages, sort_keys=True, allow_nan=False))
     return [{"id": message["id"], "text": message["text"]} for message in unread]
 
 
@@ -68,17 +68,6 @@ def _load(path):
         if not isinstance(message.get("read"), bool):
             raise ValueError(f"inbox {path} is corrupt: message {message['id']} has no read flag")
     return messages
-
-
-def _write_atomic(path, messages):
-    mkdir_durable(path.parent)
-    staging = path.with_name(path.name + ".tmp")
-    with staging.open("w", encoding="utf-8") as handle:
-        json.dump(messages, handle, sort_keys=True, allow_nan=False)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(staging, path)
-    fsync_directory(path.parent)
 
 
 def _count(path):

@@ -1,4 +1,4 @@
-"""Filesystem synchronization primitives used by durable state writes."""
+"""Shared atomic-write and filesystem synchronization primitives."""
 
 import os
 import stat
@@ -30,3 +30,23 @@ def mkdir_durable(path):
         if not path.is_dir():
             raise
     fsync_directory(parent)
+
+
+def atomic_write_text(path, text, encoding="utf-8"):
+    """Replace a text file after syncing its contents and parent directory."""
+    path = Path(path)
+    mkdir_durable(path.parent)
+    staging = path.with_name(path.name + ".tmp")
+    try:
+        with staging.open("w", encoding=encoding) as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(staging, path)
+        fsync_directory(path.parent)
+    except BaseException as write_error:
+        try:
+            staging.unlink(missing_ok=True)
+        except OSError as cleanup_error:
+            raise write_error from cleanup_error
+        raise

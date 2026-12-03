@@ -6,8 +6,8 @@ import os
 import re
 from pathlib import Path
 
-from marrow.hands.durability import fsync_directory as _fsync_dir
-from marrow.hands.durability import mkdir_durable
+from marrow.storage import fsync_directory as _fsync_dir
+from marrow.storage import mkdir_durable
 
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 DEFAULT_SANDBOX = Path(__file__).resolve().parents[1] / "workspace"
