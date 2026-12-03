@@ -11,6 +11,7 @@ DEFAULT_SANDBOX = Path(__file__).resolve().parents[1] / "workspace"
 
 _CHECKPOINT_DIR = "checkpoints"
 _BLOB_DIR = "blobs"
+_PROTECTED_FILE = "protected.json"
 _ID = re.compile(r"cp-[1-9][0-9]*")
 _SHA = re.compile(r"[0-9a-f]{64}")
 _APPEND_ONLY_LOGS = frozenset({"episodic.jsonl", "journal.jsonl", "narrative.jsonl"})
@@ -59,6 +60,51 @@ def list():
     return _ids()
 
 
+def protect(checkpoint_id):
+    """Keep one checkpoint beyond normal retention as an active recovery point."""
+    if checkpoint_id not in _ids():
+        raise KeyError(checkpoint_id)
+    current = protected()
+    if current is not None and current != checkpoint_id:
+        raise RuntimeError(f"checkpoint {current} is already protected")
+    _write_atomic(_protected_path(), {"id": checkpoint_id})
+
+
+def protected():
+    """Return the active protected checkpoint id, or None."""
+    path = _protected_path()
+    if not path.is_file():
+        return None
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"protected checkpoint marker is corrupt: {exc}") from exc
+    checkpoint_id = record.get("id") if isinstance(record, dict) else None
+    if (
+        not isinstance(record, dict)
+        or set(record) != {"id"}
+        or not isinstance(checkpoint_id, str)
+        or not _ID.fullmatch(checkpoint_id)
+        or checkpoint_id not in _ids()
+    ):
+        raise ValueError("protected checkpoint marker does not reference a retained checkpoint")
+    return checkpoint_id
+
+
+def unprotect(checkpoint_id):
+    """Release a protected checkpoint after the active transition is durable."""
+    active = protected()
+    if active is None:
+        raise ValueError("no checkpoint is protected")
+    if active != checkpoint_id:
+        raise ValueError(f"checkpoint {checkpoint_id} is not the protected checkpoint")
+    path = _protected_path()
+    path.unlink()
+    _fsync_dir(path.parent)
+    _prune()
+
+
 # --- roots ------------------------------------------------------------------
 
 def _root():
@@ -99,6 +145,10 @@ def _path(checkpoint_id):
     return _checkpoint_dir() / f"{checkpoint_id}.json"
 
 
+def _protected_path():
+    return _checkpoint_dir() / _PROTECTED_FILE
+
+
 def _number(checkpoint_id):
     return int(checkpoint_id.split("-")[1])
 
@@ -110,7 +160,12 @@ def _next_id():
 def _prune():
     """Evict the oldest snapshots beyond MAX_CHECKPOINTS, then reclaim blobs."""
     ids = _ids()
-    stale_ids = ids[:-MAX_CHECKPOINTS]
+    protected_id = protected()
+    stale_ids = [
+        checkpoint_id
+        for checkpoint_id in ids[:-MAX_CHECKPOINTS]
+        if checkpoint_id != protected_id
+    ]
     if not stale_ids:
         return
     if not _ensure_blob_refs():
@@ -180,6 +235,11 @@ def _consume(checkpoint_id):
     path = _path(checkpoint_id)
     if not path.is_file():
         raise KeyError(checkpoint_id)
+    protected_id = protected()
+    if protected_id == checkpoint_id:
+        protected_path = _protected_path()
+        protected_path.unlink()
+        _fsync_dir(protected_path.parent)
     path.unlink()
     _fsync_dir(path.parent)
 

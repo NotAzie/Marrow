@@ -336,6 +336,29 @@ class TestCheckpoint(unittest.TestCase):
             self.assertNotIn(ids[0], kept)
             self.assertEqual(kept, ids[-checkpoint.MAX_CHECKPOINTS:])
 
+    def test_protected_checkpoint_survives_retention_until_released(self):
+        from marrow.hands import checkpoint
+
+        with support.isolated_store():
+            recovery_id = checkpoint.save(support.make_state(tick=0))
+            checkpoint.protect(recovery_id)
+            ids = [
+                checkpoint.save(support.make_state(tick=t))
+                for t in range(checkpoint.MAX_CHECKPOINTS + 3)
+            ]
+
+            self.assertEqual(checkpoint.protected(), recovery_id)
+            self.assertIn(recovery_id, checkpoint.list())
+            self.assertGreater(len(checkpoint.list()), checkpoint.MAX_CHECKPOINTS)
+
+            checkpoint.unprotect(recovery_id)
+
+            self.assertIsNone(checkpoint.protected())
+            self.assertEqual(
+                checkpoint.list(),
+                ids[-checkpoint.MAX_CHECKPOINTS:],
+            )
+
     def test_an_evicted_checkpoint_cannot_be_restored_or_undone(self):
         from marrow.hands import checkpoint, rollback
         with support.isolated_store():

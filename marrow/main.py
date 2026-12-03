@@ -13,7 +13,7 @@ from marrow.comms.report import digest
 from marrow.core.state import State
 from marrow.memory import episodic
 from marrow.self import docs, journal, narrative
-from marrow.hands import rollback
+from marrow.hands import checkpoint, rollback
 
 
 def main(argv=None):
@@ -33,6 +33,7 @@ def main(argv=None):
         parser.error("--interval must be >= 0")
 
     state_path = Path(resolved["data_root"]) / "state.json"
+    _recover_interrupted_transition()
     state = _load_state(state_path, args.seed)
     if state is None:
         state = State(
@@ -47,9 +48,20 @@ def main(argv=None):
     completed = 0
     try:
         while ticks is None or completed < ticks:
+            transition_checkpoint = checkpoint.save(state)
+            checkpoint.protect(transition_checkpoint)
             try:
                 transition = lifecycle.advance(state)
             except Exception as exc:
+                try:
+                    _recover_interrupted_transition()
+                except Exception as rollback_exc:
+                    print(
+                        f"marrow stopped at tick {state.tick + 1}: {exc}; "
+                        f"recovery failed: {rollback_exc}",
+                        file=sys.stderr,
+                    )
+                    return 1
                 print(f"marrow stopped at tick {state.tick + 1}: {exc}", file=sys.stderr)
                 return 1
             successor = transition["state"]
@@ -58,7 +70,7 @@ def main(argv=None):
                     _persist_state(state_path, successor)
                 except BaseException as exc:
                     try:
-                        rollback.undo(transition["checkpoint_id"])
+                        _recover_interrupted_transition()
                     except Exception as rollback_exc:
                         print(
                             f"marrow stopped: rest state write failed ({exc}); rollback failed ({rollback_exc})",
@@ -69,38 +81,35 @@ def main(argv=None):
                         raise
                     print(f"marrow stopped: rest state write failed: {exc}", file=sys.stderr)
                     return 1
+                checkpoint.unprotect(transition_checkpoint)
                 state = successor
                 if args.continuous:
                     _progress("rest", state)
                     time.sleep(args.interval)
                 continue
 
-            episode = episodic.tail(1)[0]
             try:
+                episode = episodic.tail(1)[0]
                 _persist_state(state_path, successor)
                 _record(episode)
             except BaseException as exc:
-                rollback_errors = []
-                tick_checkpoints = [
-                    transition["checkpoint_id"],
-                    *episode["body"].get("checkpoints", []),
-                ]
-                for checkpoint_id in reversed(tick_checkpoints):
-                    try:
-                        rollback.undo(checkpoint_id)
-                    except KeyError:
-                        continue
-                    except Exception as rollback_exc:
-                        rollback_errors.append(f"{checkpoint_id}: {rollback_exc}")
+                rollback_error = None
+                try:
+                    _recover_interrupted_transition()
+                except Exception as rollback_exc:
+                    rollback_error = rollback_exc
                 if not isinstance(exc, Exception):
-                    if rollback_errors:
-                        raise RuntimeError("interrupted tick rollback failed: " + "; ".join(rollback_errors)) from exc
+                    if rollback_error is not None:
+                        raise RuntimeError(
+                            f"interrupted tick rollback failed: {rollback_error}"
+                        ) from exc
                     raise
                 detail = f"tick commit failed at tick {successor.tick}: {exc}"
-                if rollback_errors:
-                    detail += "; rollback failed: " + "; ".join(rollback_errors)
+                if rollback_error is not None:
+                    detail += f"; rollback failed: {rollback_error}"
                 print(f"marrow stopped: {detail}", file=sys.stderr)
                 return 1
+            checkpoint.unprotect(transition_checkpoint)
             state = successor
             completed += 1
             if args.continuous:
@@ -161,6 +170,26 @@ def _last_tick():
     """
     entries = episodic.tail(1)
     return entries[0]["t"] if entries else 0
+
+
+def _recover_interrupted_transition():
+    """Undo checkpoints newer than the protected pre-transition recovery point."""
+    recovery_id = checkpoint.protected()
+    if recovery_id is None:
+        return
+    recovery_number = int(recovery_id.split("-", 1)[1])
+    newer = [
+        checkpoint_id
+        for checkpoint_id in checkpoint.list()
+        if int(checkpoint_id.split("-", 1)[1]) >= recovery_number
+    ]
+    for checkpoint_id in reversed(newer):
+        try:
+            rollback.undo(checkpoint_id)
+        except KeyError:
+            continue
+    if checkpoint.protected() is not None:
+        raise RuntimeError(f"recovery checkpoint {recovery_id} was not consumed")
 
 
 def _load_state(path, requested_seed):

@@ -99,6 +99,7 @@ SIGNATURES = {
     },
     "environments/benchmark.py": {
         "manifest": ("task_name",),
+        "official_manifest": ("task_name", "seeds", "step_limit"),
         "random_control": ("task_name", "variations", "seeds", "step_limit"),
         "summarize": ("task_name", "episodes"),
         "compare": ("candidate", "baseline", "minimum_mean_score_gain"),
@@ -130,7 +131,14 @@ SIGNATURES = {
     "senses/user.py": {"pending": (), "reply": ("text",)},
     "hands/exec.py": {"run": ("step", "state")},
     "hands/sandbox.py": {"confine": ("path",), "allow": ("op",)},
-    "hands/checkpoint.py": {"save": ("state",), "restore": ("id",), "list": ()},
+    "hands/checkpoint.py": {
+        "save": ("state",),
+        "restore": ("id",),
+        "list": (),
+        "protect": ("checkpoint_id",),
+        "protected": (),
+        "unprotect": ("checkpoint_id",),
+    },
     "hands/rollback.py": {"undo": ("checkpoint_id",)},
     "body/watchdog.py": {"arm": (), "trip": ("reason",)},
     "body/budget.py": {"spend": ("n",), "remaining": (), "replenish": ()},

@@ -200,6 +200,86 @@ class TestMain(unittest.TestCase):
             self.assertEqual(list(sandbox.iterdir()), [])
             self.assertEqual(checkpoint.list(), [])
 
+    def test_startup_recovers_after_abrupt_transition_termination(self):
+        from unittest import mock
+        from marrow.body import lifecycle
+        from marrow.hands import checkpoint
+        from marrow.main import main
+        from marrow.memory import episodic
+        import contextlib
+        import io
+
+        class SimulatedProcessDeath(BaseException):
+            pass
+
+        with support.temp_dir() as sandbox, support.isolated_store():
+            def terminate_after_partial_work(state):
+                for _ in range(checkpoint.MAX_CHECKPOINTS + 3):
+                    checkpoint.save(state)
+                (sandbox / "partial.txt").write_text("unfinished")
+                episodic.append(support.make_episode(t=state.tick + 1))
+                raise SimulatedProcessDeath
+
+            with mock.patch.object(
+                lifecycle, "advance", side_effect=terminate_after_partial_work
+            ):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(SimulatedProcessDeath):
+                        main(["--ticks", "1"])
+
+            self.assertTrue((sandbox / "partial.txt").exists())
+            self.assertIsNotNone(checkpoint.protected())
+            self.assertGreater(
+                len(checkpoint.list()),
+                checkpoint.MAX_CHECKPOINTS,
+            )
+
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(main(["--ticks", "0", "--json"]), 0)
+
+            self.assertFalse((sandbox / "partial.txt").exists())
+            self.assertEqual(episodic.tail(10), [])
+            self.assertIsNone(checkpoint.protected())
+            self.assertEqual(checkpoint.list(), [])
+            self.assertEqual(json.loads(output.getvalue())["tick"], 0)
+
+    def test_startup_rolls_back_if_process_dies_before_commit_marker_release(self):
+        from unittest import mock
+        from marrow.hands import checkpoint
+        from marrow.main import main
+        from marrow.memory import episodic
+        import contextlib
+        import io
+
+        class SimulatedProcessDeath(BaseException):
+            pass
+
+        with support.temp_dir() as sandbox, support.isolated_store() as root:
+            with mock.patch.object(
+                checkpoint,
+                "unprotect",
+                side_effect=SimulatedProcessDeath,
+            ):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(SimulatedProcessDeath):
+                        main(["--ticks", "1"])
+
+            self.assertEqual(
+                json.loads((root / "state.json").read_text())["tick"],
+                1,
+            )
+            self.assertEqual(len(episodic.tail(10)), 1)
+            self.assertIsNotNone(checkpoint.protected())
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["--ticks", "0", "--json"]), 0)
+
+            self.assertFalse((root / "state.json").exists())
+            self.assertEqual(episodic.tail(10), [])
+            self.assertEqual(list(sandbox.iterdir()), [])
+            self.assertIsNone(checkpoint.protected())
+
     def test_low_budget_runs_checkpointed_rest_then_resumes_work(self):
         from unittest import mock
         from marrow.body import budget
