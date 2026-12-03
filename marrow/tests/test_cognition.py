@@ -273,6 +273,9 @@ class TestGoals(unittest.TestCase):
             support.make_goal(progress=1.5),
             support.make_goal(reversibility=-0.1),
             support.make_goal(cost=-2.0),
+            support.make_goal(cost=float("nan")),
+            support.make_goal(cost=float("inf")),
+            support.make_goal(cost=10**1000),
             {"progress": 0.5, "reversibility": 0.5},
         ):
             with self.subTest(goal=goal):

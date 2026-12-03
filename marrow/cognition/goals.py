@@ -115,6 +115,8 @@ def _fields(g):
         value = g.get(name)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(f"goal {name} must be a number, got {value!r}")
+        if not _is_finite_number(value):
+            raise ValueError(f"goal {name} must be finite, got {value!r}")
         values.append(value)
 
     progress, reversibility, cost = values
