@@ -8,6 +8,6 @@
 
 **Outputs:** `fsync_directory` and `mkdir_durable` return `None`; `atomic_write_text` returns `None` after writing and syncing the replacement.
 
-**Failure modes:** Filesystem operations, file or directory synchronization, and replacement errors propagate. If an atomic write fails, staging cleanup is attempted; a cleanup error is chained beneath the original write error.
+**Failure modes:** Filesystem operations, file or directory synchronization, and replacement errors propagate. If an atomic write fails, staging cleanup is attempted; a cleanup error is chained beneath the original write error. Abrupt process termination may leave an orphan staging file.
 
-**Invariant:** A successful atomic text write flushes the staged file before replacing the destination and syncs the containing directory afterward. The helper does not provide concurrent-writer isolation, cross-directory transactions, or proof of power-loss durability.
+**Invariant:** A successful atomic text write uses a securely created, unique staging file in the destination directory, flushes it before replacement, and syncs the containing directory afterward. Existing regular-file permission bits are preserved; newly created files use owner-only `0600` permissions. The helper does not provide orphan-stage recovery, concurrent-writer isolation, cross-directory transactions, or proof of power-loss durability.

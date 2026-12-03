@@ -2,6 +2,7 @@
 
 import os
 import stat
+import tempfile
 from pathlib import Path
 
 
@@ -36,17 +37,39 @@ def atomic_write_text(path, text, encoding="utf-8"):
     """Replace a text file after syncing its contents and parent directory."""
     path = Path(path)
     mkdir_durable(path.parent)
-    staging = path.with_name(path.name + ".tmp")
     try:
-        with staging.open("w", encoding=encoding) as handle:
+        target_stat = path.lstat()
+    except FileNotFoundError:
+        target_mode = None
+    else:
+        target_mode = (
+            stat.S_IMODE(target_stat.st_mode) & 0o777
+            if stat.S_ISREG(target_stat.st_mode)
+            else None
+        )
+
+    staging = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding=encoding,
+            prefix=".marrow-",
+            suffix=".tmp",
+            dir=path.parent,
+            delete=False,
+        ) as handle:
+            staging = Path(handle.name)
+            if target_mode is not None:
+                os.fchmod(handle.fileno(), target_mode)
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(staging, path)
         fsync_directory(path.parent)
     except BaseException as write_error:
-        try:
-            staging.unlink(missing_ok=True)
-        except OSError as cleanup_error:
-            raise write_error from cleanup_error
+        if staging is not None:
+            try:
+                staging.unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                raise write_error from cleanup_error
         raise

@@ -115,7 +115,7 @@ class TestMain(unittest.TestCase):
             self.assertTrue(document.startswith("# Marrow at tick 2"))
             self.assertIn("## Narration", document)
             self.assertIn('"observations": 2', document, "the doc is the live state's own model")
-            self.assertEqual(list(path.parent.glob("*.tmp")), [])
+            self.assertEqual(list(path.parent.glob(".marrow-*.tmp")), [])
 
             # A second run continues the same organism: numbering resumes from
             # the log, so its journal cycles never collide and the document

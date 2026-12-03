@@ -162,21 +162,11 @@ def resolve(fact_id, outcome, source, state):
     try:
         _save_resolutions([*records, record])
     except BaseException as exc:
-        cleanup_error = None
-        try:
-            _resolution_path().with_name("belief_resolutions.json.tmp").unlink(missing_ok=True)
-        except OSError as error:
-            cleanup_error = error
         try:
             rollback.undo(checkpoint_id)
         except BaseException as rollback_error:
             raise RuntimeError(
-                f"belief calibration write failed ({exc}); rollback failed ({rollback_error}); "
-                f"staging cleanup failed ({cleanup_error})"
-            ) from exc
-        if cleanup_error is not None:
-            raise RuntimeError(
-                f"belief calibration write failed ({exc}); staging cleanup failed ({cleanup_error})"
+                f"belief calibration write failed ({exc}); rollback failed ({rollback_error})"
             ) from exc
         raise
     return dict(record)

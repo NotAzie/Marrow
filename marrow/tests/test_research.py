@@ -237,7 +237,7 @@ class TestBeliefs(unittest.TestCase):
         with support.isolated_store():
             state = support.make_state()
             fact_id = beliefs.assert_(support.make_claim("Claim."), "claim-source", 0.7)
-            staging = beliefs._resolution_path().with_name("belief_resolutions.json.tmp")
+            staging = beliefs._resolution_path().with_name("belief_resolutions.json.partial")
 
             def leave_staging_then_fail(rows):
                 staging.parent.mkdir(parents=True, exist_ok=True)
@@ -249,8 +249,7 @@ class TestBeliefs(unittest.TestCase):
                     beliefs.resolve(fact_id, True, "review-source", state)
             self.assertEqual(beliefs.calibration()["count"], 0)
             self.assertEqual(checkpoint.list(), [])
-            self.assertFalse(beliefs._resolution_path().with_name(
-                "belief_resolutions.json.tmp").exists())
+            self.assertFalse(staging.exists())
 
     def test_belief_without_a_source_is_invalid(self):
         from marrow.research.beliefs import assert_

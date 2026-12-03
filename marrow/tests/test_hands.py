@@ -376,7 +376,7 @@ class TestCheckpoint(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), '{"ready": true}')
             self.assertEqual(sync_file.call_count, 2)
             sync_directory.assert_called_once_with(root)
-            self.assertFalse(target.with_name(target.name + ".tmp").exists())
+            self.assertEqual(list(root.glob(".marrow-*.tmp")), [])
 
     def test_atomic_text_write_reports_parent_sync_failure(self):
         import errno
@@ -394,7 +394,7 @@ class TestCheckpoint(unittest.TestCase):
                     storage.atomic_write_text(target, '{"ready": true}')
 
             self.assertEqual(target.read_text(encoding="utf-8"), '{"ready": true}')
-            self.assertFalse(target.with_name(target.name + ".tmp").exists())
+            self.assertEqual(list(root.glob(".marrow-*.tmp")), [])
 
     def test_atomic_text_write_cleans_staging_after_file_sync_failure(self):
         import errno
@@ -410,7 +410,7 @@ class TestCheckpoint(unittest.TestCase):
                     storage.atomic_write_text(target, '{"ready": true}')
 
             self.assertFalse(target.exists())
-            self.assertFalse(target.with_name(target.name + ".tmp").exists())
+            self.assertEqual(list(root.glob(".marrow-*.tmp")), [])
 
     def test_atomic_text_write_preserves_previous_file_on_staging_sync_failure(self):
         import errno
@@ -427,7 +427,45 @@ class TestCheckpoint(unittest.TestCase):
                     storage.atomic_write_text(target, "replacement")
 
             self.assertEqual(target.read_text(encoding="utf-8"), "previous")
-            self.assertFalse(target.with_name(target.name + ".tmp").exists())
+            self.assertEqual(list(root.glob(".marrow-*.tmp")), [])
+
+    def test_atomic_text_write_does_not_follow_a_preexisting_staging_symlink(self):
+        import os
+        import stat
+        from marrow import storage
+
+        with support.temp_dir() as root:
+            target = root / "state.json"
+            victim = root / "victim.txt"
+            victim.write_text("untouched", encoding="utf-8")
+            old_staging = target.with_name(target.name + ".tmp")
+            old_staging.symlink_to(victim)
+
+            storage.atomic_write_text(target, "new state")
+
+            self.assertEqual(victim.read_text(encoding="utf-8"), "untouched")
+            self.assertFalse(target.is_symlink())
+            self.assertEqual(target.read_text(encoding="utf-8"), "new state")
+            self.assertTrue(old_staging.is_symlink())
+            self.assertEqual(list(root.glob(".marrow-*.tmp")), [])
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+
+    def test_atomic_text_write_preserves_existing_permissions(self):
+        import os
+        import stat
+        from marrow import storage
+
+        if os.name != "posix":
+            self.skipTest("POSIX permission bits are not portable")
+        with support.temp_dir() as root:
+            target = root / "state.json"
+            target.write_text("previous", encoding="utf-8")
+            target.chmod(0o640)
+
+            storage.atomic_write_text(target, "replacement")
+
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
 
     def test_atomic_text_write_preserves_write_error_if_cleanup_fails(self):
         import errno
@@ -456,7 +494,7 @@ class TestCheckpoint(unittest.TestCase):
                 storage.atomic_write_text(target, f'{{"generation": {index}}}')
 
             self.assertEqual(target.read_text(encoding="utf-8"), '{"generation": 99}')
-            self.assertEqual(list(root.glob("*.tmp")), [])
+            self.assertEqual(list(root.glob(".marrow-*.tmp")), [])
 
     def test_append_only_log_snapshots_store_offsets_and_truncate_on_undo(self):
         import json

@@ -11,7 +11,7 @@ class TestCapabilityScorecard(unittest.TestCase):
             path = root / "nested" / "CAPABILITIES.md"
             self.assertEqual(main([str(path)]), 0)
             self.assertIn("# MARROW capability scorecard", path.read_text(encoding="utf-8"))
-            self.assertFalse(path.with_name(path.name + ".tmp").exists())
+            self.assertEqual(list(path.parent.glob(".marrow-*.tmp")), [])
 
     def test_scorecard_is_reproducible_and_marks_unproven_capabilities(self):
         from marrow.self.capabilities import render

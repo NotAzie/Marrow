@@ -684,21 +684,44 @@ The actual `os._exit` test establishes recovery after process termination when
 the OS remains running; it does not establish survival across kernel crash or
 power loss.
 
-**Validation:** the workspace runtime reported Linux with ext4 and Python
-3.14.10. The shared writer's targeted entrypoint, inbox, contract, and
-checkpoint tests passed (108); critical injected-sync, previous-file
-preservation, and 100-overwrite cases passed (5). `compileall` and
-`git diff --check` passed. Final full unittest discovery passed 558 tests in
-311.068s. One intermediate full run exposed that the inbox rollback test
-mocked the old module-local sync alias after the inbox was moved to the shared
-helper; the test now injects failure at the shared boundary. Another
-intermediate run hit the unchanged 60-second `dry_run` watchdog during the
-seeded determinism behavior test (61.267s); that test passed in isolation
-(326.698s), and a subsequent full run passed. No watchdog threshold was
-changed. Regressions verify parent-sync calls, directory creation sync
-counts, propagation of injected `EIO`, preservation of the prior target on
-pre-replace failure, and cleanup-error chaining. They do not inject a kernel
-crash or power cut.
+**Staging-name finding and comparison:** a runtime probe against the shared
+writer found that a pre-created `state.json.tmp` symlink to another file caused
+the helper to overwrite the victim and replace `state.json` with that symlink.
+Python's [`tempfile` documentation](https://docs.python.org/3/library/tempfile.html#tempfile.mkstemp)
+describes secure, randomized temporary-file creation; this is the standard
+library's matching primitive. The [`python-atomicwrites` project](https://github.com/untitaker/python-atomicwrites)
+marks itself unmaintained, notes target-permission changes, and recommends
+native `os.replace` for most uses. No third-party dependency is justified.
+
+**Engineering decision:** use a securely created, unique staging file in the
+destination directory before the existing file-fsync, `os.replace`, and
+directory-fsync sequence. Preserve permissions of an existing regular file;
+create new durable text files as owner-readable/writable (`0600`) rather than
+exposing them according to a shared directory's umask. This removes the
+shared helper's fixed-name symlink/collision failure, but does not serialize
+concurrent logical writes or establish crash/power-loss recovery. Checkpoint
+blob and manifest writers still have separate fixed staging paths and remain
+in the next persistence audit. Python documents that abrupt POSIX process
+termination can leave named temporary files; the current recovery walker
+ignores `.tmp` files, so orphan-stage cleanup and whether arbitrary user `.tmp`
+files belong in snapshots remain open.
+
+**Implementation and validation:** the pre-change probe wrote `replacement`
+into its symlink victim and left the requested destination as a symlink.
+`atomic_write_text` now stages through `tempfile.NamedTemporaryFile` in the
+same directory, preserves an existing regular file's permission bits, and
+creates new files as `0600`. The adversarial regression confirms the victim
+remains `untouched` and the target remains a regular file; tests also verify
+permission preservation and 100 repeated replacements without staging
+residue. The focused entrypoint/inbox/contracts/research/core/checkpoint batch
+passed 226 tests; `compileall` and `git diff --check` passed; final full
+unittest discovery passed 560 tests in 215.953s. The previous shared-writer
+version passed 558 tests in 311.068s. An intermediate full run exposed a
+stale inbox test mock, now fixed at the shared boundary; another hit the
+unchanged 60-second `dry_run` watchdog during seeded determinism (61.267s),
+which passed in isolation (326.698s), with subsequent full suites passing.
+No watchdog threshold was changed. Neither this test suite nor the process
+termination tests inject kernel crash or power loss.
 
 **Engineering decision:** make the bounded sync paths strict rather than
 silently best-effort; do not migrate to SQLite or claim complete durability.
