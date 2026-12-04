@@ -41,7 +41,24 @@ marrow/
 │   ├── episodic.py       append, tail, range
 │   ├── semantic.py       write, get, query, contains, prune, fingerprint
 │   ├── consolidate.py    sleep_pass
-│   └── index.py          build, lookup
+│   ├── index.py          build, lookup
+│   └── sqlite_store.py   SQLite WAL + FTS5 indexed cognitive store and snapshot/restore
+├── envs/
+│   ├── __init__.py
+│   ├── base.py           ConsequentialEnv Gymnasium seam with detached verification
+│   ├── causal_lab.py     CausalLabEnv with confounders, regime shifts, and irreversible hazards
+│   ├── scienceworld_env.py  factored ScienceWorld ConsequentialEnv wrapper
+│   ├── code_arena.py     CodeArenaEnv with isolated workspace and hidden locked test suites
+│   └── social_arena.py   SocialArenaEnv multi-informant testimony and deception arena
+├── epistemic/
+│   ├── __init__.py
+│   ├── hypotheses.py     factored predictive hypotheses with prequential scoring & abstention
+│   ├── abstraction.py    prequential MDL state abstraction, kernel baseline, skill induction
+│   ├── causal.py         interventional ATE causal identification & Z3 safety verification
+│   ├── beliefs_v2.py     hierarchical Bayesian belief & source-trust engine
+│   ├── planner.py        EPCP planner with shrinkage-gated EIG & Thompson comparator
+│   ├── organism.py       persistent EPCP CognitiveOrganism orchestrator
+│   └── self_improve.py   transactional SelfImprovementEngine gated on locked external suites
 ├── cognition/
 │   ├── __init__.py
 │   ├── evaluator_catalog.py resolve code-versioned task goals
@@ -93,7 +110,9 @@ marrow/
 ├── contracts/            one .md per module, same relative path
 │   ├── storage.md
 │   ├── core/{state,drives,rng,tick,clock}.md
-│   ├── memory/{episodic,semantic,consolidate,index}.md
+│   ├── memory/{episodic,semantic,consolidate,index,sqlite_store}.md
+│   ├── envs/{base,causal_lab,scienceworld_env,code_arena,social_arena}.md
+│   ├── epistemic/{hypotheses,abstraction,causal,beliefs_v2,planner,organism,self_improve}.md
 │   ├── cognition/{goals,plan,verify,evaluator_catalog,critic,world_model,tasks}.md
 │   ├── environments/{scienceworld,benchmark,scienceworld_pilot}.md
 │   ├── senses/{fs,web,papers,user}.md
@@ -124,6 +143,7 @@ marrow/
     ├── test_comms.py     report
     ├── test_whole_organism.py  several ticks end to end, across modules
     ├── test_entry.py     config, main
+    ├── test_epistemic_architecture.py  SQLite rollback, consequential arenas, and EPCP cognition
     ├── fixtures/minimal.pdf   602-byte one-page PDF for extract tests
     └── behavior/
         ├── test_patterns.py       ten seeded behavior gates
@@ -174,7 +194,7 @@ Never reordered.
 
 ## Deps
 
-- Python standard library for the core runtime.
+- Python standard library for the core runtime; `requirements-cognitive.txt` pins `numpy`, `scipy`, `z3-solver`, `gymnasium`, `networkx`, and `pypdf` for the `envs/` and `epistemic/` cognitive stack.
 - `pypdf` — required by `research/extract.py` only. Imported inside `text()`,
   never at module import time. Without it, the six `extract` tests are skipped.
 - Optional `scienceworld==1.2.3` — required by `environments/scienceworld.py`
@@ -183,8 +203,7 @@ Never reordered.
   Java 8 or newer. Install the pinned optional benchmark with
   `.venv/bin/pip install -r requirements-scienceworld.txt`; its integration
   tests skip when it is absent.
-- No other third-party packages. No `numpy`, no `requests`: HTTP is stdlib
-  (`urllib.request`), randomness is `core/rng.py` over stdlib `random`.
+- Core legacy modules remain stdlib-only (`test_conformance.py`), while `envs/` and `epistemic/` permit only explicitly registered scientific dependencies (`gymnasium`, `z3`, `scipy`, `networkx`). Randomness remains funneled through `core/rng.py`.
 - Runtime data, not source: memory stores and checkpoints live in
   `marrow/data/` (`state.json`, `episodic.jsonl`, `semantic.json`, `inbox.json`,
   `outbox.jsonl`, `budget.json`, `vitals.json`, `checkpoints/cp-<n>.json` and

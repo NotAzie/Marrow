@@ -32,7 +32,7 @@ class TestDrives(unittest.TestCase):
         from marrow.core.drives import resolve_conflict
 
         report = resolve_conflict(
-            {"curiosity": 0.2, "safety": 0.1, "competence": 0.8},
+            {"curiosity": 0.8, "safety": 0.9, "competence": 0.2},
             {"curiosity": 1.0, "safety": 1.5, "competence": 0.5},
         )
 
@@ -40,6 +40,7 @@ class TestDrives(unittest.TestCase):
         self.assertEqual(report["selected"], "safety")
         self.assertEqual([row["drive"] for row in report["ranking"]],
                          ["safety", "curiosity", "competence"])
+        self.assertEqual(report["ranking"][0]["deficit"], 0.9)
         self.assertIn("hand-authored", report["limit"])
 
     def test_revise_changes_only_task_measured_value_weights(self):
@@ -1148,7 +1149,7 @@ class TestTick(unittest.TestCase):
         from marrow.core.state import State
         from marrow.core.tick import _appraise
 
-        levels = {"curiosity": 0.2, "safety": 0.4}
+        levels = {"curiosity": 0.4, "safety": 0.3}
 
         def state(weights):
             return State(

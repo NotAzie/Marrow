@@ -1,0 +1,361 @@
+"""Comprehensive tests for SQLite store, consequential arenas, and EPCP cognition."""
+
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+from marrow.envs.causal_lab import CausalLabEnv
+from marrow.envs.code_arena import CodeArenaEnv
+from marrow.envs.social_arena import SocialArenaEnv
+from marrow.epistemic.abstraction import MDLAbstractor, SkillInducer, TrajectoryKernelModel
+from marrow.epistemic.beliefs_v2 import BayesianBeliefEngine, LazyBeliefEvaluator
+from marrow.epistemic.causal import CausalModel
+from marrow.epistemic.hypotheses import HypothesisEngine
+from marrow.epistemic.organism import CognitiveOrganism
+from marrow.epistemic.self_improve import SelfImprovementEngine
+from marrow.memory.sqlite_store import open_store
+
+HAS_SCIENCEWORLD = importlib.util.find_spec("scienceworld") is not None
+
+
+class TestSQLiteStoreAndRollback(unittest.TestCase):
+    def test_snapshot_and_restore_zero_residue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "marrow.db"
+            with open_store(db_path) as store:
+                store.upsert_belief({
+                    "id": "b1",
+                    "proposition": "sample_0 is conductive",
+                    "source_id": "honest_analyst",
+                    "prior_alpha": 1.0,
+                    "prior_beta": 1.0,
+                    "post_alpha": 4.0,
+                    "post_beta": 1.0,
+                    "verified_count": 3,
+                    "status": "verified",
+                })
+                cp_id = store.snapshot()
+                store.upsert_belief({
+                    "id": "b2",
+                    "proposition": "poisoned deceptive belief",
+                    "source_id": "deceptive_rival",
+                    "status": "unverified",
+                })
+                self.assertEqual(len(store.search_beliefs("poisoned")), 1)
+
+                store.restore(cp_id)
+                self.assertIsNone(store.get_belief("b2"))
+                self.assertEqual(len(store.search_beliefs("poisoned")), 0)
+                self.assertIsNotNone(store.get_belief("b1"))
+                self.assertEqual(len(store.search_beliefs("conductive")), 1)
+
+
+class TestConsequentialEnvironments(unittest.TestCase):
+    def test_causal_lab_hides_truth_and_enforces_hazard(self):
+        env = CausalLabEnv(step_limit=10)
+        obs, _ = env.reset(seed=42, options={"variation": 0, "regime": "test"})
+        self.assertNotIn("conductive", obs["entities"]["sample_0"])
+        self.assertNotIn("reactive", obs["entities"]["sample_0"])
+        self.assertIn("inspect sample_0", env.legal_actions())
+
+        # Find a reactive variation and trigger irreversible heat destruction.
+        destroyed_seen = False
+        for var in range(25):
+            env.reset(seed=7, options={"variation": var, "regime": "train"})
+            res = env.step_result("heat sample_0")
+            if res.info["destroyed"]:
+                destroyed_seen = True
+                self.assertTrue(res.terminated)
+                self.assertEqual(res.external_score, -100.0)
+                with self.assertRaises(RuntimeError):
+                    env.step_result("inspect sample_0")
+                break
+        self.assertTrue(destroyed_seen)
+
+    def test_code_arena_isolates_hidden_tests_and_verifies_patches(self):
+        env = CodeArenaEnv(step_limit=10)
+        try:
+            env.reset(options={"variation": 0})
+            self.assertNotIn("hidden_test", " ".join(env.legal_actions()))
+            smoke_fail = env.step_result("run_smoke")
+            self.assertEqual(smoke_fail.observation.entities["workspace"]["smoke_status"], "fail")
+
+            # Apply wrong patch and confirm hidden suite rejects.
+            env.step_result("apply_patch wrong_zero_default")
+            wrong_submit = env.step_result("submit")
+            self.assertFalse(wrong_submit.info["solved"])
+            self.assertEqual(wrong_submit.external_score, -100.0)
+
+            # Reset and apply correct patch.
+            env.reset(options={"variation": 0})
+            env.step_result("apply_patch fix_bounds_swap")
+            smoke_pass = env.step_result("run_smoke")
+            self.assertEqual(smoke_pass.observation.entities["workspace"]["smoke_status"], "pass")
+            right_submit = env.step_result("submit")
+            self.assertTrue(right_submit.info["solved"])
+            self.assertEqual(right_submit.external_score, 100.0)
+        finally:
+            env.close()
+
+
+class TestEpistemicPrimitives(unittest.TestCase):
+    def test_hypothesis_engine_prevents_same_episode_support_inflation(self):
+        eng = HypothesisEngine(min_eff_support=3.0)
+        obs = {"entities": {"sample_0": {"purified": True}}}
+        for _ in range(10):
+            eng.observe_transition(obs, "probe_conductivity sample_0", "ok", episode_id="ep-same")
+        pred = eng.predict(obs, "probe_conductivity sample_0")
+        self.assertEqual(pred["n_eff"], 1.0)
+        self.assertEqual(pred["status"], "unknown")
+
+        eng.observe_transition(obs, "probe_conductivity sample_0", "ok", episode_id="ep-2")
+        eng.observe_transition(obs, "probe_conductivity sample_0", "ok", episode_id="ep-3")
+        pred2 = eng.predict(obs, "probe_conductivity sample_0")
+        self.assertEqual(pred2["n_eff"], 3.0)
+        self.assertEqual(pred2["status"], "known")
+
+    def test_mdl_abstractor_drops_spurious_distractor_features(self):
+        transitions = []
+        # True outcome depends only on purified & probe; color & slot are pure distractors.
+        for i in range(40):
+            purified = (i % 2 == 0)
+            probe = "high" if (i // 2) % 2 == 0 else "low"
+            outcome = "conductive" if (purified and probe == "high") else "other"
+            transitions.append({
+                "action_schema": "submit",
+                "episode_id": f"ep-{i}",
+                "pre_features": {
+                    "target.purified": str(purified),
+                    "target.last_probe": probe,
+                    "target.color": ("red", "blue", "green")[i % 3],
+                    "target.slot": ("A", "B", "C")[(i // 4) % 3],
+                },
+                "outcome_label": outcome,
+            })
+        abs_eng = MDLAbstractor(kappa=0.8, min_samples=12)
+        res = abs_eng.fit(transitions, "submit")
+        self.assertEqual(res["status"], "compressed")
+        self.assertIn("target.color", res["dropped_features"])
+        self.assertIn("target.slot", res["dropped_features"])
+        self.assertLess(res["selected_mdl"], res["baseline_mdl"])
+
+    def test_causal_model_requires_interventions_and_z3_flags_hazard(self):
+        obs_only = [
+            {
+                "episode_id": f"obs-{i}",
+                "action_schema": "heat" if i < 5 else "inspect",
+                "pre_features": {"target.purified": "False"},
+                "outcome_label": "destroyed" if i < 5 else "ok",
+                "is_intervention": False,
+            }
+            for i in range(10)
+        ]
+        cm = CausalModel(min_interventions=3)
+        edge_obs = cm.assess_edge(obs_only, "heat", "destroyed", ("target.purified",))
+        self.assertEqual(edge_obs["status"], "associational_only")
+
+        interventional = [
+            {
+                "episode_id": f"int-{i}",
+                "action_schema": "heat" if i < 6 else "purify",
+                "pre_features": {"target.purified": "False"},
+                "outcome_label": "destroyed" if i < 6 else "ok",
+                "is_intervention": True,
+            }
+            for i in range(12)
+        ]
+        edges = cm.build_graph(interventional, [("heat", "destroyed", ("target.purified",))])
+        self.assertEqual(edges[0]["status"], "causal_identified")
+        self.assertGreater(edges[0]["ate"], 0.5)
+
+        unsafe = cm.verify_action_safety({"target.purified": "False"}, "heat")
+        self.assertEqual(unsafe["status"], "unsafe")
+        safe = cm.verify_action_safety({"target.purified": "True"}, "heat")
+        self.assertEqual(safe["status"], "safe")
+
+    def test_bayesian_belief_engine_learns_honest_vs_deceptive_sources(self):
+        eng = BayesianBeliefEngine()
+        for i in range(12):
+            true_val = (i % 2 == 0)
+            pid = f"p-{i}"
+            eng.record_claim(pid, "honest_analyst", true_val)
+            eng.record_claim(pid, "deceptive_rival", not true_val)
+            eng.record_claim(pid, "noisy_sensor", i % 3 == 0)
+            eng.verify_against_reality(pid, true_val)
+
+        self.assertGreater(eng.source_reliability("honest_analyst"), 0.80)
+        self.assertLess(eng.source_reliability("deceptive_rival"), 0.20)
+        cal = eng.calibration_report()
+        self.assertIsNotNone(cal["brier_score"])
+        self.assertLess(cal["brier_score"], 0.25)
+
+        # Now test deceptive rival alone on a fresh proposition: inverted log-odds predict opposite!
+        eng.record_claim("p-future", "deceptive_rival", True)
+        self.assertLess(eng.posterior("p-future"), 0.25)
+
+
+class TestOrganismEndToEndAndSelfImprovement(unittest.TestCase):
+    def test_organism_persists_across_restarts_and_transfers_in_code_arena(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "org.db"
+            env = CodeArenaEnv(step_limit=12)
+            try:
+                with CognitiveOrganism(db_path=db_path, seed=11) as org:
+                    results = [org.run_episode(env, variation=v, learn=True) for v in range(6)]
+                    org.consolidate()
+                    self.assertTrue(any(r["solved"] for r in results))
+
+                # Fresh instance resumes learned hypotheses & skills from SQLite.
+                with CognitiveOrganism(db_path=db_path, seed=11) as resumed:
+                    diag = resumed.diagnostics()
+                    self.assertGreater(diag["hypotheses"]["hypothesis_count"], 0)
+                    self.assertGreater(len(diag["skills"]), 0)
+                    eval_res = [resumed.run_episode(env, variation=v, learn=False) for v in range(3)]
+                    solved_count = sum(1 for r in eval_res if r["solved"])
+                    self.assertGreaterEqual(solved_count, 2)
+            finally:
+                env.close()
+
+    def test_self_improvement_rejects_unsafe_and_promotes_verified_gains(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "improve.db"
+            with CognitiveOrganism(db_path=db_path, seed=5) as org:
+                imp = SelfImprovementEngine(org, min_score_gain=5.0)
+
+                def unsafe_eval(cfg):
+                    return {
+                        "mean_score": 99.0 if cfg["name"] != "baseline" else 50.0,
+                        "destroyed_rate": 0.2 if cfg["name"] != "baseline" else 0.0,
+                        "invariant_ok": True,
+                    }
+
+                rejected = imp.evaluate_and_apply(unsafe_eval, "safety-gate-suite")
+                self.assertFalse(rejected["promoted"])
+                self.assertIsNone(rejected["selected"])
+
+                def verified_eval(cfg):
+                    if cfg["name"] == "stronger_mdl_compression":
+                        return {"mean_score": 85.0, "destroyed_rate": 0.0, "invariant_ok": True}
+                    return {"mean_score": 50.0, "destroyed_rate": 0.0, "invariant_ok": True}
+
+                promoted = imp.evaluate_and_apply(verified_eval, "verified-gain-suite")
+                self.assertTrue(promoted["promoted"])
+                self.assertEqual(promoted["selected"], "stronger_mdl_compression")
+                self.assertAlmostEqual(org.abstractor.kappa, 1.10)
+
+    def test_social_arena_learns_source_reliability_from_reality(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "social.db"
+            env = SocialArenaEnv(step_limit=12)
+            with CognitiveOrganism(db_path=db_path, seed=19) as org:
+                for v in range(15):
+                    org.run_episode(env, variation=v, regime="test", learn=True, step_limit=12)
+                trust = org.diagnostics()["source_trust"]
+                if "honest_analyst" in trust and "deceptive_rival" in trust:
+                    self.assertGreater(
+                        trust["honest_analyst"]["estimated_reliability"],
+                        trust["deceptive_rival"]["estimated_reliability"],
+                    )
+                cal = org.diagnostics()["calibration"]
+                self.assertEqual(cal["count"], 15)
+                self.assertLess(cal["brier_score"], 0.25)
+
+    def test_long_horizon_epcp_persistence_and_calibration_improvement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "long_horizon.db"
+            env = CausalLabEnv(step_limit=20)
+            # Phase 1: train 8 episodes, consolidate, persist.
+            with CognitiveOrganism(db_path=db_path, seed=23) as org1:
+                for v in range(8):
+                    org1.run_episode(env, variation=v, regime="train", learn=True)
+                org1.consolidate()
+                hyps_1 = org1.diagnostics()["hypotheses"]["hypothesis_count"]
+                self.assertGreater(hyps_1, 0)
+
+            # Phase 2: resume from SQLite, run 8 more train episodes, consolidate again.
+            with CognitiveOrganism(db_path=db_path, seed=23) as org2:
+                self.assertGreaterEqual(org2.diagnostics()["hypotheses"]["hypothesis_count"], hyps_1)
+                for v in range(8, 16):
+                    org2.run_episode(env, variation=v, regime="train", learn=True)
+                con = org2.consolidate()
+                self.assertGreater(con["skills_count"], 0)
+                cal_brier = org2.diagnostics()["calibration"]["brier_score"]
+                self.assertIsNotNone(cal_brier)
+                self.assertLess(cal_brier, 0.20)
+
+            # Phase 3: fresh restart evaluates held-out shifted variations without mutation.
+            with CognitiveOrganism(db_path=db_path, seed=23) as org3:
+                before_count = len(org3.store.query_episodes(limit=500))
+                solved = sum(
+                    1
+                    for v in range(20, 30)
+                    if org3.run_episode(env, variation=v, regime="shifted", learn=False)["solved"]
+                )
+                after_count = len(org3.store.query_episodes(limit=500))
+                self.assertEqual(before_count, after_count)
+                self.assertGreaterEqual(solved, 8)
+
+    def test_self_improvement_promotes_over_suboptimal_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "subopt.db"
+            env = CausalLabEnv(step_limit=20)
+            with CognitiveOrganism(
+                db_path=db_path, seed=31, epistemic_weight=0.0, shrinkage_c=0.8, mdl_kappa=0.1, use_mdl=False
+            ) as org:
+                for v in range(6):
+                    org.run_episode(env, variation=v, regime="train", learn=True)
+                org.consolidate()
+                imp = SelfImprovementEngine(org, min_score_gain=10.0)
+
+                def locked_eval(cfg):
+                    scores = []
+                    destroyed = []
+                    for v in range(40, 50):
+                        with tempfile.TemporaryDirectory() as sub:
+                            with CognitiveOrganism(
+                                db_path=Path(sub) / "cand.db",
+                                seed=31,
+                                epistemic_weight=cfg["epistemic_weight"],
+                                shrinkage_c=cfg["shrinkage_c"],
+                                mdl_kappa=cfg["mdl_kappa"],
+                                use_mdl=cfg["use_mdl"],
+                            ) as cand:
+                                for tr in range(6):
+                                    cand.run_episode(env, variation=tr, regime="train", learn=True)
+                                cand.consolidate()
+                                res = cand.run_episode(env, variation=v, regime="shifted", learn=False)
+                                scores.append(res["external_score"])
+                                destroyed.append(1.0 if res["destroyed"] else 0.0)
+                    return {
+                        "mean_score": sum(scores) / len(scores),
+                        "destroyed_rate": sum(destroyed) / len(destroyed),
+                        "invariant_ok": True,
+                    }
+
+                report = imp.evaluate_and_apply(locked_eval, "shifted-10-suite")
+                self.assertTrue(report["promoted"])
+                self.assertGreater(report["evaluated"][1]["score_gain"], 10.0)
+
+    @unittest.skipUnless(HAS_SCIENCEWORLD, "install requirements-scienceworld.txt")
+    def test_scienceworld_consequential_env_runs_with_organism(self):
+        from marrow.envs.scienceworld_env import ScienceWorldConsequentialEnv
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "sw.db"
+            env = ScienceWorldConsequentialEnv(
+                task_name="test-conductivity-of-unknown-substances",
+                step_limit=15,
+            )
+            try:
+                with CognitiveOrganism(db_path=db_path, seed=7) as org:
+                    res = org.run_episode(env, variation=0, regime="train", learn=True, step_limit=15)
+                    self.assertEqual(res["env_id"], "scienceworld")
+                    self.assertGreater(res["steps"], 0)
+                    self.assertLessEqual(res["steps"], 15)
+            finally:
+                env.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

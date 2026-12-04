@@ -1,0 +1,15 @@
+# epistemic/beliefs_v2.py
+
+**Purpose:** Maintain hierarchical Bayesian beliefs and source-reliability parameters updated strictly from independent reality outcomes, with prequential Brier/ECE calibration and a lazy query-time comparator (H3a vs H3b).
+
+**Signature:**
+- `BayesianBeliefEngine(prior_prob=0.5, trust_alpha=1.0, trust_beta=1.0)` with `record_claim(prop_id, source_id, claimed_bool, tick=0)`, `record_observation(prop_id, likelihood_true, likelihood_false)`, `posterior(prop_id)`, `verify_against_reality(prop_id, true_bool)`, `calibration_report()`, `source_trust_report()`, `export_state()`, `load_state(state)`
+- `LazyBeliefEvaluator(prior_prob=0.5)` with `evaluate(claims_history, reality_history, target_prop_id, target_claims)`
+
+**Inputs:** Proposition IDs, non-empty source IDs, boolean claims, physical likelihoods, and boolean ground-truth outcomes.
+
+**Outputs:** Calibrated posterior probabilities in `(0, 1)`, source trust estimates `(alpha, beta, mean)`, and prequential Brier/ECE metrics.
+
+**Failure modes:** Empty IDs or non-boolean truth values raise `ValueError`.
+
+**Invariant:** Source reliability parameters `(alpha, beta)` never update from other unverified claims; only independent reality outcomes revise source trust, and prequential Brier error is recorded prior to updating.

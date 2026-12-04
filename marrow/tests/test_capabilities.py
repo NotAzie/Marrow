@@ -123,7 +123,7 @@ class TestCapabilityScorecard(unittest.TestCase):
                       entries["Predictive calibration"]["limit"])
         self.assertEqual(entries["Confidence calibration"]["status"], "Emerging")
         self.assertIn("unauthenticated", entries["Confidence calibration"]["limit"])
-        self.assertIn("exchangeability", entries["Confidence calibration"]["limit"])
+        self.assertIn("stationary source accuracy", entries["Confidence calibration"]["limit"])
         self.assertIn("no internal confidence estimator",
                       entries["Uncertainty estimation"]["limit"])
         self.assertIn("independently sourced outcomes",
@@ -154,32 +154,28 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertIn("goals cannot be overridden by inbox content", entry["evidence"])
         self.assertIn("not an isolated evaluator service", entry["limit"])
         self.assertIn("not open-ended intent", entry["limit"])
-        self.assertIn("multi-step tasks", entry["limit"])
+        self.assertIn("one-step", entry["limit"])
 
-    def test_formal_logical_inference_is_absent_from_current_mechanisms(self):
+    def test_formal_logical_inference_is_emerging_and_bounded_to_z3_hazards(self):
         from marrow.self.capabilities import render, scorecard
 
         entry = next(row for row in scorecard() if row["name"] == "Formal logical inference")
-        self.assertEqual(entry["status"], "Absent")
-        self.assertIn("explicit predicates", entry["evidence"])
-        self.assertIn("lexical overlap", entry["evidence"])
-        self.assertIn("entailment", entry["limit"])
-        self.assertIn("satisfiability solver", entry["limit"])
-        self.assertIn("do not establish general reasoning", entry["limit"])
-        self.assertIn("| Formal logical inference | Absent |", render())
+        self.assertEqual(entry["status"], "Emerging")
+        self.assertIn("Z3", entry["evidence"])
+        self.assertIn("causal hazard", entry["evidence"])
+        self.assertIn("not open-domain natural language entailment", entry["limit"])
+        self.assertIn("| Formal logical inference | Emerging |", render())
 
-    def test_environment_adapter_is_not_claimed_as_policy_grounding(self):
+    def test_environment_grounding_reports_epcp_and_scienceworld_limits(self):
         from marrow.self.capabilities import scorecard
 
         entry = next(row for row in scorecard() if row["name"] == "Interactive environment grounding")
-        self.assertEqual(entry["status"], "Absent")
-        self.assertIn("simulator's gold path reached full score", entry["evidence"])
-        self.assertIn("caller-sourced experience can be recorded", entry["evidence"])
-        self.assertIn("random control scored -100 on all 30 exploratory boil variations", entry["evidence"])
-        self.assertIn("15 follow-up episodes across three seeds", entry["evidence"])
-        self.assertIn("external-caller recording", entry["limit"])
-        self.assertIn("No MARROW policy is connected", entry["limit"])
-        self.assertIn("Held-out policy transfer", entry["limit"])
+        self.assertEqual(entry["status"], "Emerging")
+        self.assertIn("CausalLab", entry["evidence"])
+        self.assertIn("CodeArena", entry["evidence"])
+        self.assertIn("ScienceWorld", entry["evidence"])
+        self.assertIn("ScienceWorld", entry["limit"])
+        self.assertIn("semantic grounding remains unsolved", entry["limit"])
 
 
 if __name__ == "__main__":

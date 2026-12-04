@@ -26,6 +26,19 @@ MODULES = (
     "memory/semantic.py",
     "memory/consolidate.py",
     "memory/index.py",
+    "memory/sqlite_store.py",
+    "envs/base.py",
+    "envs/causal_lab.py",
+    "envs/scienceworld_env.py",
+    "envs/code_arena.py",
+    "envs/social_arena.py",
+    "epistemic/hypotheses.py",
+    "epistemic/abstraction.py",
+    "epistemic/causal.py",
+    "epistemic/beliefs_v2.py",
+    "epistemic/planner.py",
+    "epistemic/organism.py",
+    "epistemic/self_improve.py",
     "cognition/goals.py",
     "cognition/plan.py",
     "cognition/verify.py",
@@ -82,6 +95,51 @@ SIGNATURES = {
     "memory/semantic.py": {"write": ("fact", "source"), "get": ("fact_id",), "query": ("terms", "k"), "contains": ("statement",), "prune": ("threshold",), "fingerprint": ()},
     "memory/consolidate.py": {"sleep_pass": ("episodic", "semantic")},
     "memory/index.py": {"build": ("entries",), "lookup": ("terms",)},
+    "memory/sqlite_store.py": {
+        "default_db_path": (),
+        "open_store": ("db_path",),
+        "CognitiveStore": ("db_path",),
+    },
+    "envs/base.py": {
+        "Observation": ("env_id", "variation", "step", "text", "entities", "predicates", "legal_actions", "metadata"),
+        "StepResult": ("observation", "reward", "external_score", "terminated", "truncated", "info"),
+        "ConsequentialEnv": (),
+    },
+    "envs/causal_lab.py": {"CausalLabEnv": ("step_limit",)},
+    "envs/scienceworld_env.py": {
+        "parse_scienceworld_observation": ("task_description", "observation_text", "valid_actions"),
+        "ScienceWorldConsequentialEnv": ("task_name", "step_limit"),
+    },
+    "envs/code_arena.py": {"CodeArenaEnv": ("step_limit",)},
+    "envs/social_arena.py": {"SocialArenaEnv": ("step_limit",)},
+    "epistemic/hypotheses.py": {
+        "extract_action_schema": ("action",),
+        "extract_factored_features": ("observation", "target_entity"),
+        "HypothesisEngine": ("alpha_prior", "min_eff_support", "max_abstention_entropy"),
+    },
+    "epistemic/abstraction.py": {
+        "evaluate_prequential_mdl": ("transitions", "feature_subset", "kappa", "alpha_prior"),
+        "MDLAbstractor": ("kappa", "alpha_prior", "min_samples"),
+        "TrajectoryKernelModel": ("bandwidth", "alpha_prior"),
+        "SkillInducer": ("min_support",),
+    },
+    "epistemic/causal.py": {"CausalModel": ("min_interventions", "alpha")},
+    "epistemic/beliefs_v2.py": {
+        "BayesianBeliefEngine": ("prior_prob", "trust_alpha", "trust_beta"),
+        "LazyBeliefEvaluator": ("prior_prob",),
+    },
+    "epistemic/planner.py": {
+        "binary_entropy": ("p",),
+        "expected_information_gain": ("prior_p", "likelihood_true", "likelihood_false"),
+        "EPCPPlanner": ("epistemic_weight", "shrinkage_c", "risk_penalty", "seed"),
+        "ThompsonPlanner": ("seed",),
+    },
+    "epistemic/organism.py": {
+        "CognitiveOrganism": ("db_path", "seed", "epistemic_weight", "shrinkage_c", "mdl_kappa", "use_mdl", "planner_mode", "use_bayesian_trust"),
+    },
+    "epistemic/self_improve.py": {
+        "SelfImprovementEngine": ("organism", "min_score_gain"),
+    },
     "cognition/goals.py": {"generate": ("state",), "score": ("g", "state"), "queue": ("candidates", "k")},
     "cognition/plan.py": {"expand": ("goal", "state"), "dry_run": ("steps", "state")},
     "cognition/verify.py": {
@@ -220,6 +278,14 @@ METHODS = {
 NON_STDLIB_ALLOWED = {
     ("research/extract.py", "pypdf"),
     ("environments/scienceworld.py", "scienceworld"),
+    ("envs/base.py", "gymnasium"),
+    ("envs/causal_lab.py", "gymnasium"),
+    ("envs/scienceworld_env.py", "gymnasium"),
+    ("envs/code_arena.py", "gymnasium"),
+    ("envs/social_arena.py", "gymnasium"),
+    ("epistemic/causal.py", "networkx"),
+    ("epistemic/causal.py", "scipy"),
+    ("epistemic/causal.py", "z3"),
 }
 
 RANDOMNESS_MARKERS = (
@@ -356,3 +422,31 @@ class TestStandingRules(unittest.TestCase):
         for rel in MODULES:
             with self.subTest(module=rel):
                 self.assertNotIn("tests", imports_of(ROOT / rel))
+
+
+class TestArchitecturalInvariants(unittest.TestCase):
+    def test_verifier_is_isolated_from_planner_and_executor(self):
+        src = (ROOT / "cognition/verify.py").read_text()
+        tree = ast.parse(src, filename="cognition/verify.py")
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module)
+        for forbidden in ("marrow.cognition.goals", "marrow.cognition.plan", "marrow.hands.exec", "marrow.epistemic"):
+            self.assertFalse(any(mod.startswith(forbidden) for mod in imported), forbidden)
+
+    def test_environments_never_import_cognition_or_epistemic_policies(self):
+        for rel in MODULES:
+            if not rel.startswith(("envs/", "environments/")):
+                continue
+            text = (ROOT / rel).read_text()
+            self.assertNotIn("marrow.epistemic", text)
+            self.assertNotIn("marrow.cognition.goals", text)
+            self.assertNotIn("marrow.cognition.plan", text)
+
+    def test_epistemic_planners_do_not_access_private_environment_oracles(self):
+        for rel in ("epistemic/planner.py", "epistemic/hypotheses.py", "epistemic/abstraction.py", "epistemic/causal.py", "epistemic/beliefs_v2.py"):
+            text = (ROOT / rel).read_text()
+            self.assertNotIn("_objects", text)
+            self.assertNotIn("oracle_metrics", text)
+            self.assertNotIn("gold_action_sequence", text)

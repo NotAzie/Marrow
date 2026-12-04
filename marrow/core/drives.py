@@ -132,10 +132,11 @@ def resolve_conflict(vec, weights=None):
         ):
             raise ValueError("value weights must be finite numbers")
         weight = min(MAX_VALUE_WEIGHT, max(MIN_VALUE_WEIGHT, float(weight)))
-        deficit = 1.0 - level
+        # Higher drive level = higher unmet need (matching satisfy/goals/lifecycle).
+        deficit = float(level)
         priority = deficit * weight
-        if name == "safety":
-            priority = max(priority, (safety_floor - level) * 2.0)
+        if name == "safety" and level >= safety_floor:
+            priority += (level - safety_floor) * 2.0
         ranked.append({
             "drive": name,
             "level": level,

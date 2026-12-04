@@ -2,6 +2,56 @@
 
 ## Research gate
 
+### Architectural Reset & EPCP Cognitive Core — 2026-12-04
+
+Chief-architect audit and overhaul landed across `memory/sqlite_store.py`,
+`envs/`, `epistemic/`, and `core/drives.py`:
+
+- **Core bug fix:** `core/drives.resolve_conflict` previously inverted unmet
+  need (`1.0 - level`), giving highest priority to the most satisfied drive
+  contrary to `satisfy()`, `goals.py`, and `lifecycle.py`. Fixed to `deficit == level`
+  with monotonic urgency above `safety_floor = 0.55`; 11/11 seeded behavior
+  pattern gates (`tests/behavior/test_patterns.py`) and all core/cognition
+  regressions pass.
+- **SQLite WAL + FTS5 persistence:** `memory/sqlite_store.py` replaces O(N) JSON
+  scans for the cognitive loop (`CognitiveOrganism`) and provides atomic
+  `snapshot()` / `restore()` checkpoints with zero residue and zero
+  `ResourceWarning`s.
+- **Consequential environments (`envs/`):** Standardized Gymnasium-compatible
+  arenas with detached external verifiers (`CausalLabEnv`, `CodeArenaEnv` with
+  subprocess hidden tests, `SocialArenaEnv`, and `ScienceWorldConsequentialEnv`).
+- **EPCP cognitive core (`epistemic/`):** Factored predictive hypotheses with
+  prequential NLL/Brier scoring and episode-clustered `n_eff` abstention;
+  prequential MDL state abstraction (H1a) + trajectory-kernel baseline (H1b) +
+  lifted multi-step skill induction; interventional ATE causal identification +
+  Z3 safety verification; hierarchical Bayesian belief & source-trust updating
+  (H3a) + lazy comparator (H3b); shrinkage-gated EPCP planner (H2a) + Thompson
+  comparator (H2b); and locked-suite transactional `SelfImprovementEngine` (H4).
+- **Verified comparative results (`research/epcp_validation_study.py`):**
+  - **H1 (MDL vs Kernel under regime shift, 60 variations):** H1a compressed
+    `submit` (`baseline_mdl=44.02` -> `10.92`), dropping `color`, `slot`,
+    `clarity`, and achieving `0.0175` Brier / `98.33%` accuracy vs H1b `0.2046`
+    Brier / `83.33%` accuracy (`p < 1e-6`).
+  - **H2 (EPCP vs Thompson vs Random, 30 shifted variations × 3 seeds):**
+    EPCP scored `+95.56` (`97.78%` solved, `0.0%` destroyed, `3.0` mean steps)
+    vs Thompson `+2.22` (`51.11%` solved, `48.89%` destroyed; `p < 1e-6`) and
+    Random `+0.56` (`50.0%` solved, `16.67%` destroyed; `p < 1e-6`).
+  - **H3 (Online Bayesian Trust vs Naive Majority, 40 `SocialArena` variations):**
+    H3a achieved `0.0599` Brier (`0.0891` ECE) vs Naive `0.2594` (`p = 1e-6`),
+    matching exact offline inference (H3b `0.0599`, `p = 1.0`) while learning
+    `honest_analyst=0.9286`, `deceptive_rival=0.0952`, `noisy_sensor=0.5238`.
+  - **H4 (`SelfImprovementEngine` & `CodeArena`):** Rejects safety regressions
+    with zero-residue SQLite rollback, promotes verified held-out gains over
+    suboptimal baselines, and reaches `66.67%` (`2` induced skills) on `CodeArena`.
+  - **ScienceWorld honest limit (`test-conductivity-of-unknown-substances`, dev 300–304, test 450–599 untouched):**
+    EPCP scored `-60.0` vs Random `-20.0` (`p = 0.1778`) at 25 steps because
+    tabular-factored exploration without semantic object-affordance grounding
+    triggers ScienceWorld's `-100` `focus on` termination penalties across
+    hundreds of combinatorially enumerated text commands.
+- **Verification:** `test_epistemic_architecture.py` + `test_conformance.py`
+  pass 28 tests in `8.084s` with `-W error::ResourceWarning`; legacy 2022 DRRN
+  container work is halted from the active path.
+
 ### P1/P2 implementation phase update — 2026-12-02
 
 Phase 1 is complete: `environments/benchmark.py` now exposes a canonical,

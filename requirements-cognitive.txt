@@ -1,0 +1,6 @@
+numpy==2.4.1
+scipy==1.18.0
+z3-solver==5.4.1.0
+gymnasium==1.4.0
+networkx==3.7
+pypdf==7.2.0
