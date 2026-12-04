@@ -16,7 +16,9 @@ from marrow.envs.causal_lab import CausalLabEnv
 from marrow.envs.code_arena import CodeArenaEnv
 from marrow.envs.social_arena import SocialArenaEnv
 from marrow.epistemic.abstraction import MDLAbstractor, TrajectoryKernelModel, evaluate_prequential_mdl
-from marrow.epistemic.beliefs_v2 import BayesianBeliefEngine, LazyBeliefEvaluator
+from marrow.epistemic.beliefs_v2 import AdaptiveTrustEngine, BayesianBeliefEngine, LazyBeliefEvaluator
+from marrow.epistemic.causal import CausalModel
+from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.organism import CognitiveOrganism
 from marrow.epistemic.self_improve import SelfImprovementEngine
 
@@ -323,8 +325,100 @@ def experiment_h4_self_improvement_and_code_arena(seed=20261203):
     }
 
 
+def experiment_h6_adversarial_betrayal_and_collusion(seed=20261203):
+    """H6a (AdaptiveTrustEngine) vs H3a (Stationary Bayes) under sleeper betrayal + 3 puppets."""
+    env = SocialArenaEnv(step_limit=15, mode="adversarial")
+    stat = BayesianBeliefEngine()
+    adapt = AdaptiveTrustEngine()
+    pre_stat, pre_adapt = [], []
+    post_stat, post_adapt = [], []
+
+    for var in range(50):
+        env.reset(seed=seed, options={"variation": var, "regime": "test"})
+        for agent in ("honest_analyst", "sleeper_betrayer", "puppet_1", "puppet_2", "puppet_3"):
+            res = env.step_result(f"query_agent {agent}")
+            claimed = res.info["claimed_label"] == "conductive"
+            stat.record_claim(f"adv-{var}", agent, claimed)
+            adapt.record_claim(f"adv-{var}", agent, claimed)
+        truth = bool(env._lab._objects["sample_0"]["conductive"])
+        rs = stat.verify_against_reality(f"adv-{var}", truth)
+        ra = adapt.verify_against_reality(f"adv-{var}", truth)
+        if var < 20:
+            pre_stat.append(rs["brier"])
+            pre_adapt.append(ra["brier"])
+        else:
+            post_stat.append(rs["brier"])
+            post_adapt.append(ra["brier"])
+
+    return {
+        "hypothesis": "H6a (Change-Point + Collusion De-weighting) vs Stationary Bayes (AdversarialSocialArena)",
+        "pre_betrayal_brier": _paired_stats(pre_adapt, pre_stat),
+        "post_betrayal_brier": _paired_stats(post_adapt, post_stat),
+        "post_betrayal_sleeper_trust": {
+            "stationary": round(stat.source_reliability("sleeper_betrayer"), 4),
+            "adaptive": round(adapt.source_reliability("sleeper_betrayer"), 4),
+        },
+        "overall_calibration_adaptive": adapt.calibration_report(),
+        "overall_calibration_stationary": stat.calibration_report(),
+    }
+
+
+def experiment_h7_counterfactual_replay(seed=20261203):
+    """H7: Evaluate CounterfactualEngine Abduction-Action-Prediction against true CausalLab replays."""
+    env = CausalLabEnv(step_limit=10)
+    cm = CausalModel(min_interventions=3)
+    interventional = [
+        {
+            "episode_id": f"cf-int-{i}",
+            "action_schema": "heat" if i < 6 else "purify",
+            "pre_features": {"target.purified": "False"},
+            "outcome_label": "destroyed" if i < 6 else "ok",
+            "is_intervention": True,
+        }
+        for i in range(12)
+    ]
+    cm.build_graph(interventional, [("heat", "destroyed", ("target.purified",))])
+    cf = CounterfactualEngine()
+
+    identifiable_correct = 0
+    identifiable_total = 0
+    abstained = 0
+    for var in range(30):
+        # Factual episode: heat sample_0 unpurified.
+        env.reset(seed=seed, options={"variation": var, "regime": "test"})
+        res = env.step_result("heat sample_0")
+        factual_outcome = "destroyed" if res.info["destroyed"] else "survived"
+        abduced = cf.abduce([{
+            "action": "heat sample_0",
+            "action_schema": "heat",
+            "pre_features": {"target.purified": "False"},
+            "outcome_label": factual_outcome,
+        }])
+
+        # True counterfactual replay on exact same variation/seed: purify THEN heat.
+        env.reset(seed=seed, options={"variation": var, "regime": "test"})
+        env.step_result("purify sample_0")
+        cf_res = env.step_result("heat sample_0")
+        true_cf_outcome = "destroyed" if cf_res.info["destroyed"] else "survived"
+
+        pred = cf.predict_counterfactual(abduced, {"target.purified": "True"}, "heat sample_0", cm)
+        if pred["status"] == "identifiable":
+            identifiable_total += 1
+            identifiable_correct += int(pred["outcome"] == true_cf_outcome)
+        else:
+            abstained += 1
+
+    return {
+        "hypothesis": "H7 (Pearl Abduction-Action-Prediction vs Ground-Truth Counterfactual Replays)",
+        "trials": 30,
+        "identifiable_total": identifiable_total,
+        "abstained": abstained,
+        "counterfactual_accuracy": round(identifiable_correct / max(1, identifiable_total), 4),
+    }
+
+
 def experiment_scienceworld_dev_slice(seed=20261203):
-    """Run MARROW EPCP organism vs paired Random-Valid on ScienceWorld dev slice (test untouched)."""
+    """Run role-lifted ScienceWorld EPCP vs paired Random-Valid on dev slice 300-309 (test untouched)."""
     if not HAS_SCIENCEWORLD:
         return {"skipped": "scienceworld not installed"}
     from marrow.envs.scienceworld_env import ScienceWorldConsequentialEnv
@@ -335,11 +429,11 @@ def experiment_scienceworld_dev_slice(seed=20261203):
     try:
         with tempfile.TemporaryDirectory() as tmp:
             with CognitiveOrganism(db_path=Path(tmp) / "sw.db", seed=seed) as org:
-                for var in range(4):
+                for var in range(8):
                     org.run_episode(env, variation=var, regime="train", learn=True, step_limit=25)
                 org.consolidate()
                 epcp_scores, rand_scores = [], []
-                for var in range(300, 305):
+                for var in range(300, 310):
                     r_epcp = org.run_episode(env, variation=var, regime="dev", learn=False, step_limit=25)
                     epcp_scores.append(r_epcp["external_score"])
 
@@ -356,7 +450,7 @@ def experiment_scienceworld_dev_slice(seed=20261203):
                     rand_scores.append(r_score)
         return {
             "task": task,
-            "split": "official dev slice 300-304 (test 450-599 untouched)",
+            "split": "official dev slice 300-309 (test 450-599 untouched)",
             "epcp_scores": epcp_scores,
             "random_scores": rand_scores,
             "comparison": _paired_stats(epcp_scores, rand_scores),
@@ -374,9 +468,11 @@ def main(argv=None):
         "H2": experiment_h2_epcp_vs_thompson_and_random(),
         "H3": experiment_h3_bayesian_trust_vs_lazy(),
         "H4": experiment_h4_self_improvement_and_code_arena(),
+        "H6": experiment_h6_adversarial_betrayal_and_collusion(),
+        "H7": experiment_h7_counterfactual_replay(),
     }
     if args.include_scienceworld:
-        report["ScienceWorld"] = experiment_scienceworld_dev_slice()
+        report["H5_ScienceWorld"] = experiment_scienceworld_dev_slice()
     print(json.dumps(report, indent=2))
     return 0
 

@@ -9,6 +9,7 @@ from marrow.epistemic.beliefs_v2 import BayesianBeliefEngine, LazyBeliefEvaluato
 from marrow.epistemic.causal import CausalModel
 from marrow.epistemic.hypotheses import HypothesisEngine, extract_action_schema, extract_factored_features
 from marrow.epistemic.planner import EPCPPlanner, ThompsonPlanner
+from marrow.epistemic.text_grounding import lift_action_roles
 from marrow.memory.sqlite_store import open_store
 
 
@@ -123,6 +124,7 @@ class CognitiveOrganism:
 
         trajectory = []
         episode_actions = []
+        visited_rooms = set()
         episode_claims = {}
         episode_obs_llr = 0.0
         local_probe_readings = []
@@ -136,6 +138,9 @@ class CognitiveOrganism:
             legal = env.legal_actions()
             if not legal:
                 break
+            cur_room = str(obs.entities.get("agent", {}).get("room", "")).lower()
+            if cur_room:
+                visited_rooms.add(cur_room)
 
             pur_acc, raw_acc = self._empirical_probe_accuracy()
             if self.use_bayesian_trust:
@@ -155,15 +160,20 @@ class CognitiveOrganism:
                 "causal_model": self.causal,
                 "matched_skills": matched_skills,
                 "episode_actions": episode_actions,
+                "visited_rooms": visited_rooms,
                 "step_limit": step_limit,
                 "learned_purified_probe_acc": pur_acc,
                 "learned_raw_probe_acc": raw_acc,
             }
             decision = self.planner.select_action(obs, legal, context)
             action = decision["action"]
-            verb, roles = extract_action_schema(action)
-            target = roles.get("target")
-            pre_feats = extract_factored_features(obs, target_entity=target)
+            if "goal" in obs.entities:
+                verb, pre_feats = lift_action_roles(obs, action)
+                target = None
+            else:
+                verb, roles = extract_action_schema(action)
+                target = roles.get("target")
+                pre_feats = extract_factored_features(obs, target_entity=target)
 
             step_res = env.step_result(action)
             last_result = step_res
@@ -171,13 +181,18 @@ class CognitiveOrganism:
             episode_actions.append(action)
 
             # Determine clean, non-oracle outcome label from observable step result.
-            outcome_label = self._outcome_label(verb, step_res)
+            outcome_label = self._outcome_label(verb, step_res, prev_obs=obs)
+            post_feats = (
+                lift_action_roles(next_obs, action)[1]
+                if "goal" in next_obs.entities
+                else extract_factored_features(next_obs, target_entity=target)
+            )
             trajectory.append({
                 "pre_obs": obs,
                 "action": action,
                 "action_schema": verb,
                 "pre_features": pre_feats,
-                "post_features": extract_factored_features(next_obs, target_entity=target),
+                "post_features": post_feats,
                 "outcome_label": outcome_label,
                 "reward": step_res.reward,
                 "external_score": step_res.external_score,
@@ -369,7 +384,7 @@ class CognitiveOrganism:
         }
 
     @staticmethod
-    def _outcome_label(verb, step_res):
+    def _outcome_label(verb, step_res, prev_obs=None):
         if step_res.info.get("destroyed"):
             return "destroyed"
         if verb == "submit":
@@ -383,4 +398,13 @@ class CognitiveOrganism:
             return f"smoke_{smoke}"
         if step_res.reward > 0:
             return "progress"
+        if prev_obs is not None and "goal" in prev_obs.entities:
+            prev_room = prev_obs.entities.get("agent", {}).get("room")
+            next_room = step_res.observation.entities.get("agent", {}).get("room")
+            prev_doors = prev_obs.entities.get("room_state", {}).get("closed_doors")
+            next_doors = step_res.observation.entities.get("room_state", {}).get("closed_doors")
+            prev_inv = prev_obs.entities.get("agent", {}).get("inventory")
+            next_inv = step_res.observation.entities.get("agent", {}).get("inventory")
+            if prev_room != next_room or prev_doors != next_doors or prev_inv != next_inv:
+                return "state_changed"
         return f"{verb}_done"

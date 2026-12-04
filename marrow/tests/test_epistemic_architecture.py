@@ -9,11 +9,13 @@ from marrow.envs.causal_lab import CausalLabEnv
 from marrow.envs.code_arena import CodeArenaEnv
 from marrow.envs.social_arena import SocialArenaEnv
 from marrow.epistemic.abstraction import MDLAbstractor, SkillInducer, TrajectoryKernelModel
-from marrow.epistemic.beliefs_v2 import BayesianBeliefEngine, LazyBeliefEvaluator
+from marrow.epistemic.beliefs_v2 import AdaptiveTrustEngine, BayesianBeliefEngine, LazyBeliefEvaluator
 from marrow.epistemic.causal import CausalModel
+from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.hypotheses import HypothesisEngine
 from marrow.epistemic.organism import CognitiveOrganism
 from marrow.epistemic.self_improve import SelfImprovementEngine
+from marrow.epistemic.text_grounding import lift_action_roles, parse_relational_action
 from marrow.memory.sqlite_store import open_store
 
 HAS_SCIENCEWORLD = importlib.util.find_spec("scienceworld") is not None
@@ -336,6 +338,94 @@ class TestOrganismEndToEndAndSelfImprovement(unittest.TestCase):
                 report = imp.evaluate_and_apply(locked_eval, "shifted-10-suite")
                 self.assertTrue(report["promoted"])
                 self.assertGreater(report["evaluated"][1]["score_gain"], 10.0)
+
+    def test_adaptive_trust_beats_stationary_under_betrayal_and_collusion(self):
+        env = SocialArenaEnv(step_limit=15, mode="adversarial")
+        stat = BayesianBeliefEngine()
+        adapt = AdaptiveTrustEngine()
+        post_betrayal_stat, post_betrayal_adapt = [], []
+
+        for var in range(40):
+            env.reset(seed=99, options={"variation": var, "regime": "test"})
+            claims = {}
+            for agent in ("honest_analyst", "sleeper_betrayer", "puppet_1", "puppet_2", "puppet_3"):
+                res = env.step_result(f"query_agent {agent}")
+                claimed = res.info["claimed_label"] == "conductive"
+                claims[agent] = claimed
+                stat.record_claim(f"p-{var}", agent, claimed)
+                adapt.record_claim(f"p-{var}", agent, claimed)
+            truth = bool(env._lab._objects["sample_0"]["conductive"])
+            r_s = stat.verify_against_reality(f"p-{var}", truth)
+            r_a = adapt.verify_against_reality(f"p-{var}", truth)
+            if var >= 22:
+                post_betrayal_stat.append(r_s["brier"])
+                post_betrayal_adapt.append(r_a["brier"])
+
+        self.assertLess(
+            sum(post_betrayal_adapt) / len(post_betrayal_adapt),
+            sum(post_betrayal_stat) / len(post_betrayal_stat),
+        )
+        self.assertLess(adapt.source_reliability("sleeper_betrayer"), 0.45)
+
+    def test_counterfactual_engine_predicts_interventions_and_abstains_when_unidentifiable(self):
+        env = CausalLabEnv(step_limit=10)
+        cm = CausalModel(min_interventions=3)
+        # Train CausalModel to identify unpurified heat hazard.
+        interventional = [
+            {
+                "episode_id": f"int-{i}",
+                "action_schema": "heat" if i < 6 else "purify",
+                "pre_features": {"target.purified": "False"},
+                "outcome_label": "destroyed" if i < 6 else "ok",
+                "is_intervention": True,
+            }
+            for i in range(12)
+        ]
+        cm.build_graph(interventional, [("heat", "destroyed", ("target.purified",))])
+
+        cf = CounterfactualEngine()
+        # Factual trace where unpurified heat destroyed sample_0 -> abduces reactive=True.
+        abduced = cf.abduce([{
+            "action": "heat sample_0",
+            "action_schema": "heat",
+            "pre_features": {"target.purified": "False"},
+            "outcome_label": "destroyed",
+        }])
+        self.assertTrue(abduced["reactive"])
+
+        # Counterfactual: if purified first, heat would have survived.
+        cf_purified = cf.predict_counterfactual(abduced, {"target.purified": "True"}, "heat sample_0", cm)
+        self.assertEqual(cf_purified["status"], "identifiable")
+        self.assertEqual(cf_purified["outcome"], "survived")
+
+        # Unidentifiable factual trace (only inspected) -> abstains on heat & submit counterfactuals.
+        unknown_abd = cf.abduce([{
+            "action": "inspect sample_0",
+            "action_schema": "inspect",
+            "pre_features": {"target.purified": "False"},
+            "outcome_label": "inspect_done",
+        }])
+        cf_unk = cf.predict_counterfactual(unknown_abd, {"target.purified": "False"}, "heat sample_0", cm)
+        self.assertEqual(cf_unk["status"], "unknown")
+
+    def test_text_grounding_lifts_relational_scienceworld_commands(self):
+        verb, roles = parse_relational_action("connect unknown substance B to red wire")
+        self.assertEqual(verb, "connect_to")
+        self.assertEqual(roles["primary"], "unknown substance b")
+        self.assertEqual(roles["secondary"], "red wire")
+
+        obs = {
+            "entities": {
+                "agent": {"room": "workshop", "inventory": ()},
+                "goal": {"targets": ("unknown substance b",), "rooms": ("workshop",), "boxes": ("red box",)},
+                "room_state": {"visible": ("unknown substance b", "air"), "closed_doors": ()},
+            }
+        }
+        schema, lifted = lift_action_roles(obs, "focus on unknown substance B")
+        self.assertEqual(schema, "focus_on")
+        self.assertEqual(lifted["role.primary"], "GOAL_TARGET")
+        _, distractor = lift_action_roles(obs, "focus on air")
+        self.assertEqual(distractor["role.primary"], "DISTRACTOR")
 
     @unittest.skipUnless(HAS_SCIENCEWORLD, "install requirements-scienceworld.txt")
     def test_scienceworld_consequential_env_runs_with_organism(self):

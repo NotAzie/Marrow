@@ -7,6 +7,13 @@ from marrow.envs.base import ConsequentialEnv, Observation, StepResult
 from marrow.envs.causal_lab import CausalLabEnv
 
 _AGENT_NAMES = ("honest_analyst", "noisy_sensor", "color_biased", "deceptive_rival")
+_ADVERSARIAL_NAMES = (
+    "honest_analyst",
+    "sleeper_betrayer",
+    "puppet_1",
+    "puppet_2",
+    "puppet_3",
+)
 
 
 class SocialArenaEnv(ConsequentialEnv):
@@ -14,10 +21,13 @@ class SocialArenaEnv(ConsequentialEnv):
 
     env_id = "social_arena"
 
-    def __init__(self, step_limit=15):
+    def __init__(self, step_limit=15, mode="standard"):
         if isinstance(step_limit, bool) or not isinstance(step_limit, int) or step_limit < 1:
             raise ValueError("step_limit must be an int >= 1")
+        if mode not in ("standard", "adversarial"):
+            raise ValueError("mode must be 'standard' or 'adversarial'")
         self.step_limit = step_limit
+        self.mode = mode
         self.action_space = spaces.Discrete(1)
         self.observation_space = spaces.Dict({})
         self._lab = CausalLabEnv(step_limit=step_limit)
@@ -53,7 +63,8 @@ class SocialArenaEnv(ConsequentialEnv):
         """Return legal query, lab, and submit actions."""
         if self._last_obs is None or self._terminated or self._truncated:
             return ()
-        actions = [f"query_agent {name}" for name in _AGENT_NAMES if name not in self._claims]
+        names = _ADVERSARIAL_NAMES if self.mode == "adversarial" else _AGENT_NAMES
+        actions = [f"query_agent {name}" for name in names if name not in self._claims]
         for act in self._lab.legal_actions():
             if act.startswith(("purify sample_0", "probe_conductivity sample_0", "submit sample_0")):
                 actions.append(act)
@@ -150,6 +161,15 @@ class SocialArenaEnv(ConsequentialEnv):
             pred = true_cond if self._rng.float() < 0.52 else (not true_cond)
         elif agent_name == "color_biased":
             pred = target["color"] == "red"
+        elif agent_name == "sleeper_betrayer":
+            # Honest for variations < 20, then betrays (deceptive 0.05 accuracy).
+            reliable = self._variation < 20
+            acc = 0.95 if reliable else 0.05
+            pred = true_cond if self._rng.float() < acc else (not true_cond)
+        elif agent_name.startswith("puppet_"):
+            # Correlated clones echoing one shared deceptive/biased draw per variation.
+            clone_rng = Rng(self._variation * 991 + 17)
+            pred = (not true_cond) if clone_rng.float() < 0.85 else true_cond
         else:  # deceptive_rival: systematically inverted testimony
             pred = (not true_cond) if self._rng.float() < 0.92 else true_cond
         return "conductive" if pred else "insulator"

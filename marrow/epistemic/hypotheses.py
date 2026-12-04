@@ -61,6 +61,17 @@ class HypothesisEngine:
         self._active_features = None if allowed_features is None else frozenset(allowed_features)
 
     def _scope_for(self, observation, action):
+        entities = getattr(observation, "entities", None)
+        if entities is None and isinstance(observation, dict):
+            entities = observation.get("entities", {})
+        if isinstance(entities, dict) and "goal" in entities:
+            from marrow.epistemic.text_grounding import lift_action_roles
+
+            verb_schema, lifted = lift_action_roles(observation, action)
+            if self._active_features is not None:
+                lifted = {k: v for k, v in lifted.items() if k in self._active_features}
+            return verb_schema, lifted
+
         verb, roles = extract_action_schema(action)
         target = roles.get("target")
         features = extract_factored_features(observation, target_entity=target)

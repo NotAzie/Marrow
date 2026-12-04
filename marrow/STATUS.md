@@ -43,13 +43,25 @@ Chief-architect audit and overhaul landed across `memory/sqlite_store.py`,
   - **H4 (`SelfImprovementEngine` & `CodeArena`):** Rejects safety regressions
     with zero-residue SQLite rollback, promotes verified held-out gains over
     suboptimal baselines, and reaches `66.67%` (`2` induced skills) on `CodeArena`.
-  - **ScienceWorld honest limit (`test-conductivity-of-unknown-substances`, dev 300–304, test 450–599 untouched):**
-    EPCP scored `-60.0` vs Random `-20.0` (`p = 0.1778`) at 25 steps because
-    tabular-factored exploration without semantic object-affordance grounding
-    triggers ScienceWorld's `-100` `focus on` termination penalties across
-    hundreds of combinatorially enumerated text commands.
+  - **H5 (`ScienceWorld` relational role-lifted EPCP, dev 300–309, test 450–599 untouched):**
+    Lifting English commands into goal-conditioned roles (`epistemic/text_grounding.py`)
+    plus visited-room loop suppression eliminated `-100` `focus on` terminal
+    failures (`0/10` vs `5/10` for Random) and scored `+7.0` mean (`9/10`
+    positive progress scores `5–10`) vs Random `-50.0` (paired gain `+57.0`,
+    `p = 0.007719`). Residual frontier: 1-step EPCP lookahead has not yet
+    synthesized the full electrical-circuit test loop (`+100`) inside 25 steps.
+  - **H6 (`AdaptiveTrustEngine` vs Stationary Bayes in `AdversarialSocialArena`, 50 vars):**
+    Change-point reset + error-agreement collusion de-weighting achieved
+    `0.0148` overall Brier (`0.0600` ECE) vs Stationary `0.0747` (`0.0658` ECE),
+    and drove post-betrayal `sleeper_betrayer` trust down to `0.11` vs
+    Stationary `0.4231`.
+  - **H7 (`CounterfactualEngine` Abduction-Action-Prediction, 30 paired trials):**
+    Achieved `30/30` (`1.0000`) counterfactual accuracy predicting `do(purify); do(heat)`
+    outcomes from unpurified `heat` factual traces against ground-truth
+    `CausalLabEnv` replays, while abstaining (`unknown`) when exogenous state is
+    unidentifiable.
 - **Verification:** `test_epistemic_architecture.py` + `test_conformance.py`
-  pass 28 tests in `8.084s` with `-W error::ResourceWarning`; legacy 2022 DRRN
+  pass 31 tests in `5.701s` with `-W error::ResourceWarning`; legacy 2022 DRRN
   container work is halted from the active path.
 
 ### P1/P2 implementation phase update — 2026-12-02

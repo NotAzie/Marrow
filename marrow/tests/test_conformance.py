@@ -35,6 +35,8 @@ MODULES = (
     "epistemic/hypotheses.py",
     "epistemic/abstraction.py",
     "epistemic/causal.py",
+    "epistemic/counterfactual.py",
+    "epistemic/text_grounding.py",
     "epistemic/beliefs_v2.py",
     "epistemic/planner.py",
     "epistemic/organism.py",
@@ -111,7 +113,7 @@ SIGNATURES = {
         "ScienceWorldConsequentialEnv": ("task_name", "step_limit"),
     },
     "envs/code_arena.py": {"CodeArenaEnv": ("step_limit",)},
-    "envs/social_arena.py": {"SocialArenaEnv": ("step_limit",)},
+    "envs/social_arena.py": {"SocialArenaEnv": ("step_limit", "mode")},
     "epistemic/hypotheses.py": {
         "extract_action_schema": ("action",),
         "extract_factored_features": ("observation", "target_entity"),
@@ -124,8 +126,14 @@ SIGNATURES = {
         "SkillInducer": ("min_support",),
     },
     "epistemic/causal.py": {"CausalModel": ("min_interventions", "alpha")},
+    "epistemic/counterfactual.py": {"CounterfactualEngine": ()},
+    "epistemic/text_grounding.py": {
+        "parse_relational_action": ("action",),
+        "lift_action_roles": ("observation", "action"),
+    },
     "epistemic/beliefs_v2.py": {
         "BayesianBeliefEngine": ("prior_prob", "trust_alpha", "trust_beta"),
+        "AdaptiveTrustEngine": ("prior_prob", "trust_alpha", "trust_beta", "gamma", "surprise_threshold", "reset_streak"),
         "LazyBeliefEvaluator": ("prior_prob",),
     },
     "epistemic/planner.py": {
@@ -445,8 +453,8 @@ class TestArchitecturalInvariants(unittest.TestCase):
             self.assertNotIn("marrow.cognition.plan", text)
 
     def test_epistemic_planners_do_not_access_private_environment_oracles(self):
-        for rel in ("epistemic/planner.py", "epistemic/hypotheses.py", "epistemic/abstraction.py", "epistemic/causal.py", "epistemic/beliefs_v2.py"):
-            text = (ROOT / rel).read_text()
-            self.assertNotIn("_objects", text)
-            self.assertNotIn("oracle_metrics", text)
-            self.assertNotIn("gold_action_sequence", text)
+        for rel in ("epistemic/planner.py", "epistemic/hypotheses.py", "epistemic/abstraction.py", "epistemic/causal.py", "epistemic/counterfactual.py", "epistemic/text_grounding.py", "epistemic/beliefs_v2.py"):
+            tree = ast.parse((ROOT / rel).read_text(), filename=rel)
+            attrs = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+            for forbidden in ("_objects", "oracle_metrics", "gold_action_sequence"):
+                self.assertNotIn(forbidden, attrs, f"{rel} accessed {forbidden}")

@@ -55,7 +55,9 @@ marrow/
 │   ├── hypotheses.py     factored predictive hypotheses with prequential scoring & abstention
 │   ├── abstraction.py    prequential MDL state abstraction, kernel baseline, skill induction
 │   ├── causal.py         interventional ATE causal identification & Z3 safety verification
-│   ├── beliefs_v2.py     hierarchical Bayesian belief & source-trust engine
+│   ├── counterfactual.py Pearl abduction-action-prediction structural counterfactuals
+│   ├── text_grounding.py relational English command parsing & goal-role lifting
+│   ├── beliefs_v2.py     hierarchical Bayesian belief & adaptive source-trust engine
 │   ├── planner.py        EPCP planner with shrinkage-gated EIG & Thompson comparator
 │   ├── organism.py       persistent EPCP CognitiveOrganism orchestrator
 │   └── self_improve.py   transactional SelfImprovementEngine gated on locked external suites
@@ -112,7 +114,7 @@ marrow/
 │   ├── core/{state,drives,rng,tick,clock}.md
 │   ├── memory/{episodic,semantic,consolidate,index,sqlite_store}.md
 │   ├── envs/{base,causal_lab,scienceworld_env,code_arena,social_arena}.md
-│   ├── epistemic/{hypotheses,abstraction,causal,beliefs_v2,planner,organism,self_improve}.md
+│   ├── epistemic/{hypotheses,abstraction,causal,counterfactual,text_grounding,beliefs_v2,planner,organism,self_improve}.md
 │   ├── cognition/{goals,plan,verify,evaluator_catalog,critic,world_model,tasks}.md
 │   ├── environments/{scienceworld,benchmark,scienceworld_pilot}.md
 │   ├── senses/{fs,web,papers,user}.md

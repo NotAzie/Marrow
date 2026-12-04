@@ -168,3 +168,112 @@ class LazyBeliefEvaluator:
             log_odds += llr if claimed else -llr
         log_odds = min(20.0, max(-20.0, log_odds))
         return 1.0 / (1.0 + math.exp(-log_odds))
+
+
+class AdaptiveTrustEngine(BayesianBeliefEngine):
+    """Non-stationary change-point + collusion-deweighted Bayesian trust (H6a)."""
+
+    def __init__(
+        self,
+        prior_prob=0.5,
+        trust_alpha=1.0,
+        trust_beta=1.0,
+        gamma=0.88,
+        surprise_threshold=1.2,
+        reset_streak=2,
+    ):
+        super().__init__(prior_prob=prior_prob, trust_alpha=trust_alpha, trust_beta=trust_beta)
+        if not (0.0 < gamma <= 1.0) or surprise_threshold <= 0 or reset_streak < 1:
+            raise ValueError("invalid AdaptiveTrustEngine hyperparameters")
+        self.gamma = float(gamma)
+        self.surprise_threshold = float(surprise_threshold)
+        self.reset_streak = int(reset_streak)
+        self._surprise_streaks = defaultdict(int)
+        self._pair_joint = defaultdict(lambda: [0.0, 0.0])  # (s1, s2) -> [same_err_or_match, total]
+
+    def _collusion_weight(self, source_id, active_sources):
+        """Downweight sources whose errors/claims strongly mirror another active source."""
+        excess_corr = 0.0
+        for other in active_sources:
+            if other == source_id:
+                continue
+            pair = tuple(sorted((source_id, other)))
+            same, total = self._pair_joint[pair]
+            if total >= 4.0:
+                agree_rate = same / total
+                # Correlated error agreement > 0.35 indicates correlated clones/collusion.
+                if agree_rate > 0.35:
+                    excess_corr += (agree_rate - 0.35) / 0.65
+        return 1.0 / (1.0 + excess_corr)
+
+    def posterior(self, prop_id):
+        """Compute collusion-adjusted Bayesian posterior P(prop_id = True)."""
+        if not isinstance(prop_id, str) or not prop_id.strip():
+            raise ValueError("prop_id must be non-empty")
+        log_odds = math.log(self.prior_prob / (1.0 - self.prior_prob))
+        log_odds += self._obs_log_odds.get(prop_id, 0.0)
+        claims = self._claims.get(prop_id, {})
+        active = list(claims.keys())
+        for source_id, claimed in claims.items():
+            theta = self.source_reliability(source_id)
+            llr = math.log(theta / (1.0 - theta))
+            w = self._collusion_weight(source_id, active)
+            log_odds += w * (llr if claimed else -llr)
+        log_odds = min(20.0, max(-20.0, log_odds))
+        return 1.0 / (1.0 + math.exp(-log_odds))
+
+    def verify_against_reality(self, prop_id, true_bool):
+        """Score prequentially, detect regime change-points, and track pairwise collusion."""
+        if not isinstance(prop_id, str) or not prop_id.strip():
+            raise ValueError("prop_id must be non-empty")
+        if not isinstance(true_bool, bool):
+            raise ValueError("true_bool must be bool")
+
+        pred = self.posterior(prop_id)
+        if prop_id not in self._verified:
+            self._preq_predictions.append((pred, true_bool))
+            self._verified[prop_id] = true_bool
+            claims = self._claims.get(prop_id, {})
+
+            # Update pairwise residual agreement on errors/unexpected agreement.
+            sids = sorted(claims.keys())
+            for i in range(len(sids)):
+                for j in range(i + 1, len(sids)):
+                    s1, s2 = sids[i], sids[j]
+                    same_wrong = (claims[s1] == claims[s2]) and (claims[s1] != true_bool)
+                    pair = (s1, s2)
+                    self._pair_joint[pair][0] += 1.0 if same_wrong else 0.0
+                    self._pair_joint[pair][1] += 1.0
+
+            for source_id, claimed in claims.items():
+                src = self._ensure_source(source_id)
+                theta_before = self.source_reliability(source_id)
+                match = claimed == true_bool
+                p_obs = theta_before if match else (1.0 - theta_before)
+                surprise = -math.log(max(1e-6, p_obs))
+
+                if surprise > self.surprise_threshold:
+                    self._surprise_streaks[source_id] += 1
+                else:
+                    self._surprise_streaks[source_id] = 0
+
+                if self._surprise_streaks[source_id] >= self.reset_streak:
+                    # Change-point trigger: shed stale trust and reset around current observation.
+                    src["alpha"] = self.trust_alpha + (1.0 if match else 0.0)
+                    src["beta"] = self.trust_beta + (0.0 if match else 1.0)
+                    self._surprise_streaks[source_id] = 0
+                else:
+                    src["alpha"] = self.trust_alpha + self.gamma * (src["alpha"] - self.trust_alpha) + (1.0 if match else 0.0)
+                    src["beta"] = self.trust_beta + self.gamma * (src["beta"] - self.trust_beta) + (0.0 if match else 1.0)
+
+                if match:
+                    src["claims_verified"] += 1
+                else:
+                    src["claims_falsified"] += 1
+
+        return {
+            "prop_id": prop_id,
+            "predicted_prob": pred,
+            "actual": true_bool,
+            "brier": (pred - float(true_bool)) ** 2,
+        }

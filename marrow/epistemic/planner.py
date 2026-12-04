@@ -4,6 +4,7 @@ import math
 
 from marrow.core.rng import Rng
 from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
+from marrow.epistemic.text_grounding import lift_action_roles, parse_relational_action
 
 
 def binary_entropy(p):
@@ -48,6 +49,7 @@ class EPCPPlanner:
         causal_model = context.get("causal_model")
         matched_skills = context.get("matched_skills", [])
         visited_actions = set(context.get("episode_actions", ()))
+        visited_rooms = set(context.get("visited_rooms", ()))
         step = getattr(observation, "step", 0)
         step_limit = int(context.get("step_limit", 20))
         remaining_steps = max(1, step_limit - step)
@@ -174,10 +176,47 @@ class EPCPPlanner:
                 smoke = str(feats.get("workspace.smoke_status", "unrun"))
                 pragmatic = 2.0 if smoke == "fail" else -10.0
             else:
-                if pred.get("status") == "unknown":
-                    eig_raw = 0.25 if action not in visited_actions else 0.02
-                elif pred.get("probs", {}).get("progress", 0.0) > 0.3:
-                    pragmatic = 20.0 * pred["probs"]["progress"]
+                if isinstance(raw_entities, dict) and "goal" in raw_entities:
+                    verb_schema, role_feats = lift_action_roles(observation, action)
+                    _, raw_roles = parse_relational_action(action)
+                    p_obj = raw_roles.get("primary", "")
+                    p_role = role_feats.get("role.primary", "DISTRACTOR")
+                    s_role = role_feats.get("role.secondary", "NONE")
+                    probs = pred.get("probs", {})
+                    p_prog = probs.get("progress", 0.0)
+                    p_chg = probs.get("state_changed", 0.0)
+                    if p_prog > 0.15:
+                        pragmatic = 40.0 * p_prog
+                    elif p_chg > 0.25 and p_role in ("GOAL_DOOR", "CLOSED_DOOR", "GOAL_ROOM", "GOAL_TARGET", "TEST_APPARATUS"):
+                        pragmatic = 10.0 * p_chg
+
+                    # Goal-conditioned spatial/affordance navigation without oracle leaks.
+                    dest_room = p_obj.replace("door to ", "").replace(" door", "").strip()
+                    if verb_schema == "focus_on":
+                        if p_role == "GOAL_TARGET" and action not in visited_actions:
+                            pragmatic += 35.0
+                        elif p_role != "GOAL_TARGET":
+                            pragmatic -= 35.0
+                    elif verb_schema in ("open", "go_to"):
+                        if p_role == "GOAL_ROOM" and dest_room not in visited_rooms:
+                            pragmatic += 22.0
+                        elif p_role in ("GOAL_DOOR", "CLOSED_DOOR") and action not in visited_actions:
+                            pragmatic += 14.0
+                        elif dest_room in visited_rooms or action in visited_actions:
+                            pragmatic -= 15.0
+                    elif verb_schema in ("move_to", "connect_to") and p_role == "GOAL_TARGET" and s_role in ("GOAL_BOX", "TEST_APPARATUS"):
+                        pragmatic += 12.0 if action not in visited_actions else -10.0
+                    elif p_role == "DISTRACTOR" and s_role in ("NONE", "DISTRACTOR"):
+                        pragmatic -= 12.0
+                    if action in visited_actions and p_prog <= 0.15:
+                        pragmatic -= 10.0
+                    if pred.get("status") == "unknown" and action not in visited_actions and verb_schema != "focus_on":
+                        eig_raw = 0.22 if p_role != "DISTRACTOR" else 0.01
+                else:
+                    if pred.get("status") == "unknown":
+                        eig_raw = 0.25 if action not in visited_actions else 0.02
+                    elif pred.get("probs", {}).get("progress", 0.0) > 0.3:
+                        pragmatic = 20.0 * pred["probs"]["progress"]
                 if any(s["steps"][0]["verb"] == verb for s in matched_skills if s.get("steps")):
                     pragmatic += 15.0
 
