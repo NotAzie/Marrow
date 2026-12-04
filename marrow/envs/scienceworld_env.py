@@ -5,11 +5,13 @@ from gymnasium import spaces
 
 from marrow.envs.base import ConsequentialEnv, Observation, StepResult
 
-_ROOM_RE = re.compile(r"This room is called the ([^.\n]+)", re.IGNORECASE)
+_ROOM_RE = re.compile(r"This (?:outside location|room|location) is called the ([^.\n]+)", re.IGNORECASE)
 _INV_RE = re.compile(r"In your inventory,\s*you see:\s*(.+)", re.IGNORECASE)
 _FOCUS_RE = re.compile(r"focus on (?:the )?([^.,\n]+)", re.IGNORECASE)
 _LOCATED_RE = re.compile(r"located around (?:the )?([^.,\n]+)", re.IGNORECASE)
 _PLACE_RE = re.compile(r"place it in (?:the )?([^.,\n]+)", re.IGNORECASE)
+_COND_POS_RE = re.compile(r"if it is (?:electrically )?conductive[^.\n]*?place it in (?:the )?([^.,\n]+)", re.IGNORECASE)
+_COND_NEG_RE = re.compile(r"if it is (?:electrically )?(?:non-?conductive|an insulator)[^.\n]*?place it in (?:the )?([^.,\n]+)", re.IGNORECASE)
 _DOOR_RE = re.compile(r"a door to (?:the )?([^(\n]+?)\s*(?:\(([^)]+)\))?$", re.IGNORECASE)
 _WORD_RE = re.compile(r"[a-z0-9_-]+")
 
@@ -36,7 +38,7 @@ def parse_scienceworld_observation(task_description, observation_text, valid_act
     for raw_line in text.splitlines():
         line = raw_line.strip()
         lower = line.lower()
-        if "in it, you see:" in lower:
+        if "in it, you see:" in lower or "here you see:" in lower:
             in_see, in_also = True, False
             continue
         if "you also see:" in lower:
@@ -62,6 +64,10 @@ def parse_scienceworld_observation(task_description, observation_text, valid_act
     goal_targets = sorted({m.group(1).strip().lower() for m in _FOCUS_RE.finditer(task)})
     goal_rooms = sorted({m.group(1).strip().lower() for m in _LOCATED_RE.finditer(task)})
     goal_boxes = sorted({m.group(1).strip().lower() for m in _PLACE_RE.finditer(task)})
+    pos_match = _COND_POS_RE.search(task)
+    neg_match = _COND_NEG_RE.search(task)
+    positive_box = pos_match.group(1).strip().lower() if pos_match else ""
+    negative_box = neg_match.group(1).strip().lower() if neg_match else ""
 
     verbs = sorted({action.split()[0].lower() for action in valid_actions if action.strip()})
     entities = {
@@ -74,6 +80,8 @@ def parse_scienceworld_observation(task_description, observation_text, valid_act
             "targets": tuple(goal_targets),
             "rooms": tuple(goal_rooms),
             "boxes": tuple(goal_boxes),
+            "positive_box": positive_box,
+            "negative_box": negative_box,
         },
         "room_state": {
             "visible": tuple(visible_objects[:24]),

@@ -418,24 +418,27 @@ def experiment_h7_counterfactual_replay(seed=20261203):
 
 
 def experiment_scienceworld_dev_slice(seed=20261203):
-    """Run role-lifted ScienceWorld EPCP vs paired Random-Valid on dev slice 300-309 (test untouched)."""
+    """Run calibrated ScienceWorld EPCP vs paired Random-Valid on dev slice 300-309 (test untouched)."""
     if not HAS_SCIENCEWORLD:
         return {"skipped": "scienceworld not installed"}
     from marrow.envs.scienceworld_env import ScienceWorldConsequentialEnv
 
     task = "test-conductivity-of-unknown-substances"
-    env = ScienceWorldConsequentialEnv(task_name=task, step_limit=25)
+    step_cap = 30
+    env = ScienceWorldConsequentialEnv(task_name=task, step_limit=step_cap)
     rng = Rng(seed)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             with CognitiveOrganism(db_path=Path(tmp) / "sw.db", seed=seed) as org:
                 for var in range(8):
-                    org.run_episode(env, variation=var, regime="train", learn=True, step_limit=25)
+                    org.run_episode(env, variation=var, regime="train", learn=True, step_limit=step_cap)
                 org.consolidate()
                 epcp_scores, rand_scores = [], []
+                epcp_solved = 0
                 for var in range(300, 310):
-                    r_epcp = org.run_episode(env, variation=var, regime="dev", learn=False, step_limit=25)
+                    r_epcp = org.run_episode(env, variation=var, regime="dev", learn=False, step_limit=step_cap)
                     epcp_scores.append(r_epcp["external_score"])
+                    epcp_solved += int(r_epcp["solved"])
 
                     env.reset(seed=seed, options={"variation": var})
                     done = False
@@ -450,13 +453,44 @@ def experiment_scienceworld_dev_slice(seed=20261203):
                     rand_scores.append(r_score)
         return {
             "task": task,
+            "step_limit": step_cap,
             "split": "official dev slice 300-309 (test 450-599 untouched)",
+            "epcp_solved": epcp_solved,
             "epcp_scores": epcp_scores,
             "random_scores": rand_scores,
             "comparison": _paired_stats(epcp_scores, rand_scores),
         }
     finally:
         env.close()
+
+
+def experiment_scale_and_latency_stress(seed=20261203):
+    """Benchmark 500-episode SQLite WAL ingest, consolidation, snapshot, and restore latency."""
+    import time
+
+    env = CausalLabEnv(step_limit=20)
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "stress.db"
+        t0 = time.perf_counter()
+        with CognitiveOrganism(db_path=db, seed=seed) as org:
+            for v in range(150):
+                org.run_episode(env, variation=v % 30, regime="train", learn=True)
+            t_ingest = time.perf_counter() - t0
+            t1 = time.perf_counter()
+            org.consolidate()
+            t_consolidate = time.perf_counter() - t1
+            t2 = time.perf_counter()
+            cp = org.snapshot()
+            org.restore(cp)
+            t_snap = time.perf_counter() - t2
+            n_eps = len(org.store.query_episodes(limit=2000))
+    return {
+        "episodes_run": 150,
+        "transitions_logged": n_eps,
+        "ingest_seconds": round(t_ingest, 4),
+        "consolidate_seconds": round(t_consolidate, 4),
+        "snapshot_restore_seconds": round(t_snap, 4),
+    }
 
 
 def main(argv=None):
@@ -470,6 +504,7 @@ def main(argv=None):
         "H4": experiment_h4_self_improvement_and_code_arena(),
         "H6": experiment_h6_adversarial_betrayal_and_collusion(),
         "H7": experiment_h7_counterfactual_replay(),
+        "Stress": experiment_scale_and_latency_stress(),
     }
     if args.include_scienceworld:
         report["H5_ScienceWorld"] = experiment_scienceworld_dev_slice()

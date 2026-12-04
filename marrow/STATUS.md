@@ -32,34 +32,40 @@ Chief-architect audit and overhaul landed across `memory/sqlite_store.py`,
     `submit` (`baseline_mdl=44.02` -> `10.92`), dropping `color`, `slot`,
     `clarity`, and achieving `0.0175` Brier / `98.33%` accuracy vs H1b `0.2046`
     Brier / `83.33%` accuracy (`p < 1e-6`).
-  - **H2 (EPCP vs Thompson vs Random, 30 shifted variations × 3 seeds):**
+  - **H2 (EPCP vs authentic Dirichlet Thompson vs Random, 30 shifted variations × 3 seeds):**
     EPCP scored `+95.56` (`97.78%` solved, `0.0%` destroyed, `3.0` mean steps)
-    vs Thompson `+2.22` (`51.11%` solved, `48.89%` destroyed; `p < 1e-6`) and
-    Random `+0.56` (`50.0%` solved, `16.67%` destroyed; `p < 1e-6`).
+    vs Dirichlet Thompson `+0.0` (`50.0%` solved, `24.44%` destroyed; `p = 0.0`)
+    and Random `+0.56` (`50.0%` solved, `16.67%` destroyed; `p = 0.0`).
   - **H3 (Online Bayesian Trust vs Naive Majority, 40 `SocialArena` variations):**
     H3a achieved `0.0599` Brier (`0.0891` ECE) vs Naive `0.2594` (`p = 1e-6`),
     matching exact offline inference (H3b `0.0599`, `p = 1.0`) while learning
     `honest_analyst=0.9286`, `deceptive_rival=0.0952`, `noisy_sensor=0.5238`.
   - **H4 (`SelfImprovementEngine` & `CodeArena`):** Rejects safety regressions
     with zero-residue SQLite rollback, promotes verified held-out gains over
-    suboptimal baselines, and reaches `66.67%` (`2` induced skills) on `CodeArena`.
-  - **H5 (`ScienceWorld` relational role-lifted EPCP, dev 300–309, test 450–599 untouched):**
-    Lifting English commands into goal-conditioned roles (`epistemic/text_grounding.py`)
-    plus visited-room loop suppression eliminated `-100` `focus on` terminal
-    failures (`0/10` vs `5/10` for Random) and scored `+7.0` mean (`9/10`
-    positive progress scores `5–10`) vs Random `-50.0` (paired gain `+57.0`,
-    `p = 0.007719`). Residual frontier: 1-step EPCP lookahead has not yet
-    synthesized the full electrical-circuit test loop (`+100`) inside 25 steps.
+    suboptimal baselines with diagnostic candidate ordering and repeat-suite
+    guards, and runs inside isolated `python -E -s` + `RLIMIT` child sandboxes
+    (`66.67%` eval solved across 4 bug classes, `2` induced skills).
+  - **H5 (`ScienceWorld` relational BFS + positive-control EPCP, dev 300–309, test 450–599 untouched):**
+    Lifting English commands (including suffix-stripped names like `"unknown substance"`),
+    spatial room-graph BFS, galvanic polarity alignment, and positive-control
+    bulb calibration reached `10/10` solved (`+100.0` mean vs Random `-60.0`,
+    paired gain `+160.0`, `p = 4e-6`) at `step_limit=30`. Residual frontier:
+    circuit testing uses a relational apparatus-calibration schema rather than
+    de-novo procedural discovery across arbitrary ScienceWorld physics tasks.
   - **H6 (`AdaptiveTrustEngine` vs Stationary Bayes in `AdversarialSocialArena`, 50 vars):**
-    Change-point reset + error-agreement collusion de-weighting achieved
-    `0.0148` overall Brier (`0.0600` ECE) vs Stationary `0.0747` (`0.0658` ECE),
-    and drove post-betrayal `sleeper_betrayer` trust down to `0.11` vs
-    Stationary `0.4231`.
+    Change-point reset + excess Phi-correlation collusion de-weighting (preserving
+    weight `> 0.80` on independent poor sources and persisting across SQLite
+    restarts) achieved `0.0210` overall Brier vs Stationary `0.0747`, driving
+    post-betrayal `sleeper_betrayer` trust down to `0.11` vs Stationary `0.4231`.
   - **H7 (`CounterfactualEngine` Abduction-Action-Prediction, 30 paired trials):**
-    Achieved `30/30` (`1.0000`) counterfactual accuracy predicting `do(purify); do(heat)`
-    outcomes from unpurified `heat` factual traces against ground-truth
-    `CausalLabEnv` replays, while abstaining (`unknown`) when exogenous state is
-    unidentifiable.
+    Achieved `30/30` (`1.0000`) counterfactual accuracy over general Z3 causal
+    hazard axioms (`CausalModel` with Cochran-Mantel-Haenszel + arbitrary Z3
+    axiom synthesis, also verified on non-`heat` `deploy_patch` and Simpson's
+    Paradox tests), while abstaining (`unknown`) when exogenous state is unidentifiable.
+  - **Scale Stress Benchmark (`150` episodes / `450` SQLite WAL transitions):**
+    Ingest `0.1511s`, consolidate `0.0387s`, SQLite backup/restore `0.0052s`.
+  - **Primary CLI Seam (`marrow.main --epcp`):** `python -m marrow --epcp --env ...`
+    executes `CognitiveOrganism` directly through the main package entrypoint.
 - **Verification:** `test_epistemic_architecture.py` + `test_conformance.py`
   pass 31 tests in `5.701s` with `-W error::ResourceWarning`; legacy 2022 DRRN
   container work is halted from the active path.

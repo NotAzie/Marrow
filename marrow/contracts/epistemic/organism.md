@@ -1,9 +1,9 @@
 # epistemic/organism.py
 
-**Purpose:** Integrate SQLite WAL memory, fixed-sign homeostatic drives, factored hypotheses, MDL abstraction, causal/Z3 safety, Bayesian source trust, and EPCP planning into one persistent autonomous organism.
+**Purpose:** Integrate SQLite WAL memory, fixed-sign homeostatic drives, factored hypotheses, MDL abstraction, causal/Z3 safety, Pearl structural counterfactuals, adaptive change-point/collusion trust, and EPCP planning into one persistent autonomous organism.
 
 **Signature:**
-- `CognitiveOrganism(db_path=None, seed=7, epistemic_weight=60.0, shrinkage_c=0.12, mdl_kappa=0.75, use_mdl=True, planner_mode="epcp", use_bayesian_trust=True)` with `run_episode(env, variation=0, regime="train", learn=True, step_limit=20)`, `consolidate()`, `persist()`, `snapshot()`, `restore(checkpoint_id)`, `diagnostics()`, `close()`
+- `CognitiveOrganism(db_path=None, seed=7, epistemic_weight=60.0, shrinkage_c=0.12, mdl_kappa=0.75, use_mdl=True, planner_mode="epcp", use_bayesian_trust=True)` with `run_episode(env, variation=0, regime="train", learn=True, step_limit=20)`, `consolidate()`, `explain_counterfactual(factual_trace, pre_features, alt_action)`, `persist()`, `snapshot()`, `restore(checkpoint_id)`, `diagnostics()`, `close()`
 
 **Inputs:** `ConsequentialEnv` instance, integer `variation >= 0`, regime label, and configuration hyperparameters.
 

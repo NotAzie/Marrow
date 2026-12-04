@@ -435,16 +435,159 @@ class TestOrganismEndToEndAndSelfImprovement(unittest.TestCase):
             db_path = Path(tmp) / "sw.db"
             env = ScienceWorldConsequentialEnv(
                 task_name="test-conductivity-of-unknown-substances",
-                step_limit=15,
+                step_limit=30,
             )
             try:
                 with CognitiveOrganism(db_path=db_path, seed=7) as org:
-                    res = org.run_episode(env, variation=0, regime="train", learn=True, step_limit=15)
+                    res = org.run_episode(env, variation=0, regime="train", learn=True, step_limit=30)
                     self.assertEqual(res["env_id"], "scienceworld")
-                    self.assertGreater(res["steps"], 0)
-                    self.assertLessEqual(res["steps"], 15)
+                    self.assertTrue(res["solved"])
+                    self.assertEqual(res["external_score"], 100.0)
             finally:
                 env.close()
+
+    def test_simpsons_paradox_cmh_identifies_true_effect_over_pooled_reversal(self):
+        cm = CausalModel(min_interventions=3, alpha=0.05)
+        transitions = []
+        idx = 0
+        # "easy": treated 8/8 (1.00), control 64/80 (0.80) -> +0.20
+        # "hard": treated 24/80 (0.30), control 0/8 (0.00) -> +0.30
+        # Pooled: treated = 32/88 = 0.364 < control = 64/88 = 0.727 (Simpson's reversal!)
+        for _ in range(8):
+            idx += 1
+            transitions.append({"episode_id": f"e{idx}", "action_schema": "treat", "pre_features": {"severity": "easy"}, "outcome_label": "recover", "is_intervention": True})
+        for j in range(80):
+            idx += 1
+            transitions.append({"episode_id": f"e{idx}", "action_schema": "ctrl", "pre_features": {"severity": "easy"}, "outcome_label": "recover" if j < 64 else "fail", "is_intervention": True})
+        for j in range(80):
+            idx += 1
+            transitions.append({"episode_id": f"e{idx}", "action_schema": "treat", "pre_features": {"severity": "hard"}, "outcome_label": "recover" if j < 24 else "fail", "is_intervention": True})
+        for _ in range(8):
+            idx += 1
+            transitions.append({"episode_id": f"e{idx}", "action_schema": "ctrl", "pre_features": {"severity": "hard"}, "outcome_label": "fail", "is_intervention": True})
+
+        res = cm.assess_edge(transitions, "treat", "recover", confounder_keys=("severity",))
+        self.assertEqual(res["status"], "causal_identified")
+        self.assertGreater(res["ate"], 0.15)
+        self.assertLessEqual(res["p_value"], 0.05)
+        self.assertIn("cmh_stratified", res["confounder_note"])
+
+    def test_general_z3_safety_and_counterfactual_on_arbitrary_domain(self):
+        cm = CausalModel(min_interventions=3)
+        transitions = []
+        for i in range(12):
+            transitions.append({
+                "episode_id": f"d{i}",
+                "action_schema": "deploy_patch",
+                "pre_features": {"workspace.ci_passed": "False" if i < 6 else "True"},
+                "outcome_label": "terminal_failure" if i < 6 else "ok",
+                "is_intervention": True,
+            })
+            transitions.append({
+                "episode_id": f"c{i}",
+                "action_schema": "lint",
+                "pre_features": {"workspace.ci_passed": "False" if i < 6 else "True"},
+                "outcome_label": "ok",
+                "is_intervention": True,
+            })
+        cm.build_graph(transitions, [("deploy_patch", "terminal_failure", ("workspace.ci_passed",))])
+        self.assertEqual(cm.verify_action_safety({"workspace.ci_passed": "False"}, "deploy_patch")["status"], "unsafe")
+        self.assertEqual(cm.verify_action_safety({"workspace.ci_passed": "True"}, "deploy_patch")["status"], "safe")
+        self.assertEqual(cm.verify_action_safety({}, "deploy_patch")["status"], "unknown")
+
+        cf = CounterfactualEngine()
+        abd = cf.abduce([{
+            "action": "deploy_patch hotfix",
+            "action_schema": "deploy_patch",
+            "pre_features": {"workspace.ci_passed": "False"},
+            "outcome_label": "terminal_failure",
+        }])
+        self.assertTrue(abd["latent_hazards"]["deploy_patch"])
+        pred_safe = cf.predict_counterfactual(abd, {"workspace.ci_passed": "True"}, "deploy_patch hotfix", cm)
+        self.assertEqual(pred_safe["status"], "identifiable")
+        self.assertEqual(pred_safe["outcome"], "survived")
+
+    def test_adaptive_trust_ignores_independent_errors_and_persists_across_restart(self):
+        eng = AdaptiveTrustEngine()
+        # Two completely independent poor predictors should NOT trigger collusion attenuation.
+        for i in range(20):
+            truth = (i % 2 == 0)
+            # err1 periodic mod 2, err2 periodic mod 3 (independent patterns of failing)
+            c1 = truth if (i % 4 == 0) else (not truth)
+            c2 = truth if ((i + 1) % 3 == 0) else (not truth)
+            eng.record_claim(f"ind-{i}", "bad_indep_1", c1)
+            eng.record_claim(f"ind-{i}", "bad_indep_2", c2)
+            eng.verify_against_reality(f"ind-{i}", truth)
+        w = eng._collusion_weight("bad_indep_1", ["bad_indep_1", "bad_indep_2"])
+        self.assertGreater(w, 0.80)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "trust_persist.db"
+            senv = SocialArenaEnv(step_limit=12, mode="adversarial")
+            with CognitiveOrganism(db_path=db_path, seed=41) as org1:
+                for v in range(10):
+                    org1.run_episode(senv, variation=v, regime="test", learn=True, step_limit=12)
+                org1.persist()
+                trust_before = org1.diagnostics()["source_trust"]
+
+            with CognitiveOrganism(db_path=db_path, seed=41) as org2:
+                trust_after = org2.diagnostics()["source_trust"]
+                self.assertEqual(set(trust_after), set(trust_before))
+                for sid in trust_before:
+                    self.assertAlmostEqual(
+                        trust_after[sid]["estimated_reliability"],
+                        trust_before[sid]["estimated_reliability"],
+                        places=5,
+                    )
+
+    def test_cli_epcp_entrypoint_runs_organism_cleanly(self):
+        import contextlib
+        import io
+        import json
+        from marrow.main import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "cli.db"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = main(["--epcp", "--env", "causal_lab", "--episodes", "4", "--seed", "17", "--db", str(db), "--json"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["mode"], "epcp")
+            self.assertEqual(payload["episodes"], 4)
+            self.assertEqual(payload["destroyed"], 0)
+            self.assertTrue(db.is_file())
+
+    def test_high_volume_sqlite_stress_500_transitions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "stress500.db"
+            with open_store(db) as store:
+                for i in range(500):
+                    store.log_episode({
+                        "session_id": "stress",
+                        "tick": i,
+                        "env_id": "causal_lab",
+                        "variation": i % 20,
+                        "action": "probe sample_0",
+                        "action_schema": "probe",
+                        "pre_state": {"target.purified": str(i % 2 == 0)},
+                        "post_state": {"target.last_probe": "high"},
+                        "outcome": {"label": "probe_done", "score": 0.0},
+                        "is_intervention": True,
+                    })
+                for i in range(100):
+                    store.upsert_belief({
+                        "id": f"sb-{i}",
+                        "proposition": f"substance sample_{i} is conductive",
+                        "source_id": "honest_analyst",
+                        "status": "verified",
+                    })
+                cp = store.snapshot()
+                store.upsert_belief({"id": "sb-extra", "proposition": "corrupt entry", "source_id": "bad"})
+                store.restore(cp)
+                self.assertIsNone(store.get_belief("sb-extra"))
+                self.assertEqual(len(store.query_episodes(limit=600)), 500)
+                self.assertGreater(len(store.search_beliefs("conductive", limit=20)), 0)
 
 
 if __name__ == "__main__":

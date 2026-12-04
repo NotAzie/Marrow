@@ -25,6 +25,10 @@ def main(argv=None):
     resolved = config.settings()
 
     seed = resolved["seed"] if args.seed is None else args.seed
+    if args.epcp:
+        if args.episodes < 1:
+            parser.error("--episodes must be >= 1")
+        return _run_epcp(args, seed, resolved["data_root"])
     ticks = args.ticks if args.continuous else (
         resolved["ticks"] if args.ticks is None else args.ticks
     )
@@ -160,7 +164,63 @@ def _parser():
                         help="keep waking until interrupted (combine with --ticks to cap cycles)")
     parser.add_argument("--interval", type=float, default=1.0,
                         help="seconds between continuous transitions (default 1)")
+    parser.add_argument("--epcp", action="store_true",
+                        help="run CognitiveOrganism in a consequential arena instead of legacy filesystem ticks")
+    parser.add_argument("--env", choices=("causal_lab", "code_arena", "social_arena", "scienceworld"),
+                        default="causal_lab", help="consequential arena for --epcp (default: causal_lab)")
+    parser.add_argument("--episodes", type=int, default=5,
+                        help="number of --epcp training episodes to run before consolidating (default: 5)")
+    parser.add_argument("--db", default=None,
+                        help="optional SQLite path for --epcp (default: $MARROW_DATA/marrow.db)")
     return parser
+
+
+def _run_epcp(args, seed, data_root):
+    from marrow.envs.causal_lab import CausalLabEnv
+    from marrow.envs.code_arena import CodeArenaEnv
+    from marrow.envs.social_arena import SocialArenaEnv
+    from marrow.epistemic.organism import CognitiveOrganism
+
+    if args.env == "causal_lab":
+        env = CausalLabEnv(step_limit=20)
+    elif args.env == "code_arena":
+        env = CodeArenaEnv(step_limit=15)
+    elif args.env == "social_arena":
+        env = SocialArenaEnv(step_limit=15)
+    else:
+        from marrow.envs.scienceworld_env import ScienceWorldConsequentialEnv
+        env = ScienceWorldConsequentialEnv(step_limit=30)
+
+    db_path = Path(args.db) if args.db else Path(data_root) / "marrow.db"
+    try:
+        with CognitiveOrganism(db_path=db_path, seed=seed) as org:
+            results = [
+                org.run_episode(env, variation=v, regime="train", learn=True)
+                for v in range(args.episodes)
+            ]
+            con = org.consolidate()
+            summary = {
+                "mode": "epcp",
+                "env": args.env,
+                "seed": seed,
+                "episodes": len(results),
+                "mean_score": round(sum(r["external_score"] for r in results) / len(results), 4),
+                "solved": sum(1 for r in results if r["solved"]),
+                "destroyed": sum(1 for r in results if r["destroyed"]),
+                "skills": con["skills_count"],
+                "hypotheses": con["hypothesis_summary"]["hypothesis_count"],
+            }
+            if args.json:
+                print(json.dumps(summary, sort_keys=True))
+            else:
+                print(
+                    f"EPCP {args.env}: {summary['episodes']} episodes, "
+                    f"mean_score={summary['mean_score']}, solved={summary['solved']}, "
+                    f"destroyed={summary['destroyed']}, skills={summary['skills']}."
+                )
+    finally:
+        env.close()
+    return 0
 
 
 def _last_tick():

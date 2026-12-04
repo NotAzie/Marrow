@@ -23,6 +23,19 @@ _ONE_ARG_PREFIXES = (
     ("eat", "eat "),
 )
 _APPARATUS_WORDS = ("battery", "wire", "bulb", "switch", "voltmeter", "ammeter", "thermometer", "circuit")
+_SINGLE_SUFFIX_RE = re.compile(r"\s+[a-z0-9]$", re.IGNORECASE)
+
+
+def _names_match(goal_term, action_obj):
+    """Match normalized entity names including suffix-stripped valid_actions forms."""
+    g = str(goal_term).strip().lower()
+    a = str(action_obj).strip().lower()
+    if not g or not a:
+        return False
+    if g == a or g in a:
+        return True
+    g_stem = _SINGLE_SUFFIX_RE.sub("", g).strip()
+    return bool(g_stem and len(g_stem) >= 4 and (a == g_stem or g_stem in a))
 
 
 def parse_relational_action(action):
@@ -56,11 +69,11 @@ def _classify_object(obj_name, entities):
     room_state = entities.get("room_state", {})
     closed_doors = [str(d).lower() for d in room_state.get("closed_doors", ())]
 
-    if any(t == obj_name or t in obj_name for t in targets):
+    if any(_names_match(t, obj_name) for t in targets):
         return "GOAL_TARGET"
-    if any(b == obj_name or b in obj_name for b in boxes):
+    if any(_names_match(b, obj_name) for b in boxes):
         return "GOAL_BOX"
-    if any(r == obj_name or r in obj_name for r in goal_rooms) and "door" not in obj_name:
+    if any(_names_match(r, obj_name) for r in goal_rooms) and "door" not in obj_name:
         return "GOAL_ROOM"
     if "door" in obj_name:
         if any(r in obj_name for r in goal_rooms):
@@ -94,8 +107,8 @@ def lift_action_roles(observation, action):
     visible = [str(v).lower() for v in room_state.get("visible", ())]
     inventory = [str(i).lower() for i in agent.get("inventory", ())]
 
-    target_visible = any(any(t in v for t in targets) for v in visible) or any(
-        any(t in i for t in targets) for i in inventory
+    target_visible = any(any(_names_match(t, v) for t in targets) for v in visible) or any(
+        any(_names_match(t, i) for t in targets) for i in inventory
     )
     in_goal_room = any(r == cur_room or r in cur_room for r in goal_rooms)
 

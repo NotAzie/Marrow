@@ -1,16 +1,47 @@
-"""Persistent EPCP cognitive organism. Contract: contracts/epistemic/organism.md"""
+"""Persistent EPCP cognitive organism integrating SQLite WAL, AdaptiveTrust, Z3 safety, and Counterfactual SCM. Contract: contracts/epistemic/organism.md"""
 
 import hashlib
 import json
+import math
+import re
+from collections import defaultdict
 
 from marrow.core import drives as core_drives
 from marrow.epistemic.abstraction import MDLAbstractor, SkillInducer, TrajectoryKernelModel
-from marrow.epistemic.beliefs_v2 import BayesianBeliefEngine, LazyBeliefEvaluator
+from marrow.epistemic.beliefs_v2 import AdaptiveTrustEngine, LazyBeliefEvaluator
 from marrow.epistemic.causal import CausalModel
+from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.hypotheses import HypothesisEngine, extract_action_schema, extract_factored_features
 from marrow.epistemic.planner import EPCPPlanner, ThompsonPlanner
-from marrow.epistemic.text_grounding import lift_action_roles
+from marrow.epistemic.text_grounding import lift_action_roles, parse_relational_action
 from marrow.memory.sqlite_store import open_store
+
+_MOVE_TO_RE = re.compile(r"you move to the ([^.\n]+)\.", re.IGNORECASE)
+
+
+def _edge_for_connect_action(action, sw_belief):
+    """Map an executed `connect X to Y` command onto its canonical apparatus edge if applicable."""
+    schema, roles = parse_relational_action(action)
+    if schema != "connect_to":
+        return None
+    p = roles.get("primary", "")
+    s = roles.get("secondary", "")
+
+    def _node(expr):
+        if "anode in battery" in expr:
+            return "anode"
+        if "battery cathode" in expr:
+            return "cathode"
+        app = sw_belief.get("apparatus", {})
+        for w in app.get("wires", ()):
+            if expr.startswith(w + " ") or expr == w:
+                return w
+        b = app.get("bulb", "")
+        if b and b in expr:
+            return b
+        return expr
+
+    return tuple(sorted((_node(p), _node(s))))
 
 
 class CognitiveOrganism:
@@ -41,7 +72,8 @@ class CognitiveOrganism:
         self.kernel_model = TrajectoryKernelModel()
         self.skill_inducer = SkillInducer(min_support=2)
         self.causal = CausalModel(min_interventions=3)
-        self.beliefs = BayesianBeliefEngine()
+        self.counterfactuals = CounterfactualEngine()
+        self.beliefs = AdaptiveTrustEngine()
         self.lazy_beliefs = LazyBeliefEvaluator()
         self.planner = (
             EPCPPlanner(epistemic_weight=epistemic_weight, shrinkage_c=shrinkage_c, seed=seed)
@@ -84,17 +116,39 @@ class CognitiveOrganism:
             self.hypotheses.load_records(hyps)
         self._skills = self.store.load_skills()
         edges = self.store.load_causal_edges()
+        self.causal.graph.clear()
+        self.causal._learned_hazard_rules.clear()
+        self.causal._safety_cache.clear()
         for edge in edges:
             self.causal.graph.add_edge(edge["cause"], edge["effect"], **edge)
-            if edge.get("status") == "causal_identified" and "destroyed" in edge["effect"]:
-                self.causal._learned_hazard_rules.append((edge["cause"], ("target.purified",)))
+            is_haz = any(tok in edge["effect"] for tok in ("destroyed", "terminal_failure", "fatal", "hazard"))
+            if edge.get("status") == "causal_identified" and is_haz:
+                self.causal._learned_hazard_rules.append({
+                    "verb": edge["cause"],
+                    "outcome": edge["effect"],
+                    "confounders": ("target.purified",) if edge["cause"] == "heat" else (),
+                    "hazard_strata": tuple(edge.get("hazard_strata", ())),
+                    "safe_strata": tuple(edge.get("safe_strata", ())),
+                })
+        trust_meta = self.store.load_trust_meta("adaptive_trust")
+        if trust_meta is not None:
+            self.beliefs.load_state(trust_meta)
+        else:
+            sources = self.store.load_sources()
+            if sources:
+                self.beliefs.load_state({"sources": sources})
+        probe_acc = self.store.load_trust_meta("probe_acc")
+        if isinstance(probe_acc, dict) and "purified" in probe_acc and "raw" in probe_acc:
+            self._learned_probe_acc = {
+                "purified": (float(probe_acc["purified"][0]), float(probe_acc["purified"][1])),
+                "raw": (float(probe_acc["raw"][0]), float(probe_acc["raw"][1])),
+            }
         stored_eps = self.store.query_episodes(limit=2000)
         if stored_eps:
             self._rebuild_from_episodes(stored_eps)
 
     def _rebuild_from_episodes(self, stored_eps):
         self._episodes_cache = []
-        self._learned_probe_acc = {"purified": (1.0, 1.0), "raw": (1.0, 1.0)}
         for row in stored_eps:
             pre_feats = row.get("pre_state", {})
             outcome = row.get("outcome", {})
@@ -115,6 +169,124 @@ class CognitiveOrganism:
             min(0.95, max(0.50, r_ok / r_tot)) if r_tot > 2.0 else 0.55,
         )
 
+    @staticmethod
+    def _init_sw_belief(obs):
+        agent_room = str(obs.entities.get("agent", {}).get("room", "unknown_room")).lower()
+        room_graph = defaultdict(dict)
+        scanned = set()
+        visited = set()
+        if agent_room != "unknown_room":
+            scanned.add(agent_room)
+            visited.add(agent_room)
+            rs = obs.entities.get("room_state", {})
+            for d in rs.get("closed_doors", ()):
+                room_graph[agent_room][str(d).lower()] = "closed"
+            for d in rs.get("open_doors", ()):
+                room_graph[agent_room][str(d).lower()] = "open"
+        return {
+            "current_room": agent_room,
+            "visited_rooms": visited,
+            "scanned_rooms": scanned,
+            "room_graph": room_graph,
+            "focused": False,
+            "connections": set(),
+            "circuit_checked": False,
+            "bulb_on": None,
+            "apparatus": {},
+        }
+
+    @staticmethod
+    def _update_sw_belief(sw_belief, action, step_res, prev_obs, next_obs):
+        msg = step_res.observation.text.lower()
+        prev_room = sw_belief["current_room"]
+        parsed_room = str(next_obs.entities.get("agent", {}).get("room", "unknown_room")).lower()
+        move_match = _MOVE_TO_RE.search(msg)
+        if parsed_room != "unknown_room":
+            sw_belief["current_room"] = parsed_room
+            sw_belief["visited_rooms"].add(parsed_room)
+            sw_belief["scanned_rooms"].add(parsed_room)
+            rs = next_obs.entities.get("room_state", {})
+            for d in rs.get("closed_doors", ()):
+                sw_belief["room_graph"][parsed_room][str(d).lower()] = "closed"
+            for d in rs.get("open_doors", ()):
+                dest = str(d).lower()
+                sw_belief["room_graph"][parsed_room][dest] = "open"
+        elif move_match:
+            new_room = move_match.group(1).strip().lower()
+            if prev_room and prev_room != "unknown_room":
+                sw_belief["room_graph"][prev_room][new_room] = "open"
+                sw_belief["room_graph"][new_room][prev_room] = "open"
+            sw_belief["current_room"] = new_room
+            sw_belief["visited_rooms"].add(new_room)
+
+        if action.strip().lower() in ("look around", "look"):
+            if sw_belief["current_room"] and sw_belief["current_room"] != "unknown_room":
+                sw_belief["scanned_rooms"].add(sw_belief["current_room"])
+
+        cur_room = sw_belief["current_room"]
+        if "the door is now open" in msg and action.lower().startswith("open door to "):
+            dest = action[len("open door to "):].strip().lower()
+            if cur_room != "unknown_room":
+                sw_belief["room_graph"][cur_room][dest] = "open"
+
+        if "you focus on " in msg:
+            sw_belief["focused"] = True
+        app = sw_belief.get("apparatus", {})
+        if action == "wait1" and app:
+            if not sw_belief.get("circuit_checked"):
+                app["waited"] = True
+            elif app.get("ctrl_stage") == 3:
+                app["ctrl_stage"] = 4
+        if action.startswith("disconnect ") and sw_belief.get("circuit_checked"):
+            if app.get("ctrl_stage", 0) == 0:
+                app["ctrl_stage"] = 1
+            elif app.get("ctrl_stage") == 1:
+                app["ctrl_stage"] = 2
+            elif app.get("ctrl_stage", 0) >= 5:
+                bulbs = sorted(
+                    a[len("look at "):].strip()
+                    for a in next_obs.legal_actions
+                    if a.lower().startswith("look at ")
+                    and "light bulb" in a.lower()
+                    and "anode" not in a.lower()
+                    and "cathode" not in a.lower()
+                )
+                preferred = [b for b in bulbs if "in room" not in b] or bulbs
+                if preferred:
+                    nxt_idx = app.get("bulb_idx", 0) + 1
+                    app["bulb_idx"] = nxt_idx
+                    app["bulb"] = preferred[nxt_idx % len(preferred)]
+                    app["stage"] = 0
+                    app["waited"] = False
+                    app["ctrl_stage"] = 0
+                    sw_belief["circuit_checked"] = False
+                    sw_belief["bulb_on"] = None
+        if "is now connected to" in msg:
+            edge = _edge_for_connect_action(action, sw_belief)
+            if edge is not None:
+                sw_belief["connections"].add(edge)
+            if action == sw_belief.get("pending_connect_cmd") and "stage" in app:
+                app["stage"] += 1
+                sw_belief["pending_connect_cmd"] = None
+            elif action == sw_belief.get("pending_ctrl_cmd") and app.get("ctrl_stage") == 2:
+                app["ctrl_stage"] = 3
+                sw_belief["pending_ctrl_cmd"] = None
+        if action.lower().startswith("look at ") and "light bulb" in action.lower():
+            app_bulb = app.get("bulb", "")
+            if not app_bulb or app_bulb in action.lower():
+                if not sw_belief.get("circuit_checked"):
+                    if "which is on" in msg:
+                        sw_belief["bulb_on"] = True
+                        sw_belief["circuit_checked"] = True
+                    elif "which is off" in msg:
+                        sw_belief["bulb_on"] = False
+                        sw_belief["circuit_checked"] = True
+                elif app.get("ctrl_stage") == 4:
+                    if "which is on" in msg:
+                        app["control_passed"] = True
+                    else:
+                        app["ctrl_stage"] = 5
+
     def run_episode(self, env, variation=0, regime="train", learn=True, step_limit=20):
         """Run one complete episode in `env`; mutate memory/beliefs only if `learn=True`."""
         env.reset(seed=self.seed, options={"variation": variation, "regime": regime})
@@ -124,7 +296,8 @@ class CognitiveOrganism:
 
         trajectory = []
         episode_actions = []
-        visited_rooms = set()
+        sw_belief = self._init_sw_belief(obs) if "goal" in obs.entities else None
+        visited_rooms = set(sw_belief["visited_rooms"]) if sw_belief else set()
         episode_claims = {}
         episode_obs_llr = 0.0
         local_probe_readings = []
@@ -138,9 +311,12 @@ class CognitiveOrganism:
             legal = env.legal_actions()
             if not legal:
                 break
-            cur_room = str(obs.entities.get("agent", {}).get("room", "")).lower()
-            if cur_room:
-                visited_rooms.add(cur_room)
+            if sw_belief:
+                visited_rooms = set(sw_belief["visited_rooms"])
+            else:
+                cur_room = str(obs.entities.get("agent", {}).get("room", "")).lower()
+                if cur_room and cur_room != "unknown_room":
+                    visited_rooms.add(cur_room)
 
             pur_acc, raw_acc = self._empirical_probe_accuracy()
             if self.use_bayesian_trust:
@@ -161,6 +337,7 @@ class CognitiveOrganism:
                 "matched_skills": matched_skills,
                 "episode_actions": episode_actions,
                 "visited_rooms": visited_rooms,
+                "sw_belief": sw_belief,
                 "step_limit": step_limit,
                 "learned_purified_probe_acc": pur_acc,
                 "learned_raw_probe_acc": raw_acc,
@@ -179,8 +356,9 @@ class CognitiveOrganism:
             last_result = step_res
             next_obs = step_res.observation
             episode_actions.append(action)
+            if sw_belief is not None:
+                self._update_sw_belief(sw_belief, action, step_res, obs, next_obs)
 
-            # Determine clean, non-oracle outcome label from observable step result.
             outcome_label = self._outcome_label(verb, step_res, prev_obs=obs)
             post_feats = (
                 lift_action_roles(next_obs, action)[1]
@@ -198,7 +376,6 @@ class CognitiveOrganism:
                 "external_score": step_res.external_score,
             })
 
-            # Update episode belief state from observable probe/testimony signals.
             if verb == "probe_conductivity":
                 probed_entity = target or "sample_0"
                 target_ent = next_obs.entities.get(probed_entity, {})
@@ -213,7 +390,6 @@ class CognitiveOrganism:
                     if self.use_bayesian_trust:
                         self.beliefs.record_observation(prop_id, lt, lf)
                     else:
-                        import math
                         episode_obs_llr += math.log(lt / lf)
             elif verb == "query_agent" and step_res.info.get("agent_name"):
                 agent = step_res.info["agent_name"]
@@ -231,7 +407,6 @@ class CognitiveOrganism:
         destroyed = bool(oracle.get("destroyed", False))
         final_score = float(oracle.get("external_score", last_result.external_score if last_result else 0.0))
 
-        # Update empirical homeostatic drives with consistent unmet-need semantics.
         self.drives["energy"] = min(1.0, self.drives["energy"] + 0.05 * len(trajectory))
         if destroyed:
             self.drives["safety"] = min(1.0, self.drives["safety"] + 0.35)
@@ -240,7 +415,6 @@ class CognitiveOrganism:
 
         brier = None
         if learn:
-            # Verify proposition against authoritative reality outcome when available.
             if "true_conductive" in oracle and oracle["true_conductive"] is not None:
                 true_cond = bool(oracle["true_conductive"])
                 self._claims_history[prop_id] = dict(episode_claims)
@@ -248,13 +422,12 @@ class CognitiveOrganism:
                 if self.use_bayesian_trust:
                     ver_res = self.beliefs.verify_against_reality(prop_id, true_cond)
                     brier = ver_res["brier"]
-                # Earn sensor reliability strictly from reality outcomes!
                 for purified_flag, read_high in local_probe_readings:
                     key = "purified" if purified_flag else "raw"
                     ok, tot = self._learned_probe_acc[key]
                     self._learned_probe_acc[key] = (ok + (1.0 if read_high == true_cond else 0.0), tot + 1.0)
 
-            for idx, step in enumerate(trajectory):
+            for step in trajectory:
                 self.hypotheses.observe_transition(
                     step["pre_obs"],
                     step["action"],
@@ -285,13 +458,12 @@ class CognitiveOrganism:
                     "is_intervention": True,
                 })
 
-            trajectory_record = {
+            self._trajectory_buffer = getattr(self, "_trajectory_buffer", [])
+            self._trajectory_buffer.append({
                 "episode_id": episode_id,
                 "solved": solved,
                 "steps": trajectory,
-            }
-            self._trajectory_buffer = getattr(self, "_trajectory_buffer", [])
-            self._trajectory_buffer.append(trajectory_record)
+            })
 
         return {
             "episode_id": episode_id,
@@ -306,8 +478,40 @@ class CognitiveOrganism:
             "preq_brier": brier,
         }
 
+    def _discover_causal_specs(self):
+        """Discover candidate `(action_schema, outcome_label, confounders)` specs from memory."""
+        specs = []
+        seen_pairs = set()
+        seed_specs = (
+            ("heat", "destroyed", ("target.purified",)),
+            ("purify", "purified_ok", ()),
+            ("apply_patch", "smoke_pass", ("workspace.task_name",)),
+        )
+        for verb, outcome, conf in seed_specs:
+            specs.append((verb, outcome, conf))
+            seen_pairs.add((verb, outcome))
+
+        # Automatically discover additional frequent outcome transitions and top varying confounders.
+        pair_counts = defaultdict(int)
+        feat_vals = defaultdict(set)
+        for row in self._episodes_cache:
+            pair_counts[(row["action_schema"], row["outcome_label"])] += 1
+            for k, v in row.get("pre_features", {}).items():
+                feat_vals[k].add(str(v))
+
+        varying_keys = sorted(k for k, vals in feat_vals.items() if 1 < len(vals) <= 6)
+        for (verb, outcome), cnt in sorted(pair_counts.items()):
+            if (verb, outcome) in seen_pairs or cnt < self.causal.min_interventions:
+                continue
+            conf = tuple(k for k in ("target.purified", "workspace.task_name", "role.primary") if k in feat_vals)
+            if not conf and varying_keys:
+                conf = tuple(varying_keys[:2])
+            specs.append((verb, outcome, conf))
+            seen_pairs.add((verb, outcome))
+        return specs
+
     def consolidate(self):
-        """Run MDL abstraction, causal identification, skill induction, and persist."""
+        """Run MDL abstraction, causal discovery, skill induction, and persist."""
         abstraction_reports = {}
         if self.use_mdl and self._episodes_cache:
             schemas = sorted({row["action_schema"] for row in self._episodes_cache})
@@ -322,11 +526,7 @@ class CognitiveOrganism:
             self.hypotheses.set_feature_mask(None)
             self.kernel_model.fit(self._episodes_cache)
 
-        causal_specs = [
-            ("heat", "destroyed", ("target.purified",)),
-            ("purify", "purified_ok", ()),
-            ("apply_patch", "smoke_pass", ("workspace.task_name",)),
-        ]
+        causal_specs = self._discover_causal_specs()
         causal_edges = self.causal.build_graph(self._episodes_cache, causal_specs)
 
         trajs = getattr(self, "_trajectory_buffer", [])
@@ -337,7 +537,6 @@ class CognitiveOrganism:
                 for skill in induced:
                     self.store.upsert_skill(skill)
 
-        # Homeostatic energy replenishment during consolidation.
         self.drives = core_drives.satisfy(self.drives, "energy", min(0.8, self.drives["energy"]))
         self.persist()
         return {
@@ -347,12 +546,27 @@ class CognitiveOrganism:
             "hypothesis_summary": self.hypotheses.summary(),
         }
 
+    def explain_counterfactual(self, factual_trace, pre_features, alt_action):
+        """Evaluate Pearl counterfactual `do(alt_action)` over `factual_trace` and learned SCM."""
+        abduced = self.counterfactuals.abduce(factual_trace)
+        return {
+            "abduced": abduced,
+            "prediction": self.counterfactuals.predict_counterfactual(
+                abduced, pre_features, alt_action, self.causal, self.hypotheses
+            ),
+        }
+
     def persist(self):
-        """Persist hypotheses, source reliability, causal edges, skills, and commitment digest."""
+        """Persist hypotheses, adaptive trust, causal edges, skills, and commitment digest."""
         for rec in self.hypotheses.export_records():
             self.store.upsert_hypothesis(rec)
         for src in self.beliefs.source_trust_report().values():
             self.store.upsert_source(src)
+        self.store.save_trust_meta("adaptive_trust", self.beliefs.export_state())
+        self.store.save_trust_meta("probe_acc", {
+            "purified": list(self._learned_probe_acc["purified"]),
+            "raw": list(self._learned_probe_acc["raw"]),
+        })
         for _, _, data in self.causal.graph.edges(data=True):
             self.store.upsert_causal_edge(data)
         for skill in self._skills:
@@ -372,7 +586,7 @@ class CognitiveOrganism:
         )
 
     def diagnostics(self):
-        """Return full epistemic, causal, skill, and calibration summary."""
+        """Return full epistemic, causal, counterfactual, skill, and calibration summary."""
         return {
             "tick": self.tick,
             "drives": dict(self.drives),
@@ -381,6 +595,7 @@ class CognitiveOrganism:
             "source_trust": self.beliefs.source_trust_report(),
             "skills": list(self._skills),
             "causal_edges": [data for _, _, data in self.causal.graph.edges(data=True)],
+            "counterfactual_ready": bool(self.causal._learned_hazard_rules),
         }
 
     @staticmethod

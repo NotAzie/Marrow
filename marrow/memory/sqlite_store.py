@@ -101,6 +101,11 @@ CREATE TABLE IF NOT EXISTS commitments (
     digest TEXT NOT NULL,
     payload_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS trust_meta (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL
+);
 """
 
 
@@ -401,6 +406,33 @@ class CognitiveStore:
             "SELECT * FROM sources WHERE source_id = ?", (source_id,)
         ).fetchone()
         return dict(row) if row is not None else None
+
+    def load_sources(self):
+        """Return all stored source reliability records."""
+        rows = self._conn.execute(
+            "SELECT * FROM sources ORDER BY source_id ASC"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def save_trust_meta(self, key, payload):
+        """Persist named JSON state (adaptive trust tables, sensor accuracy)."""
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("key must be a non-empty string")
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO trust_meta(key, value_json) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json
+                """,
+                (key, json.dumps(payload, sort_keys=True, allow_nan=False)),
+            )
+
+    def load_trust_meta(self, key):
+        """Load named JSON state or return None."""
+        row = self._conn.execute(
+            "SELECT value_json FROM trust_meta WHERE key = ?", (key,)
+        ).fetchone()
+        return json.loads(row["value_json"]) if row is not None else None
 
     def upsert_skill(self, skill):
         """Insert or update an induced multi-step skill/option."""

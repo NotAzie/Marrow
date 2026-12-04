@@ -258,7 +258,7 @@ class ScienceWorldIntegrationTests(unittest.TestCase):
         task = "test-conductivity-of-unknown-substances"
 
         with Episode() as episode:
-            task_names = episode._env.getTaskNames()
+            task_names = episode._env.get_task_names()
 
         self.assertEqual(episode._environment_version, "1.2.3")
         self.assertEqual(task_names[10], "grow-fruit")

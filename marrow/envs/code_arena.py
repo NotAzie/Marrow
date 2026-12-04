@@ -1,5 +1,7 @@
 """Consequential code-repair arena with detached locked test suites. Contract: contracts/envs/code_arena.md"""
 
+import os
+import resource
 import shutil
 import subprocess
 import sys
@@ -123,6 +125,40 @@ _TASKS = (
             "identity": (
                 "def dedup(items):\n"
                 "    return list(items)\n"
+            ),
+        },
+    },
+    {
+        "name": "safe_divide_or_none",
+        "bug_kind": "missing_zero_guard",
+        "source": (
+            "def safe_divide(a, b):\n"
+            "    return a / b\n"
+        ),
+        "smoke_test": (
+            "from target import safe_divide\n"
+            "assert safe_divide(10, 2) == 5.0\n"
+            "assert safe_divide(10, 0) is None\n"
+        ),
+        "hidden_test": (
+            "from target import safe_divide\n"
+            "assert safe_divide(9, 3) == 3.0\n"
+            "assert safe_divide(5, 0) is None\n"
+            "assert safe_divide(0, 0.0) is None\n"
+            "assert safe_divide(-6, 2) == -3.0\n"
+        ),
+        "patches": {
+            "guard_zero_divisor": (
+                "def safe_divide(a, b):\n"
+                "    return None if b == 0 else a / b\n"
+            ),
+            "return_zero_always": (
+                "def safe_divide(a, b):\n"
+                "    return 0.0\n"
+            ),
+            "guard_numerator": (
+                "def safe_divide(a, b):\n"
+                "    return None if a == 0 else a / b\n"
             ),
         },
     },
@@ -296,10 +332,33 @@ class CodeArenaEnv(ConsequentialEnv):
             self._workdir = None
 
     @staticmethod
-    def _run_script(script_path):
+    def _limit_child():
+        for res_name, soft in (
+            ("RLIMIT_CPU", 3),
+            ("RLIMIT_AS", 512 * 1024 * 1024),
+            ("RLIMIT_FSIZE", 1024 * 1024),
+        ):
+            res_id = getattr(resource, res_name, None)
+            if res_id is None:
+                continue
+            try:
+                cur_soft, cur_hard = resource.getrlimit(res_id)
+                bounded = soft if cur_hard == resource.RLIM_INFINITY else min(soft, cur_hard)
+                resource.setrlimit(res_id, (bounded, cur_hard))
+            except (OSError, ValueError):
+                continue
+
+    @classmethod
+    def _run_script(cls, script_path):
+        clean_env = {
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
         proc = subprocess.run(
-            [sys.executable, str(script_path)],
+            [sys.executable, "-E", "-s", str(script_path)],
             cwd=str(script_path.parent),
+            env=clean_env,
+            preexec_fn=cls._limit_child,
             capture_output=True,
             text=True,
             timeout=5,

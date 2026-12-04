@@ -1,4 +1,4 @@
-"""Hierarchical Bayesian belief & source-trust engine. Contract: contracts/epistemic/beliefs_v2.md"""
+"""Hierarchical Bayesian belief & Phi-collusion/change-point trust engine. Contract: contracts/epistemic/beliefs_v2.md"""
 
 import math
 from collections import defaultdict
@@ -66,8 +66,6 @@ class BayesianBeliefEngine:
         log_odds += self._obs_log_odds.get(prop_id, 0.0)
         for source_id, claimed in self._claims.get(prop_id, {}).items():
             theta = self.source_reliability(source_id)
-            # Symmetric accuracy model: P(c=1|T=1)=theta, P(c=1|T=0)=1-theta.
-            # Deceptive sources (theta < 0.5) automatically contribute negative log-odds.
             llr = math.log(theta / (1.0 - theta))
             log_odds += llr if claimed else -llr
         log_odds = min(20.0, max(-20.0, log_odds))
@@ -171,7 +169,7 @@ class LazyBeliefEvaluator:
 
 
 class AdaptiveTrustEngine(BayesianBeliefEngine):
-    """Non-stationary change-point + collusion-deweighted Bayesian trust (H6a)."""
+    """Non-stationary change-point + Phi-correlation collusion-deweighted trust (H6a)."""
 
     def __init__(
         self,
@@ -189,21 +187,37 @@ class AdaptiveTrustEngine(BayesianBeliefEngine):
         self.surprise_threshold = float(surprise_threshold)
         self.reset_streak = int(reset_streak)
         self._surprise_streaks = defaultdict(int)
-        self._pair_joint = defaultdict(lambda: [0.0, 0.0])  # (s1, s2) -> [same_err_or_match, total]
+        # Per-pair contingency table over co-observed reality outcomes: [n11_both_wrong, n10_first_wrong, n01_second_wrong, n_total]
+        self._pair_joint = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0])
+
+    def _pair_phi(self, s1, s2):
+        """Sample-shrunk Pearson/Phi correlation of binary error events (e_i, e_j)."""
+        pair = (s1, s2) if s1 < s2 else (s2, s1)
+        row = self._pair_joint.get(pair)
+        if not row or row[3] < 4.0:
+            return 0.0
+        n11, n10, n01, total = row
+        if s2 < s1:
+            n10, n01 = n01, n10
+        p1 = (n11 + n10) / total
+        p2 = (n11 + n01) / total
+        denom_sq = p1 * (1.0 - p1) * p2 * (1.0 - p2)
+        if denom_sq <= 1e-9:
+            # Degenerate zero-variance identical error behavior across >=4 observations.
+            return (total / (total + 6.0)) if (n11 / total) > 0.5 and abs(p1 - p2) < 1e-6 else 0.0
+        phi = ((n11 / total) - p1 * p2) / math.sqrt(denom_sq)
+        shrink = total / (total + 6.0)
+        return max(0.0, phi) * shrink
 
     def _collusion_weight(self, source_id, active_sources):
-        """Downweight sources whose errors/claims strongly mirror another active source."""
+        """Downweight sources whose error correlation significantly exceeds independence."""
         excess_corr = 0.0
         for other in active_sources:
             if other == source_id:
                 continue
-            pair = tuple(sorted((source_id, other)))
-            same, total = self._pair_joint[pair]
-            if total >= 4.0:
-                agree_rate = same / total
-                # Correlated error agreement > 0.35 indicates correlated clones/collusion.
-                if agree_rate > 0.35:
-                    excess_corr += (agree_rate - 0.35) / 0.65
+            phi = self._pair_phi(source_id, other)
+            if phi > 0.25:
+                excess_corr += (phi - 0.25) / 0.25
         return 1.0 / (1.0 + excess_corr)
 
     def posterior(self, prop_id):
@@ -223,7 +237,7 @@ class AdaptiveTrustEngine(BayesianBeliefEngine):
         return 1.0 / (1.0 + math.exp(-log_odds))
 
     def verify_against_reality(self, prop_id, true_bool):
-        """Score prequentially, detect regime change-points, and track pairwise collusion."""
+        """Score prequentially, detect regime change-points, and update error-correlation table."""
         if not isinstance(prop_id, str) or not prop_id.strip():
             raise ValueError("prop_id must be non-empty")
         if not isinstance(true_bool, bool):
@@ -235,15 +249,20 @@ class AdaptiveTrustEngine(BayesianBeliefEngine):
             self._verified[prop_id] = true_bool
             claims = self._claims.get(prop_id, {})
 
-            # Update pairwise residual agreement on errors/unexpected agreement.
             sids = sorted(claims.keys())
             for i in range(len(sids)):
                 for j in range(i + 1, len(sids)):
                     s1, s2 = sids[i], sids[j]
-                    same_wrong = (claims[s1] == claims[s2]) and (claims[s1] != true_bool)
-                    pair = (s1, s2)
-                    self._pair_joint[pair][0] += 1.0 if same_wrong else 0.0
-                    self._pair_joint[pair][1] += 1.0
+                    e1 = claims[s1] != true_bool
+                    e2 = claims[s2] != true_bool
+                    row = self._pair_joint[(s1, s2)]
+                    if e1 and e2:
+                        row[0] += 1.0
+                    elif e1 and not e2:
+                        row[1] += 1.0
+                    elif not e1 and e2:
+                        row[2] += 1.0
+                    row[3] += 1.0
 
             for source_id, claimed in claims.items():
                 src = self._ensure_source(source_id)
@@ -258,13 +277,16 @@ class AdaptiveTrustEngine(BayesianBeliefEngine):
                     self._surprise_streaks[source_id] = 0
 
                 if self._surprise_streaks[source_id] >= self.reset_streak:
-                    # Change-point trigger: shed stale trust and reset around current observation.
                     src["alpha"] = self.trust_alpha + (1.0 if match else 0.0)
                     src["beta"] = self.trust_beta + (0.0 if match else 1.0)
                     self._surprise_streaks[source_id] = 0
                 else:
-                    src["alpha"] = self.trust_alpha + self.gamma * (src["alpha"] - self.trust_alpha) + (1.0 if match else 0.0)
-                    src["beta"] = self.trust_beta + self.gamma * (src["beta"] - self.trust_beta) + (0.0 if match else 1.0)
+                    src["alpha"] = (
+                        self.trust_alpha + self.gamma * (src["alpha"] - self.trust_alpha) + (1.0 if match else 0.0)
+                    )
+                    src["beta"] = (
+                        self.trust_beta + self.gamma * (src["beta"] - self.trust_beta) + (0.0 if match else 1.0)
+                    )
 
                 if match:
                     src["claims_verified"] += 1
@@ -277,3 +299,22 @@ class AdaptiveTrustEngine(BayesianBeliefEngine):
             "actual": true_bool,
             "brier": (pred - float(true_bool)) ** 2,
         }
+
+    def export_state(self):
+        """Export sources plus non-stationary streak and pairwise dependence tables."""
+        base = super().export_state()
+        base["surprise_streaks"] = dict(self._surprise_streaks)
+        base["pair_joint"] = {f"{s1}|{s2}": list(vals) for (s1, s2), vals in self._pair_joint.items()}
+        return base
+
+    def load_state(self, state):
+        """Restore sources, surprise streaks, and pairwise dependence tables."""
+        super().load_state(state)
+        self._surprise_streaks = defaultdict(int)
+        for sid, val in state.get("surprise_streaks", {}).items():
+            self._surprise_streaks[sid] = int(val)
+        self._pair_joint = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0])
+        for key, vals in state.get("pair_joint", {}).items():
+            if "|" in key and len(vals) == 4:
+                s1, s2 = key.split("|", 1)
+                self._pair_joint[(s1, s2)] = [float(x) for x in vals]
