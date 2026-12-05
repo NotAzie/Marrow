@@ -5,6 +5,7 @@
 **Signature:**
 - `BayesianBeliefEngine(prior_prob=0.5, trust_alpha=1.0, trust_beta=1.0)` with `record_claim(prop_id, source_id, claimed_bool, tick=0)`, `record_observation(prop_id, likelihood_true, likelihood_false)`, `posterior(prop_id)`, `verify_against_reality(prop_id, true_bool)`, `calibration_report()`, `source_trust_report()`, `export_state()`, `load_state(state)`
 - `AdaptiveTrustEngine(prior_prob=0.5, trust_alpha=1.0, trust_beta=1.0, gamma=0.88, surprise_threshold=1.2, reset_streak=2)` (subclass adding change-point reset, Phi-correlation collusion de-weighting, and full state persistence)
+- `BOCPDTrustEngine(prior_prob=0.5, trust_alpha=1.0, trust_beta=1.0, hazard=0.06, max_run_length=48)` (Bayesian Online Change-Point Detection run-length mixture + Phi collusion attenuation)
 - `LazyBeliefEvaluator(prior_prob=0.5)` with `evaluate(claims_history, reality_history, target_prop_id, target_claims)`
 
 **Inputs:** Proposition IDs, non-empty source IDs, boolean claims, physical likelihoods, and boolean ground-truth outcomes.

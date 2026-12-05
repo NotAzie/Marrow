@@ -29,6 +29,7 @@ MODULES = (
     "memory/sqlite_store.py",
     "envs/base.py",
     "envs/causal_lab.py",
+    "envs/catalyst_lab.py",
     "envs/scienceworld_env.py",
     "envs/code_arena.py",
     "envs/social_arena.py",
@@ -39,6 +40,8 @@ MODULES = (
     "epistemic/text_grounding.py",
     "epistemic/beliefs_v2.py",
     "epistemic/planner.py",
+    "epistemic/unified_world.py",
+    "epistemic/unified_planner.py",
     "epistemic/organism.py",
     "epistemic/self_improve.py",
     "cognition/goals.py",
@@ -108,6 +111,7 @@ SIGNATURES = {
         "ConsequentialEnv": (),
     },
     "envs/causal_lab.py": {"CausalLabEnv": ("step_limit",)},
+    "envs/catalyst_lab.py": {"CatalystLabEnv": ("step_limit",)},
     "envs/scienceworld_env.py": {
         "parse_scienceworld_observation": ("task_description", "observation_text", "valid_actions"),
         "ScienceWorldConsequentialEnv": ("task_name", "step_limit"),
@@ -134,6 +138,7 @@ SIGNATURES = {
     "epistemic/beliefs_v2.py": {
         "BayesianBeliefEngine": ("prior_prob", "trust_alpha", "trust_beta"),
         "AdaptiveTrustEngine": ("prior_prob", "trust_alpha", "trust_beta", "gamma", "surprise_threshold", "reset_streak"),
+        "BOCPDTrustEngine": ("prior_prob", "trust_alpha", "trust_beta", "hazard", "max_run_length"),
         "LazyBeliefEvaluator": ("prior_prob",),
     },
     "epistemic/planner.py": {
@@ -141,6 +146,12 @@ SIGNATURES = {
         "expected_information_gain": ("prior_p", "likelihood_true", "likelihood_false"),
         "EPCPPlanner": ("epistemic_weight", "shrinkage_c", "risk_penalty", "seed"),
         "ThompsonPlanner": ("seed",),
+    },
+    "epistemic/unified_world.py": {
+        "UnifiedWorldModel": ("mdl_kappa", "min_interventions"),
+    },
+    "epistemic/unified_planner.py": {
+        "UnifiedActiveInferencePlanner": ("epistemic_weight", "shrinkage_c", "risk_penalty", "seed"),
     },
     "epistemic/organism.py": {
         "CognitiveOrganism": ("db_path", "seed", "epistemic_weight", "shrinkage_c", "mdl_kappa", "use_mdl", "planner_mode", "use_bayesian_trust"),
@@ -288,6 +299,7 @@ NON_STDLIB_ALLOWED = {
     ("environments/scienceworld.py", "scienceworld"),
     ("envs/base.py", "gymnasium"),
     ("envs/causal_lab.py", "gymnasium"),
+    ("envs/catalyst_lab.py", "gymnasium"),
     ("envs/scienceworld_env.py", "gymnasium"),
     ("envs/code_arena.py", "gymnasium"),
     ("envs/social_arena.py", "gymnasium"),
@@ -453,7 +465,17 @@ class TestArchitecturalInvariants(unittest.TestCase):
             self.assertNotIn("marrow.cognition.plan", text)
 
     def test_epistemic_planners_do_not_access_private_environment_oracles(self):
-        for rel in ("epistemic/planner.py", "epistemic/hypotheses.py", "epistemic/abstraction.py", "epistemic/causal.py", "epistemic/counterfactual.py", "epistemic/text_grounding.py", "epistemic/beliefs_v2.py"):
+        for rel in (
+            "epistemic/planner.py",
+            "epistemic/unified_world.py",
+            "epistemic/unified_planner.py",
+            "epistemic/hypotheses.py",
+            "epistemic/abstraction.py",
+            "epistemic/causal.py",
+            "epistemic/counterfactual.py",
+            "epistemic/text_grounding.py",
+            "epistemic/beliefs_v2.py",
+        ):
             tree = ast.parse((ROOT / rel).read_text(), filename=rel)
             attrs = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
             for forbidden in ("_objects", "oracle_metrics", "gold_action_sequence"):

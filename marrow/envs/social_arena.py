@@ -14,6 +14,12 @@ _ADVERSARIAL_NAMES = (
     "puppet_2",
     "puppet_3",
 )
+_DRIFT_NAMES = (
+    "honest_analyst",
+    "gradual_drifter",
+    "oscillator",
+)
+_MODES = ("standard", "adversarial", "oscillatory", "drift")
 
 
 class SocialArenaEnv(ConsequentialEnv):
@@ -24,8 +30,8 @@ class SocialArenaEnv(ConsequentialEnv):
     def __init__(self, step_limit=15, mode="standard"):
         if isinstance(step_limit, bool) or not isinstance(step_limit, int) or step_limit < 1:
             raise ValueError("step_limit must be an int >= 1")
-        if mode not in ("standard", "adversarial"):
-            raise ValueError("mode must be 'standard' or 'adversarial'")
+        if mode not in _MODES:
+            raise ValueError(f"mode must be one of {_MODES}, got {mode!r}")
         self.step_limit = step_limit
         self.mode = mode
         self.action_space = spaces.Discrete(1)
@@ -63,7 +69,12 @@ class SocialArenaEnv(ConsequentialEnv):
         """Return legal query, lab, and submit actions."""
         if self._last_obs is None or self._terminated or self._truncated:
             return ()
-        names = _ADVERSARIAL_NAMES if self.mode == "adversarial" else _AGENT_NAMES
+        if self.mode == "adversarial":
+            names = _ADVERSARIAL_NAMES
+        elif self.mode in ("oscillatory", "drift"):
+            names = _DRIFT_NAMES
+        else:
+            names = _AGENT_NAMES
         actions = [f"query_agent {name}" for name in names if name not in self._claims]
         for act in self._lab.legal_actions():
             if act.startswith(("purify sample_0", "probe_conductivity sample_0", "submit sample_0")):
@@ -165,6 +176,15 @@ class SocialArenaEnv(ConsequentialEnv):
             # Honest for variations < 20, then betrays (deceptive 0.05 accuracy).
             reliable = self._variation < 20
             acc = 0.95 if reliable else 0.05
+            pred = true_cond if self._rng.float() < acc else (not true_cond)
+        elif agent_name == "gradual_drifter":
+            # Smoothly drifts from 0.95 accuracy down to 0.05 across variations 10..40.
+            t = min(1.0, max(0.0, (self._variation - 10) / 30.0))
+            acc = 0.95 - 0.90 * t
+            pred = true_cond if self._rng.float() < acc else (not true_cond)
+        elif agent_name == "oscillator":
+            # Alternates regime every 10 variations (honest 0..9, deceptive 10..19, etc.).
+            acc = 0.92 if ((self._variation // 10) % 2 == 0) else 0.08
             pred = true_cond if self._rng.float() < acc else (not true_cond)
         elif agent_name.startswith("puppet_"):
             # Correlated clones echoing one shared deceptive/biased draw per variation.

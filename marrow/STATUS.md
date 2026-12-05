@@ -517,3 +517,9 @@ Latest verification:
 The fixed-seed post-hardening 400-tick audit and preserved before-change
 baseline are recorded in `BEHAVIOR.md`. The 90-minute run is needed to assess
 longer-run stability and behavior; accelerated time does not replace it.
+
+- [x] Domain-general Unified Cognition (`UnifiedWorldModel`, `UnifiedActiveInferencePlanner`, `BOCPDTrustEngine`) falsifies `4db992b` domain-verb hardcoding across 3 seeds in `research/unified_cognition_experiment.py`:
+  - Unseen `CatalystLabEnv`: `unified` `86.67` mean (`93.33%` solved, `0%` destroyed) vs `epcp` `-26.67` (`p=2.9e-5`) and `thompson` `-6.67` (`p=0.000335`), discovering `target.assay_signal | target.annealed` and Z3 `temper` hazard with zero hardcoded domain verbs.
+  - `CausalLabEnv`: `unified` `73.33` (`86.67%` solved, `0%` destroyed) vs `thompson` `26.67` (`p=0.0504`) vs hardcoded `epcp` `86.67` (`p=0.1608`); `CodeArenaEnv`: `unified` `43.33` (`70.0%` solved) vs `epcp` `46.67` (`p=0.864`) vs `thompson` `-80.0` (`p=1e-6`).
+  - Non-stationary `SocialArenaEnv`: `BOCPDTrustEngine` beats stationary across `adversarial_ensemble` (`0.0268` vs `0.0784` Brier, `0.0521` vs `0.0586` ECE vs heuristic streak), `drift_single` (`0.1307` vs `0.1349` streak vs `0.2281` stationary), and `oscillatory_single` (`0.1948` vs `0.2316` streak vs `0.2595` stationary).
+  - Open frontier: `unified` learns `CodeArena` slower during cold-start train (`-40.0`) than `epcp` (`+20.0`), and single-seed `CausalLab` (`20261205`) confounded `target.heated` with `target.purified` on 20 episodes.

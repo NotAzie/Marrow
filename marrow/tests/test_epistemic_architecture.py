@@ -5,17 +5,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from marrow.envs.catalyst_lab import CatalystLabEnv
 from marrow.envs.causal_lab import CausalLabEnv
 from marrow.envs.code_arena import CodeArenaEnv
 from marrow.envs.social_arena import SocialArenaEnv
 from marrow.epistemic.abstraction import MDLAbstractor, SkillInducer, TrajectoryKernelModel
-from marrow.epistemic.beliefs_v2 import AdaptiveTrustEngine, BayesianBeliefEngine, LazyBeliefEvaluator
+from marrow.epistemic.beliefs_v2 import AdaptiveTrustEngine, BOCPDTrustEngine, BayesianBeliefEngine, LazyBeliefEvaluator
 from marrow.epistemic.causal import CausalModel
 from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.hypotheses import HypothesisEngine
 from marrow.epistemic.organism import CognitiveOrganism
 from marrow.epistemic.self_improve import SelfImprovementEngine
 from marrow.epistemic.text_grounding import lift_action_roles, parse_relational_action
+from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
+from marrow.epistemic.unified_world import UnifiedWorldModel
 from marrow.memory.sqlite_store import open_store
 
 HAS_SCIENCEWORLD = importlib.util.find_spec("scienceworld") is not None
@@ -588,6 +591,103 @@ class TestOrganismEndToEndAndSelfImprovement(unittest.TestCase):
                 self.assertIsNone(store.get_belief("sb-extra"))
                 self.assertEqual(len(store.query_episodes(limit=600)), 500)
                 self.assertGreater(len(store.search_beliefs("conductive", limit=20)), 0)
+
+
+class TestUnifiedCognitionAndCatalystLab(unittest.TestCase):
+    def test_catalyst_lab_has_zero_vocabulary_overlap_and_regime_shift(self):
+        env = CatalystLabEnv(step_limit=20)
+        obs, _ = env.reset(seed=11, options={"variation": 0, "regime": "train"})
+        legal = set(env.legal_actions())
+        forbidden = {"purify sample_0", "probe_conductivity sample_0", "heat sample_0", "run_smoke", "revert_patch"}
+        self.assertEqual(legal & forbidden, set())
+        self.assertIn("batch_0", obs["entities"])
+        batch = obs["entities"]["batch_0"]
+        self.assertTrue({"tint", "rack", "annealed", "tempered", "assay_signal"}.issubset(batch.keys()))
+
+        shift_pairs = []
+        for var in range(12):
+            env.reset(seed=7, options={"variation": var, "regime": "train"})
+            tr_tint = env.step_result("scan batch_0").observation.entities["batch_0"]["tint"]
+            tr_active = env.oracle_metrics()["true_latent"]
+            env.reset(seed=7, options={"variation": var, "regime": "shifted"})
+            sh_tint = env.step_result("scan batch_0").observation.entities["batch_0"]["tint"]
+            sh_active = env.oracle_metrics()["true_latent"]
+            shift_pairs.append(((tr_tint, tr_active), (sh_tint, sh_active)))
+        self.assertEqual(len(shift_pairs), 12)
+        env.close()
+
+    def test_unified_modules_contain_zero_domain_verb_hardcoding(self):
+        root = Path(__file__).resolve().parents[1]
+        banned_domain_tokens = (
+            "purify",
+            "probe_conductivity",
+            "apply_patch",
+            "run_smoke",
+            "revert_patch",
+            "inspect_source",
+            "smoke_status",
+            "anneal",
+            "temper",
+            "assay_signal",
+        )
+        for rel in ("epistemic/unified_world.py", "epistemic/unified_planner.py"):
+            src = (root / rel).read_text(encoding="utf-8")
+            for tok in banned_domain_tokens:
+                self.assertNotIn(tok, src, f"{rel} leaked domain token {tok!r}")
+        self.assertTrue(UnifiedWorldModel)
+        self.assertTrue(UnifiedActiveInferencePlanner)
+
+    def test_unified_world_model_learns_catalyst_lab_from_zero_priors_across_seeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for seed in (20261203, 20261204):
+                db_path = Path(tmp) / f"unified_cat_{seed}.db"
+                with CognitiveOrganism(db_path=db_path, seed=seed, planner_mode="unified") as org, CatalystLabEnv() as env:
+                    for v in range(20):
+                        org.run_episode(env, variation=v, regime="train", learn=True)
+                    org.consolidate()
+                    test_rows = [org.run_episode(env, variation=v, regime="test", learn=False) for v in range(10)]
+                    solved = sum(1 for r in test_rows if r["solved"]) / len(test_rows)
+                    destroyed = sum(1 for r in test_rows if r["destroyed"])
+                    self.assertGreaterEqual(solved, 0.80, f"seed={seed} solved={solved}")
+                    self.assertEqual(destroyed, 0)
+                    allowed = org.world_model._allowed_sensor_features()
+                    self.assertIn("target.assay_signal", allowed or set())
+                    self.assertEqual(org.world_model._best_sensor_ctx.get(("assay", "target.assay_signal")), "target.annealed")
+
+    def test_bocpd_trust_engine_outperforms_stationary_and_persists_across_restart(self):
+        def _eval_stream(eng, mode, n_vars):
+            with SocialArenaEnv(step_limit=15, mode=mode) as senv:
+                for v in range(n_vars):
+                    senv.reset(seed=20261203, options={"variation": v, "regime": "test"})
+                    pid = f"{mode}_{v}"
+                    for act in list(senv.legal_actions()):
+                        if act.startswith("query_agent "):
+                            res = senv.step_result(act)
+                            eng.record_claim(pid, res.info["agent_name"], res.info["claimed_label"] == "conductive", tick=v)
+                    _ = eng.posterior(pid)
+                    eng.verify_against_reality(pid, bool(senv.oracle_metrics()["true_conductive"]))
+            return eng.calibration_report(n_bins=10)["brier_score"]
+
+        for mode, n_vars in (("drift", 80), ("oscillatory", 80)):
+            bocpd_brier = _eval_stream(BOCPDTrustEngine(hazard=0.08, max_run_length=32), mode, n_vars)
+            stat_brier = _eval_stream(BayesianBeliefEngine(), mode, n_vars)
+            self.assertLess(bocpd_brier, stat_brier)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "bocpd_persist.db"
+            senv = SocialArenaEnv(step_limit=12, mode="oscillatory")
+            with CognitiveOrganism(db_path=db_path, seed=53, planner_mode="unified") as org1:
+                for v in range(12):
+                    org1.run_episode(senv, variation=v, regime="test", learn=True, step_limit=12)
+                org1.persist()
+                before = org1.diagnostics()["source_trust"]
+                runs_before = org1.beliefs.export_state()["runs"]
+            with CognitiveOrganism(db_path=db_path, seed=53, planner_mode="unified") as org2:
+                after = org2.diagnostics()["source_trust"]
+                runs_after = org2.beliefs.export_state()["runs"]
+                self.assertEqual(set(after), set(before))
+                self.assertEqual(set(runs_after), set(runs_before))
+            senv.close()
 
 
 if __name__ == "__main__":

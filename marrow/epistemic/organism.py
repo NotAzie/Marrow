@@ -8,12 +8,14 @@ from collections import defaultdict
 
 from marrow.core import drives as core_drives
 from marrow.epistemic.abstraction import MDLAbstractor, SkillInducer, TrajectoryKernelModel
-from marrow.epistemic.beliefs_v2 import AdaptiveTrustEngine, LazyBeliefEvaluator
+from marrow.epistemic.beliefs_v2 import AdaptiveTrustEngine, BOCPDTrustEngine, LazyBeliefEvaluator
 from marrow.epistemic.causal import CausalModel
 from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.hypotheses import HypothesisEngine, extract_action_schema, extract_factored_features
 from marrow.epistemic.planner import EPCPPlanner, ThompsonPlanner
 from marrow.epistemic.text_grounding import lift_action_roles, parse_relational_action
+from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
+from marrow.epistemic.unified_world import UnifiedWorldModel
 from marrow.memory.sqlite_store import open_store
 
 _MOVE_TO_RE = re.compile(r"you move to the ([^.\n]+)\.", re.IGNORECASE)
@@ -58,8 +60,8 @@ class CognitiveOrganism:
         planner_mode="epcp",
         use_bayesian_trust=True,
     ):
-        if planner_mode not in ("epcp", "thompson"):
-            raise ValueError("planner_mode must be 'epcp' or 'thompson'")
+        if planner_mode not in ("epcp", "thompson", "unified"):
+            raise ValueError("planner_mode must be 'epcp', 'thompson', or 'unified'")
         self.seed = int(seed)
         self.session_id = f"session-{self.seed}"
         self.use_mdl = bool(use_mdl)
@@ -67,19 +69,21 @@ class CognitiveOrganism:
         self.use_bayesian_trust = bool(use_bayesian_trust)
         self.store = open_store(db_path)
 
-        self.hypotheses = HypothesisEngine()
-        self.abstractor = MDLAbstractor(kappa=mdl_kappa)
+        self.world_model = UnifiedWorldModel(mdl_kappa=mdl_kappa, min_interventions=3)
+        self.hypotheses = self.world_model.hypotheses if planner_mode == "unified" else HypothesisEngine()
+        self.abstractor = self.world_model.abstractor if planner_mode == "unified" else MDLAbstractor(kappa=mdl_kappa)
         self.kernel_model = TrajectoryKernelModel()
         self.skill_inducer = SkillInducer(min_support=2)
-        self.causal = CausalModel(min_interventions=3)
+        self.causal = self.world_model.causal if planner_mode == "unified" else CausalModel(min_interventions=3)
         self.counterfactuals = CounterfactualEngine()
-        self.beliefs = AdaptiveTrustEngine()
+        self.beliefs = BOCPDTrustEngine()
         self.lazy_beliefs = LazyBeliefEvaluator()
-        self.planner = (
-            EPCPPlanner(epistemic_weight=epistemic_weight, shrinkage_c=shrinkage_c, seed=seed)
-            if planner_mode == "epcp"
-            else ThompsonPlanner(seed=seed)
-        )
+        if planner_mode == "epcp":
+            self.planner = EPCPPlanner(epistemic_weight=epistemic_weight, shrinkage_c=shrinkage_c, seed=seed)
+        elif planner_mode == "unified":
+            self.planner = UnifiedActiveInferencePlanner(epistemic_weight=epistemic_weight, shrinkage_c=shrinkage_c, seed=seed)
+        else:
+            self.planner = ThompsonPlanner(seed=seed)
 
         # Fixed-sign homeostatic drives: 0.0 = satisfied, 1.0 = urgent unmet need.
         self.drives = {"epistemic_hunger": 0.6, "energy": 0.1, "safety": 0.1}
@@ -296,6 +300,7 @@ class CognitiveOrganism:
 
         trajectory = []
         episode_actions = []
+        episode_state_actions = set()
         sw_belief = self._init_sw_belief(obs) if "goal" in obs.entities else None
         visited_rooms = set(sw_belief["visited_rooms"]) if sw_belief else set()
         episode_claims = {}
@@ -334,11 +339,14 @@ class CognitiveOrganism:
                 "belief_engine": self.beliefs if self.use_bayesian_trust else None,
                 "hypothesis_engine": self.hypotheses,
                 "causal_model": self.causal,
+                "world_model": self.world_model if self.planner_mode == "unified" else None,
                 "matched_skills": matched_skills,
                 "episode_actions": episode_actions,
+                "episode_state_actions": episode_state_actions,
                 "visited_rooms": visited_rooms,
                 "sw_belief": sw_belief,
                 "step_limit": step_limit,
+                "is_learning": learn,
                 "learned_purified_probe_acc": pur_acc,
                 "learned_raw_probe_acc": raw_acc,
             }
@@ -351,6 +359,7 @@ class CognitiveOrganism:
                 verb, roles = extract_action_schema(action)
                 target = roles.get("target")
                 pre_feats = extract_factored_features(obs, target_entity=target)
+                episode_state_actions.add((action, tuple(sorted(pre_feats.items()))))
 
             step_res = env.step_result(action)
             last_result = step_res
@@ -376,7 +385,20 @@ class CognitiveOrganism:
                 "external_score": step_res.external_score,
             })
 
-            if verb == "probe_conductivity":
+            if self.planner_mode == "unified" and "goal" not in next_obs.entities and verb != "query_agent":
+                if self.world_model.invalidates_sensor(pre_feats, verb, post_feats):
+                    if self.use_bayesian_trust:
+                        self.beliefs._obs_log_odds[prop_id] = 0.0
+                    else:
+                        episode_obs_llr = 0.0
+                llr = self.world_model.signal_log_likelihood_ratio(pre_feats, verb, post_feats)
+                is_goal_entity = (goal_target is None) or (target is None) or (target == goal_target)
+                if abs(llr) > 1e-6 and is_goal_entity:
+                    if self.use_bayesian_trust:
+                        self.beliefs._obs_log_odds[prop_id] += llr
+                    else:
+                        episode_obs_llr += llr
+            elif verb == "probe_conductivity":
                 probed_entity = target or "sample_0"
                 target_ent = next_obs.entities.get(probed_entity, {})
                 reading = target_ent.get("last_probe")
@@ -415,8 +437,11 @@ class CognitiveOrganism:
 
         brier = None
         if learn:
-            if "true_conductive" in oracle and oracle["true_conductive"] is not None:
-                true_cond = bool(oracle["true_conductive"])
+            true_latent = oracle.get("true_latent")
+            if true_latent is None:
+                true_latent = oracle.get("true_conductive")
+            if true_latent is not None:
+                true_cond = bool(true_latent)
                 self._claims_history[prop_id] = dict(episode_claims)
                 self._reality_history[prop_id] = true_cond
                 if self.use_bayesian_trust:
@@ -427,36 +452,61 @@ class CognitiveOrganism:
                     ok, tot = self._learned_probe_acc[key]
                     self._learned_probe_acc[key] = (ok + (1.0 if read_high == true_cond else 0.0), tot + 1.0)
 
-            for step in trajectory:
-                self.hypotheses.observe_transition(
-                    step["pre_obs"],
-                    step["action"],
-                    step["outcome_label"],
-                    episode_id=episode_id,
-                    is_intervention=True,
-                    tick=self.tick,
-                )
-                row = {
-                    "session_id": self.session_id,
-                    "tick": self.tick,
-                    "env_id": env.env_id,
-                    "variation": variation,
-                    "action": step["action"],
-                    "action_schema": step["action_schema"],
-                    "pre_state": step["pre_features"],
-                    "post_state": step["post_features"],
-                    "outcome": {"label": step["outcome_label"], "score": step["external_score"]},
-                    "is_intervention": True,
-                }
-                self.store.log_episode(row)
-                self._episodes_cache.append({
-                    "episode_id": episode_id,
-                    "env_id": env.env_id,
-                    "action_schema": step["action_schema"],
-                    "pre_features": step["pre_features"],
-                    "outcome_label": step["outcome_label"],
-                    "is_intervention": True,
-                })
+            if self.planner_mode == "unified":
+                self.world_model.observe_episode(trajectory, solved=solved, oracle=oracle, episode_id=episode_id)
+                for step in trajectory:
+                    row = {
+                        "session_id": self.session_id,
+                        "tick": self.tick,
+                        "env_id": env.env_id,
+                        "variation": variation,
+                        "action": step["action"],
+                        "action_schema": step["action_schema"],
+                        "pre_state": step["pre_features"],
+                        "post_state": step["post_features"],
+                        "outcome": {"label": step["outcome_label"], "score": step["external_score"]},
+                        "is_intervention": True,
+                    }
+                    self.store.log_episode(row)
+                    self._episodes_cache.append({
+                        "episode_id": episode_id,
+                        "env_id": env.env_id,
+                        "action_schema": step["action_schema"],
+                        "pre_features": step["pre_features"],
+                        "outcome_label": step["outcome_label"],
+                        "is_intervention": True,
+                    })
+            else:
+                for step in trajectory:
+                    self.hypotheses.observe_transition(
+                        step["pre_obs"],
+                        step["action"],
+                        step["outcome_label"],
+                        episode_id=episode_id,
+                        is_intervention=True,
+                        tick=self.tick,
+                    )
+                    row = {
+                        "session_id": self.session_id,
+                        "tick": self.tick,
+                        "env_id": env.env_id,
+                        "variation": variation,
+                        "action": step["action"],
+                        "action_schema": step["action_schema"],
+                        "pre_state": step["pre_features"],
+                        "post_state": step["post_features"],
+                        "outcome": {"label": step["outcome_label"], "score": step["external_score"]},
+                        "is_intervention": True,
+                    }
+                    self.store.log_episode(row)
+                    self._episodes_cache.append({
+                        "episode_id": episode_id,
+                        "env_id": env.env_id,
+                        "action_schema": step["action_schema"],
+                        "pre_features": step["pre_features"],
+                        "outcome_label": step["outcome_label"],
+                        "is_intervention": True,
+                    })
 
             self._trajectory_buffer = getattr(self, "_trajectory_buffer", [])
             self._trajectory_buffer.append({
@@ -512,22 +562,27 @@ class CognitiveOrganism:
 
     def consolidate(self):
         """Run MDL abstraction, causal discovery, skill induction, and persist."""
-        abstraction_reports = {}
-        if self.use_mdl and self._episodes_cache:
-            schemas = sorted({row["action_schema"] for row in self._episodes_cache})
-            retained_union = set()
-            for schema in schemas:
-                report = self.abstractor.fit(self._episodes_cache, schema)
-                abstraction_reports[schema] = report
-                retained_union.update(report["selected_features"])
-            if retained_union:
-                self.hypotheses.set_feature_mask(retained_union)
+        if self.planner_mode == "unified":
+            wm_res = self.world_model.consolidate()
+            abstraction_reports = wm_res["abstractions"]
+            causal_edges = wm_res["causal_edges"]
         else:
-            self.hypotheses.set_feature_mask(None)
-            self.kernel_model.fit(self._episodes_cache)
+            abstraction_reports = {}
+            if self.use_mdl and self._episodes_cache:
+                schemas = sorted({row["action_schema"] for row in self._episodes_cache})
+                retained_union = set()
+                for schema in schemas:
+                    report = self.abstractor.fit(self._episodes_cache, schema)
+                    abstraction_reports[schema] = report
+                    retained_union.update(report["selected_features"])
+                if retained_union:
+                    self.hypotheses.set_feature_mask(retained_union)
+            else:
+                self.hypotheses.set_feature_mask(None)
+                self.kernel_model.fit(self._episodes_cache)
 
-        causal_specs = self._discover_causal_specs()
-        causal_edges = self.causal.build_graph(self._episodes_cache, causal_specs)
+            causal_specs = self._discover_causal_specs()
+            causal_edges = self.causal.build_graph(self._episodes_cache, causal_specs)
 
         trajs = getattr(self, "_trajectory_buffer", [])
         if trajs:
@@ -602,9 +657,14 @@ class CognitiveOrganism:
     def _outcome_label(verb, step_res, prev_obs=None):
         if step_res.info.get("destroyed"):
             return "destroyed"
+        if step_res.info.get("solved"):
+            return "solved"
         if verb == "submit":
-            return "solved" if step_res.info.get("solved") else "wrong_submission"
-        if step_res.terminated and step_res.external_score < 0:
+            return "wrong_submission"
+        if step_res.terminated and not step_res.info.get("solved") and step_res.external_score < 0:
+            txt = step_res.observation.text.lower()
+            if "goal" not in (prev_obs.entities if prev_obs else {}) and ("fail" in txt or "wrong" in txt):
+                return "wrong_submission"
             return "terminal_failure"
         if verb == "purify":
             return "purified_ok"

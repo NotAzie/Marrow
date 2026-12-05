@@ -49,6 +49,7 @@ marrow/
 │   ├── causal_lab.py     CausalLabEnv with confounders, regime shifts, and irreversible hazards
 │   ├── scienceworld_env.py  factored ScienceWorld ConsequentialEnv wrapper
 │   ├── code_arena.py     CodeArenaEnv with isolated workspace and hidden locked test suites
+│   ├── catalyst_lab.py   CatalystLabEnv unseen synthesis lab with zero verb/attr overlap
 │   └── social_arena.py   SocialArenaEnv multi-informant testimony and deception arena
 ├── epistemic/
 │   ├── __init__.py
@@ -57,9 +58,11 @@ marrow/
 │   ├── causal.py         interventional ATE causal identification & Z3 safety verification
 │   ├── counterfactual.py Pearl abduction-action-prediction structural counterfactuals
 │   ├── text_grounding.py relational English command parsing & goal-role lifting
-│   ├── beliefs_v2.py     hierarchical Bayesian belief & adaptive source-trust engine
+│   ├── beliefs_v2.py     hierarchical Bayesian belief, Phi-collusion & exact BOCPD trust engine
 │   ├── planner.py        EPCP planner with shrinkage-gated EIG & Thompson comparator
-│   ├── organism.py       persistent EPCP CognitiveOrganism orchestrator
+│   ├── unified_world.py  UnifiedWorldModel operator-delta, Markov-blanket MI & CMH+Z3 model
+│   ├── unified_planner.py UnifiedActiveInferencePlanner 2-step belief-space EFE planner
+│   ├── organism.py       persistent unified/EPCP CognitiveOrganism orchestrator
 │   └── self_improve.py   transactional SelfImprovementEngine gated on locked external suites
 ├── cognition/
 │   ├── __init__.py

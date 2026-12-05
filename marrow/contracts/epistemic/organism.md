@@ -9,6 +9,6 @@
 
 **Outputs:** Episode result summary (`external_score`, `solved`, `destroyed`, `steps`, `actions`, `preq_brier`, `abstained`) and consolidated diagnostics.
 
-**Failure modes:** Invalid `planner_mode`, negative hyperparameters, or stepping unclosed/invalid environments raise `ValueError`.
+**Failure modes:** Invalid `planner_mode` (must be `"epcp"`, `"thompson"`, or `"unified"`), negative hyperparameters, or stepping unclosed/invalid environments raise `ValueError`.
 
 **Invariant:** Learning (`learn=False`) never mutates `CognitiveStore`, hypotheses, skills, or source reliability during held-out evaluation; every persisted state survives process restart via SQLite WAL.

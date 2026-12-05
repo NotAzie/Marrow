@@ -32,7 +32,7 @@ def _cochran_mantel_haenszel(int_strata):
         informative += 1
         num += a - (n1 * m1) / total
         var_sum += (n1 * n0 * m1 * m0) / ((total ** 2) * (total - 1))
-    if informative < 1 or var_sum <= 1e-12:
+    if informative < 2 or var_sum <= 1e-12:
         return None
     stat = (max(0.0, abs(num) - 0.5) ** 2) / var_sum
     return float(chi2.sf(stat, df=1))
@@ -133,7 +133,18 @@ class CausalModel:
         if cmh_p is not None:
             p_value = cmh_p
         else:
-            _, p_value = fisher_exact([[t_pos, t_neg], [c_pos, c_neg]])
+            # If only one informative stratum exists (e.g. hazard fires strictly in unpurified stratum), run Fisher on it.
+            informative_tables = [
+                b for b in int_strata.values()
+                if b["treated"] and b["control"] and (sum(b["treated"]) + sum(b["control"]) > 0)
+            ]
+            if len(informative_tables) == 1:
+                b = informative_tables[0]
+                tp, tn = sum(b["treated"]), len(b["treated"]) - sum(b["treated"])
+                cp, cn = sum(b["control"]), len(b["control"]) - sum(b["control"])
+                _, p_value = fisher_exact([[tp, tn], [cp, cn]])
+            else:
+                _, p_value = fisher_exact([[t_pos, t_neg], [c_pos, c_neg]])
 
         identified = p_value <= self.alpha and abs(ate) > 0.05
         status = "causal_identified" if identified else "associational_only"

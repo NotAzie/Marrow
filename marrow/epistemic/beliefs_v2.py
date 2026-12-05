@@ -318,3 +318,131 @@ class AdaptiveTrustEngine(BayesianBeliefEngine):
             if "|" in key and len(vals) == 4:
                 s1, s2 = key.split("|", 1)
                 self._pair_joint[(s1, s2)] = [float(x) for x in vals]
+
+
+class BOCPDTrustEngine(AdaptiveTrustEngine):
+    """Exact Adams-MacKay Beta-Bernoulli run-length BOCPD + Phi collusion de-weighting."""
+
+    def __init__(
+        self,
+        prior_prob=0.5,
+        trust_alpha=1.0,
+        trust_beta=1.0,
+        hazard=0.06,
+        max_run_length=48,
+    ):
+        super().__init__(prior_prob=prior_prob, trust_alpha=trust_alpha, trust_beta=trust_beta)
+        if not (0.0 < hazard < 1.0) or max_run_length < 4:
+            raise ValueError("invalid BOCPDTrustEngine hyperparameters")
+        self.hazard = float(hazard)
+        self.max_run_length = int(max_run_length)
+        # Per source: list of (prob_mass, alpha, beta) representing run-length posterior.
+        self._runs = {}
+
+    def _ensure_runs(self, source_id):
+        self._ensure_source(source_id)
+        if source_id not in self._runs:
+            self._runs[source_id] = [(1.0, self.trust_alpha, self.trust_beta)]
+        return self._runs[source_id]
+
+    def source_reliability(self, source_id):
+        """Return exact mixture expectation E_r[theta | x_{1:t}] clipped to [0.02, 0.98]."""
+        runs = self._ensure_runs(source_id)
+        mean = sum(w * (a / (a + b)) for w, a, b in runs)
+        return min(0.98, max(0.02, mean))
+
+    def verify_against_reality(self, prop_id, true_bool):
+        """Score prequentially, update BOCPD run-length posterior, and update pair Phi matrix."""
+        if not isinstance(prop_id, str) or not prop_id.strip():
+            raise ValueError("prop_id must be non-empty")
+        if not isinstance(true_bool, bool):
+            raise ValueError("true_bool must be bool")
+
+        pred = self.posterior(prop_id)
+        if prop_id not in self._verified:
+            self._preq_predictions.append((pred, true_bool))
+            self._verified[prop_id] = true_bool
+            claims = self._claims.get(prop_id, {})
+
+            sids = sorted(claims.keys())
+            for i in range(len(sids)):
+                for j in range(i + 1, len(sids)):
+                    s1, s2 = sids[i], sids[j]
+                    e1 = claims[s1] != true_bool
+                    e2 = claims[s2] != true_bool
+                    row = self._pair_joint[(s1, s2)]
+                    if e1 and e2:
+                        row[0] += 1.0
+                    elif e1 and not e2:
+                        row[1] += 1.0
+                    elif not e1 and e2:
+                        row[2] += 1.0
+                    row[3] += 1.0
+
+            for source_id, claimed in claims.items():
+                src = self._ensure_source(source_id)
+                runs = self._ensure_runs(source_id)
+                match = claimed == true_bool
+
+                prior_theta = self.trust_alpha / (self.trust_alpha + self.trust_beta)
+                prior_p_obs = prior_theta if match else (1.0 - prior_theta)
+                next_runs = []
+                total_w = 0.0
+                for w, a, b in runs:
+                    total_w += w
+                    theta_r = a / (a + b)
+                    p_obs = theta_r if match else (1.0 - theta_r)
+                    na = a + (1.0 if match else 0.0)
+                    nb = b + (0.0 if match else 1.0)
+                    next_runs.append((w * p_obs * (1.0 - self.hazard), na, nb))
+
+                # Exact Adams-MacKay change-point message uses the fresh prior likelihood, not old run likelihood.
+                cp_mass = total_w * self.hazard * prior_p_obs
+
+                # New run-length 0 hypothesis seeded at conjugate Beta prior updated by current obs.
+                r0_a = self.trust_alpha + (1.0 if match else 0.0)
+                r0_b = self.trust_beta + (0.0 if match else 1.0)
+                combined = [(cp_mass, r0_a, r0_b)] + next_runs
+
+                # Cap run-length support cleanly by merging tail mass into oldest slot.
+                if len(combined) > self.max_run_length:
+                    head = combined[: self.max_run_length - 1]
+                    tail = combined[self.max_run_length - 1 :]
+                    tw = sum(x[0] for x in tail)
+                    if tw > 0.0:
+                        ta = sum(x[0] * x[1] for x in tail) / tw
+                        tb = sum(x[0] * x[2] for x in tail) / tw
+                        head.append((tw, ta, tb))
+                    combined = head
+
+                norm = sum(x[0] for x in combined) or 1.0
+                normalized = [(w / norm, a, b) for w, a, b in combined if w / norm > 1e-6]
+                if not normalized:
+                    normalized = [(1.0, r0_a, r0_b)]
+                self._runs[source_id] = normalized
+
+                # Sync aggregate expected alpha/beta snapshot on self._sources for compatibility.
+                src["alpha"] = sum(w * a for w, a, _ in normalized)
+                src["beta"] = sum(w * b for w, _, b in normalized)
+                if match:
+                    src["claims_verified"] += 1
+                else:
+                    src["claims_falsified"] += 1
+
+        return {
+            "prop_id": prop_id,
+            "predicted_prob": pred,
+            "actual": true_bool,
+            "brier": (pred - float(true_bool)) ** 2,
+        }
+
+    def export_state(self):
+        base = super().export_state()
+        base["runs"] = {sid: [list(entry) for entry in rlist] for sid, rlist in self._runs.items()}
+        return base
+
+    def load_state(self, state):
+        super().load_state(state)
+        self._runs = {}
+        for sid, rlist in state.get("runs", {}).items():
+            self._runs[sid] = [(float(w), float(a), float(b)) for w, a, b in rlist]
