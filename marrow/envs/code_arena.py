@@ -355,7 +355,7 @@ class CodeArenaEnv(ConsequentialEnv):
             "PYTHONDONTWRITEBYTECODE": "1",
         }
         proc = subprocess.run(
-            [sys.executable, "-E", "-s", str(script_path)],
+            [sys.executable, "-B", "-E", "-s", str(script_path)],
             cwd=str(script_path.parent),
             env=clean_env,
             preexec_fn=cls._limit_child,

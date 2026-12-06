@@ -689,6 +689,31 @@ class TestUnifiedCognitionAndCatalystLab(unittest.TestCase):
                 self.assertEqual(set(runs_after), set(runs_before))
             senv.close()
 
+    def test_code_arena_does_not_reuse_stale_pyc_bytecode_after_smoke_then_patch(self):
+        with CodeArenaEnv() as env:
+            env.reset(seed=20261204, options={"variation": 0, "regime": "test"})
+            r1 = env.step_result("run_smoke")
+            self.assertEqual(r1.observation.entities["workspace"]["smoke_status"], "fail")
+            env.step_result("apply_patch fix_bounds_swap")
+            r2 = env.step_result("run_smoke")
+            self.assertEqual(r2.observation.entities["workspace"]["smoke_status"], "pass")
+            self.assertFalse((env._workdir / "__pycache__").exists())
+
+    def test_unified_world_model_prefers_causal_ancestor_over_collocated_collider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "ancestor_20261205.db"
+            with CognitiveOrganism(db_path=db_path, seed=20261205, planner_mode="unified") as org, CausalLabEnv() as env:
+                for v in range(20):
+                    org.run_episode(env, variation=v, regime="train", learn=True)
+                org.consolidate()
+                self.assertEqual(
+                    org.world_model._best_sensor_ctx.get(("probe_conductivity", "target.last_probe")),
+                    "target.purified",
+                )
+                test_rows = [org.run_episode(env, variation=v, regime="test", learn=False) for v in range(10)]
+                solved = sum(1 for r in test_rows if r["solved"]) / len(test_rows)
+                self.assertGreaterEqual(solved, 0.90)
+
 
 if __name__ == "__main__":
     unittest.main()

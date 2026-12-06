@@ -176,7 +176,7 @@ class UnifiedActiveInferencePlanner:
                     and risk < self.risk_penalty * 0.5
                     and not ((sa_seen or action in visited_actions) and eig_raw < 0.05)
                 ):
-                    branches = world_model.simulate_outcomes(target_feats, action)
+                    branches = world_model.simulate_outcomes(target_feats, action, raw_entities=raw_entities)
                     sim_entity_key = target if (target and isinstance(raw_entities, dict) and target in raw_entities) else "workspace"
                     best_future = 0.0
                     for nxt_verb in candidate_verbs:
@@ -191,28 +191,41 @@ class UnifiedActiveInferencePlanner:
                                 continue
                             b_val = 0.0
                             nxt_eig = world_model.sensor_eig(belief_p, nxt_verb, sim_feats)
-                            if nxt_eig > eig_raw + 0.05:
+                            resets_passing = belief_p >= 0.48 and world_model.invalidates_sensor(target_feats, verb, sim_feats)
+                            if nxt_eig > eig_raw + 0.05 and not resets_passing:
                                 b_val = max(b_val, 0.90 * self.epistemic_weight * max(0.0, nxt_eig - eig_raw))
                             sim_obs = {"entities": {**(raw_entities or {}), sim_entity_key: {k.split(".", 1)[-1]: v for k, v in sim_feats.items()}}}
                             for cand_dec in legal_actions:
                                 cv, _ = extract_action_schema(cand_dec)
-                                if cv == nxt_verb and world_model.decision_expected_utility(sim_obs, cand_dec, belief_p) is not None:
-                                    sim_pred = hypothesis_engine.predict(sim_obs, cand_dec)
-                                    if sim_pred.get("n_eff", 0.0) >= 1.0:
-                                        p_sol = sim_pred.get("probs", {}).get("solved", 0.0)
-                                        if p_sol > 0.5:
-                                            b_val = max(b_val, 35.0 * p_sol)
+                                if cv == nxt_verb:
+                                    dec_sim = world_model.decision_expected_utility(sim_obs, cand_dec, 0.5, goal_target)
+                                    if dec_sim is not None:
+                                        if dec_sim > 50.0:
+                                            b_val = max(b_val, 35.0)
+                                        elif dec_sim >= -10.0:
+                                            sim_pred = hypothesis_engine.predict(sim_obs, cand_dec)
+                                            if sim_pred.get("n_eff", 0.0) >= 1.0:
+                                                p_sol = sim_pred.get("probs", {}).get("solved", 0.0)
+                                                if p_sol > 0.5:
+                                                    b_val = max(b_val, 35.0 * p_sol)
                             exp_val += prob_b * b_val
                         best_future = max(best_future, exp_val)
                     pragmatic += best_future
             else:
-                # If terminal decision in unseen state (e.g. CodeArena after new state delta), explore vs idle edits!
-                if is_learning and pred.get("status") == "unknown" and n_eff < 1.0 and world_model is not None and not roles.get("arg"):
-                    if len(visited_actions) >= 1 and not sa_seen:
-                        eig_raw = max(eig_raw, 0.85)
-                # Once an argument-less decision already sees high confidence in this state, prioritize it over random edits.
-                elif not roles.get("arg") and dec_eu > 50.0:
-                    pragmatic = max(pragmatic, 110.0)
+                # If terminal decision in unseen state, defer only while an unmeasured diagnostic exists; commit once diagnostics pass.
+                if world_model is not None and not roles.get("arg"):
+                    max_diag_eig = max(
+                        (world_model.sensor_eig(belief_p, cv, target_feats) for cv in candidate_verbs if cv != verb),
+                        default=0.0,
+                    )
+                    if dec_eu > 50.0:
+                        pragmatic = max(pragmatic, 110.0)
+                    elif is_learning and abs(dec_eu) < 1e-6 and len(visited_actions) >= 1 and not sa_seen:
+                        if max_diag_eig < 0.45:
+                            pragmatic = max(pragmatic, 20.0)
+                            eig_raw = max(eig_raw, 0.62)
+                    elif not is_learning and dec_eu >= 0.0 and belief_p >= 0.48 and len(visited_actions) >= 1 and max_diag_eig < 0.45:
+                        pragmatic = max(pragmatic, 25.0)
 
             if any(s["steps"][0]["verb"] == verb for s in matched_skills if s.get("steps")):
                 pragmatic += 15.0

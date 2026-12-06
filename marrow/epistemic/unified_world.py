@@ -5,7 +5,7 @@ from collections import defaultdict
 
 from marrow.epistemic.abstraction import MDLAbstractor
 from marrow.epistemic.causal import CausalModel
-from marrow.epistemic.hypotheses import HypothesisEngine, extract_action_schema
+from marrow.epistemic.hypotheses import HypothesisEngine, extract_action_schema, extract_factored_features
 
 
 def _binary_entropy(p):
@@ -146,8 +146,7 @@ class UnifiedWorldModel:
                 by_sensor[(verb, feat_k)].add(ctx[0])
         for (verb, feat_k), ctx_keys in by_sensor.items():
             base_mi, _ = self._mutual_info_for_key(verb, feat_k, None, return_count=True)
-            best_key = None
-            best_score = (0.08, 0.0)
+            candidates = []
             for ck in sorted(ctx_keys):
                 vals = {
                     ctx[1]
@@ -158,23 +157,43 @@ class UnifiedWorldModel:
                     continue
                 best_stratum_mi = 0.0
                 best_stratum_cnt = 0.0
+                best_cv = None
                 valid_strata = 0
-                for cv in vals:
+                for cv in sorted(vals):
                     mi_c, cnt_c = self._mutual_info_for_key(verb, feat_k, (ck, cv), return_count=True)
                     if cnt_c >= 4.0:
                         valid_strata += 1
                     if cnt_c >= 5.0 and mi_c > best_stratum_mi:
                         best_stratum_mi = mi_c
                         best_stratum_cnt = cnt_c
-                if valid_strata < 2:
+                        best_cv = cv
+                if valid_strata < 2 or best_cv is None:
                     continue
                 gain = best_stratum_mi - base_mi
-                if gain > best_score[0] or (abs(gain - best_score[0]) < 0.02 and best_stratum_cnt > best_score[1]):
-                    if gain > 0.05:
-                        best_score = (gain, best_stratum_cnt)
-                        best_key = ck
-            if best_key is not None:
-                self._best_sensor_ctx[(verb, feat_k)] = best_key
+                if gain > 0.08:
+                    candidates.append((ck, best_cv, best_stratum_mi, gain, best_stratum_cnt))
+            if not candidates:
+                continue
+            candidates.sort(key=lambda c: (-round(c[3], 6), -c[4], c[0]))
+            best = candidates[0]
+            # Prefer causal upstream ancestor when a downstream collider subsumes it statistically.
+            for alt in candidates[1:]:
+                if alt[2] < 0.45 or (best[2] - alt[2]) > 0.12:
+                    continue
+                n_best = sum(1 for r in self._episodes if r["pre_features"].get(best[0]) == best[1])
+                n_alt = sum(1 for r in self._episodes if r["pre_features"].get(alt[0]) == alt[1])
+                n_both = sum(
+                    1
+                    for r in self._episodes
+                    if r["pre_features"].get(best[0]) == best[1] and r["pre_features"].get(alt[0]) == alt[1]
+                )
+                if n_best >= 5 and n_alt > 0:
+                    p_alt_given_best = n_both / n_best
+                    p_best_given_alt = n_both / n_alt
+                    if p_alt_given_best >= 0.85 and p_best_given_alt <= p_alt_given_best - 0.10:
+                        best = alt
+                        break
+            self._best_sensor_ctx[(verb, feat_k)] = best[0]
 
     def consolidate(self):
         """Run MDL Markov-blanket abstraction, sensor selection, and causal hazard discovery."""
@@ -329,20 +348,21 @@ class UnifiedWorldModel:
             eig = max(0.0, h_prior - exp_post)
             best_eig = max(best_eig, eig)
         if best_eig < 0.05 and not self._decision_has_latent_arg:
-            # Diagnostic operator on a mutable attribute reset by another operator serves as a calibration sensor.
-            for attr_k, val_counts in self._op_deltas.get(verb, {}).items():
+            # Diagnostic operator (writes >=2 outcomes or exclusively outputs to a shared diagnostic attr) calibrates on unmeasured sentinels.
+            verb_deltas = self._op_deltas.get(verb, {})
+            for attr_k, val_counts in verb_deltas.items():
                 if allowed is not None and attr_k not in allowed:
                     continue
-                multi_source = len(val_counts) >= 2 or any(
+                is_pure_diag = len(verb_deltas) == 1 and any(
                     str(ov) not in val_counts
                     for v2, dm in self._op_deltas.items()
                     if v2 != verb
                     for ov in dm.get(attr_k, ())
                 )
-                if multi_source:
+                if len(val_counts) >= 2 or is_pure_diag:
                     cur_v = str(state_feats.get(attr_k, ""))
                     if cur_v and cur_v not in val_counts:
-                        best_eig = max(best_eig, 0.28)
+                        best_eig = max(best_eig, 0.48)
         return best_eig
 
     def invalidates_sensor(self, pre_feats, verb, post_feats):
@@ -377,11 +397,15 @@ class UnifiedWorldModel:
                 continue
             tot0 = sum(max(0.0, r[0] - 0.5) for r in table.values())
             tot1 = sum(max(0.0, r[1] - 0.5) for r in table.values())
+            min_neg = 2.0 if self._decision_has_latent_arg else 1.0
             min_pos = 2.0 if self._decision_has_latent_arg else 1.0
-            if not self._decision_has_latent_arg and str(post_val) not in table and tot0 >= 2.0:
-                total_llr += 1.2
+            if not self._decision_has_latent_arg and tot0 >= 1.0 and tot1 == 0.0:
+                if str(post_val) not in table:
+                    total_llr += 1.4
+                elif (table[str(post_val)][0] - 0.5) >= 1.0:
+                    total_llr -= 1.4
                 continue
-            if len(table) < 2 or tot0 < 2.0 or tot1 < min_pos:
+            if len(table) < 2 or tot0 < min_neg or tot1 < min_pos:
                 continue
             row = table.get(str(post_val))
             if row is None:
@@ -407,7 +431,42 @@ class UnifiedWorldModel:
                 return 200.0 * p_correct - 100.0
             return 0.0
 
-        # Argument-less terminal decision (e.g. CodeArena submit): prefer calibrated sensor belief over stale patch/task priors, or use strong hypothesis match.
+        # Argument-less terminal decision: check exact parameter-config memory first, then calibrated sensor belief.
+        cur_feats = extract_factored_features(observation, target_entity=goal_target)
+        written_by_ops = {k for dm in self._op_deltas.values() for k in dm}
+        param_attrs = {
+            k
+            for (v, t), dmap in self._op_deltas_specific.items()
+            if t
+            for k, vc in dmap.items()
+            if t in vc
+        }
+        static_attrs = {k for k in cur_feats if k not in written_by_ops}
+        match_keys = sorted(param_attrs | static_attrs)
+        dec_rows = [r for r in self._episodes if r.get("action_schema") == verb]
+        if match_keys and dec_rows:
+            exact = [
+                r for r in dec_rows
+                if all(str(r.get("pre_features", {}).get(k)) == str(cur_feats.get(k)) for k in match_keys)
+            ]
+            if exact:
+                s_cnt = sum(1 for r in exact if r.get("outcome_label") == "solved")
+                w_cnt = sum(1 for r in exact if r.get("outcome_label") == "wrong_submission")
+                if w_cnt > 0 and s_cnt == 0:
+                    return -90.0
+                if s_cnt > 0 and w_cnt == 0:
+                    return 95.0
+        if param_attrs and dec_rows:
+            exact_param = [
+                r for r in dec_rows
+                if all(str(r.get("pre_features", {}).get(k)) == str(cur_feats.get(k)) for k in param_attrs)
+            ]
+            if len(exact_param) >= 2:
+                s_p = sum(1 for r in exact_param if r.get("outcome_label") == "solved")
+                w_p = sum(1 for r in exact_param if r.get("outcome_label") == "wrong_submission")
+                if w_p >= 2 and s_p == 0:
+                    return -90.0
+
         if abs(belief_p - 0.5) >= 0.15:
             return 200.0 * belief_p - 100.0
         pred = self.hypotheses.predict(observation, action)
@@ -446,14 +505,26 @@ class UnifiedWorldModel:
         hits = sum(1 for r in rows if r.get("outcome_label") in haz_outcomes)
         return hits / len(rows)
 
-    def simulate_outcomes(self, features, action_or_verb):
+    def simulate_outcomes(self, features, action_or_verb, raw_entities=None):
         """Return list of `(prob, post_features)` branches for stochastic transitions."""
         if " " in action_or_verb:
             verb, roles = extract_action_schema(action_or_verb)
             target = roles.get("target") or ""
         else:
             verb, target = action_or_verb, ""
-        deltas = self._op_deltas_specific.get((verb, target)) or self._op_deltas.get(verb, {})
+        spec = self._op_deltas_specific.get((verb, target))
+        if spec:
+            deltas = spec
+        else:
+            gen = self._op_deltas.get(verb, {})
+            if target and (raw_entities is None or target not in raw_entities):
+                known_targets = {t for (v, t) in self._op_deltas_specific if v == verb and t}
+                deltas = {
+                    ak: ({target: 1.0} if any(val in known_targets for val in vc) else vc)
+                    for ak, vc in gen.items()
+                }
+            else:
+                deltas = gen
         if not deltas:
             return []
         # Expand distinct outcome values of the highest-variance changed attribute.
