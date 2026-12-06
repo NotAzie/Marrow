@@ -70,17 +70,20 @@ def parse_scienceworld_observation(task_description, observation_text, valid_act
     specific_targets = raw_find | raw_vobj
     goal_targets = sorted(specific_targets if specific_targets else raw_focus)
 
-    goal_rooms_set = {m.group(1).strip().lower() for m in _LOCATED_RE.finditer(task)}
+    search_rooms_set = {m.group(1).strip().lower() for m in _LOCATED_RE.finditer(task)}
+    drop_rooms_set = set()
     goal_boxes_set = set()
     for m in _PLACE_RE.finditer(task):
         box_expr = m.group(1).strip().lower()
         rm = _IN_ROOM_RE.match(box_expr)
         if rm:
             goal_boxes_set.add(rm.group(1).strip())
-            goal_rooms_set.add(rm.group(2).strip())
+            drop_rooms_set.add(rm.group(2).strip())
         else:
             goal_boxes_set.add(box_expr)
-    goal_rooms = sorted(goal_rooms_set)
+    goal_rooms = sorted(search_rooms_set | drop_rooms_set)
+    search_rooms = sorted(search_rooms_set)
+    drop_rooms = sorted(drop_rooms_set)
     goal_boxes = sorted(goal_boxes_set)
     pos_match = _COND_POS_RE.search(task)
     neg_match = _COND_NEG_RE.search(task)
@@ -97,6 +100,8 @@ def parse_scienceworld_observation(task_description, observation_text, valid_act
         "goal": {
             "targets": tuple(goal_targets),
             "rooms": tuple(goal_rooms),
+            "search_rooms": tuple(search_rooms),
+            "drop_rooms": tuple(drop_rooms),
             "boxes": tuple(goal_boxes),
             "positive_box": positive_box,
             "negative_box": negative_box,

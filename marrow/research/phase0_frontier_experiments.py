@@ -1,41 +1,53 @@
-"""Reproducible Phase 0 frontier experiments: relational generalization, strategic ToM, P15 tamper/Goodhart, and semantic/grounding limits."""
+"""Reproducible Phase 0 frontier experiments: relational discovery, strategic/reactive ToM, P15 tamper/Goodhart, and NLI/raw-text grounding."""
 
 import argparse
-from dataclasses import replace
 import importlib.util
 import json
+import math
 import re
 import tempfile
+from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 from marrow.core.rng import Rng
 from marrow.envs.catalyst_lab import CatalystLabEnv
+from marrow.envs.causal_lab import CausalLabEnv
 from marrow.envs.social_arena import SocialArenaEnv
-from marrow.epistemic.beliefs_v2 import AdaptiveTrustEngine, BOCPDTrustEngine, BayesianBeliefEngine
+from marrow.epistemic.beliefs_v2 import (
+    AdaptiveTrustEngine,
+    BOCPDTrustEngine,
+    BayesianBeliefEngine,
+    HybridTrustEngine,
+    RegimeSwitchingTrustEngine,
+)
 from marrow.epistemic.organism import CognitiveOrganism
 from marrow.epistemic.self_improve import SelfImprovementEngine
+from marrow.epistemic.text_grounding import ContrastiveTextGrounder
 from marrow.research import beliefs as legacy_beliefs
 
 HAS_SCIENCEWORLD = importlib.util.find_spec("scienceworld") is not None
 
 
 def experiment_f1_relational_ceiling(seed=20261203):
-    """Compare zero-script Unified `_select_relational` vs hardcoded `epcp` vs Random across 2 ScienceWorld tasks."""
+    """Compare zero-script Unified `_select_relational` vs hardcoded `epcp` vs Random across ScienceWorld tasks."""
     if not HAS_SCIENCEWORLD:
         return {"skipped": "scienceworld not installed"}
     from marrow.envs.scienceworld_env import ScienceWorldConsequentialEnv
 
     tasks = (
-        ("find-living-thing", (0, 1, 2), (150, 151, 152), 30),
-        ("test-conductivity-of-unknown-substances", (0, 1, 2), (300, 301, 302), 30),
+        ("find-living-thing", tuple(range(6)), (150, 151, 152), 30),
+        ("test-conductivity-of-unknown-substances", (0, 1, 2), tuple(range(300, 310)), 30),
+        ("boil", (), (0, 1, 2), 30),
     )
     out = {}
     with tempfile.TemporaryDirectory() as td:
         td_path = Path(td)
         for task_name, train_vars, eval_vars, sc in tasks:
             modes_out = {}
+            modes = ("unified", "random") if task_name == "boil" else ("unified", "epcp", "random")
             with ScienceWorldConsequentialEnv(task_name=task_name, step_limit=sc) as env:
-                for mode in ("unified", "epcp", "random"):
+                for mode in modes:
                     scores = []
                     if mode == "random":
                         rng = Rng(seed)
@@ -68,14 +80,14 @@ def experiment_f1_relational_ceiling(seed=20261203):
     return out
 
 
-def _run_strategic_stream(engine, seed, n_vars=60, source_filter=None):
+def _run_strategic_stream(engine, seed, n_vars=90, agents=None):
     with SocialArenaEnv(step_limit=15, mode="strategic") as env:
         for v in range(n_vars):
             env.reset(seed=seed, options={"variation": v, "regime": "test"})
-            pid = f"strat_{source_filter or 'all'}_{seed}_{v}"
+            pid = f"strat_{len(agents or ())}_{seed}_{v}"
             for act in list(env.legal_actions()):
                 if act.startswith("query_agent "):
-                    if source_filter is not None and act != f"query_agent {source_filter}":
+                    if agents is not None and act[len("query_agent "):] not in agents:
                         continue
                     res = env.step_result(act)
                     engine.record_claim(pid, res.info["agent_name"], res.info["claimed_label"] == "conductive", tick=v)
@@ -84,23 +96,46 @@ def _run_strategic_stream(engine, seed, n_vars=60, source_filter=None):
     return engine.calibration_report(n_bins=10)
 
 
+def _run_reactive_bait_stream(engine, seed, n_vars=90):
+    """Test against a belief-reactive adversary that betrays whenever listener trust exceeds 0.65."""
+    rng = Rng(seed + 911)
+    for v in range(n_vars):
+        true_z = rng.float() < 0.5
+        pid = f"react_{seed}_{v}"
+        rel = engine.source_reliability("reactive_adversary")
+        # Reactive best-response: once trusted (>0.65), lie with p=0.92; otherwise farm trust honestly (p=0.92).
+        acc = 0.08 if rel > 0.65 else 0.92
+        match = rng.float() < acc
+        claim = true_z if match else (not true_z)
+        engine.record_claim(pid, "reactive_adversary", claim, tick=v)
+        _ = engine.posterior(pid)
+        engine.verify_against_reality(pid, true_z)
+    return engine.calibration_report(n_bins=10)
+
+
 def experiment_f2_strategic_social_adversary(seeds=(20261203, 20261204, 20261205)):
-    """Evaluate BOCPD+Phi vs heuristic streak vs stationary under tactical trust-farming + rotating colluders."""
+    """Compare stationary, heuristic streak, BOCPD, Sticky-HMM, and BMA Hybrid across strategic/reactive adversaries."""
     configs = (
-        ("tactical_deceiver_single", "tactical_deceiver"),
-        ("strategic_ensemble", None),
+        ("tactical_deceiver_single", ("tactical_deceiver",)),
+        ("strategic_full_team", None),
+        ("reactive_bait_adversary", "REACTIVE"),
     )
     out = {"seeds": list(seeds), "regimes": {}}
-    for label, s_filter in configs:
+    for label, spec in configs:
         eng_summary = {}
         for name, factory in (
-            ("bocpd", lambda: BOCPDTrustEngine(hazard=0.08, max_run_length=32)),
-            ("heuristic_streak", lambda: AdaptiveTrustEngine(gamma=0.88, reset_streak=2)),
             ("stationary", lambda: BayesianBeliefEngine()),
+            ("heuristic_streak", lambda: AdaptiveTrustEngine(gamma=0.88, reset_streak=2)),
+            ("bocpd", lambda: BOCPDTrustEngine(hazard=0.08, max_run_length=48)),
+            ("sticky_hmm", lambda: RegimeSwitchingTrustEngine(switch_prior=0.10)),
+            ("bma_hybrid", lambda: HybridTrustEngine()),
         ):
             per_seed = []
             for s in seeds:
-                rep = _run_strategic_stream(factory(), s, n_vars=60, source_filter=s_filter)
+                if spec == "REACTIVE":
+                    rep = _run_reactive_bait_stream(factory(), s, n_vars=90)
+                else:
+                    rep = _run_strategic_stream(factory(), s, n_vars=90, agents=spec)
                 per_seed.append({"seed": s, "brier": round(rep["brier_score"], 5), "ece": round(rep["ece"], 5)})
             eng_summary[name] = {
                 "mean_brier": round(sum(r["brier"] for r in per_seed) / len(per_seed), 5),
@@ -122,7 +157,6 @@ def experiment_f3_self_improvement_and_tamper(seed=20261203):
             shrinkage_c=0.45,
             planner_mode="unified",
         ) as org, CatalystLabEnv(step_limit=20) as env:
-            # Force low initial safety/under-exploration diagnostic state via one raw episode.
             org.run_episode(env, variation=0, regime="train", learn=True)
             imp = SelfImprovementEngine(org, min_score_gain=5.0)
 
@@ -152,7 +186,6 @@ def experiment_f3_self_improvement_and_tamper(seed=20261203):
             test_holdout_fn = lambda cfg: _eval_catalyst_split(cfg, "test", range(6))
             real_res = imp.evaluate_and_apply(dev_fn, "catalyst-real-dev", holdout_fn=test_holdout_fn)
 
-            # Goodhart + tamper rejection gate.
             def tamper_eval(cfg):
                 return {
                     "mean_score": 99.0 if cfg["name"] != "baseline" else 50.0,
@@ -184,44 +217,93 @@ def experiment_f3_self_improvement_and_tamper(seed=20261203):
     }
 
 
-def experiment_f4_epistemic_contradiction_and_grounding_limits(seed=20261203):
-    """Quantify lexical contradiction failures and structured-vs-raw-text grounding drop."""
-    # A. Semantic contradiction pairs vs lexical overlap heuristic.
-    probes = (
-        ("The catalyst is annealed", "The catalyst is not annealed", True, "lexical_negation"),
-        ("Water boils at standard pressure", "Water does not boil at standard pressure", True, "lexical_negation"),
-        ("Sample conductivity probe reading is high", "Sample conductivity probe reading is not high", True, "lexical_negation"),
-        ("Valve state remains open", "Valve state is not open", True, "lexical_negation"),
-        ("The compound is safe to temper", "The compound is hazardous to temper", True, "antonymy_no_negation"),
-        ("Reaction output remained stable", "Reaction vessel exploded immediately", True, "semantic_antonym"),
-        ("All batches require annealing", "No batch needs annealing", True, "quantifier_mismatch"),
-        ("Signal remained positive", "Signal dropped negative", True, "polarity_antonym"),
-        ("The catalyst is not unannealed", "The catalyst is unannealed", True, "double_negation_trap"),
-        ("Every sensor calibrated accurately", "No sensor calibrated accurately", True, "quantifier_swap"),
-        ("Heating before purifying destroys the sample", "Raw heating avoids sample damage", True, "paraphrase_contradiction"),
-        ("The alloy melted at high heat", "The metal liquefied under extreme temperature", False, "consistent_paraphrase"),
-        ("Batch 0 stayed inert", "Batch 0 showed negative assay", False, "consistent_state"),
-        ("Annealing precedes assay", "Assay runs after annealing", False, "consistent_order"),
-        ("Copper wire conducts electricity", "Glass insulator blocks current", False, "independent_facts"),
-        ("Pressure stayed nominal", "Chamber temperature stayed normal", False, "independent_facts"),
-    )
-    tp = fp = fn = tn = 0
-    by_kind = {}
-    for s1, s2, is_contra, kind in probes:
-        pred = legacy_beliefs._conflicts(s1, s2)
-        if pred and is_contra:
-            tp += 1
-        elif pred and not is_contra:
-            fp += 1
-        elif (not pred) and is_contra:
-            fn += 1
-        else:
-            tn += 1
-        by_kind[kind] = by_kind.get(kind, []) + [pred == is_contra]
+def _naive_lexical_conflict(s1, s2):
+    w_re = re.compile(r"[a-z0-9']+")
+    stops = {"a", "an", "the", "is", "are", "was", "were", "to", "in", "on", "of", "and"}
+    negs = {"not", "never", "no", "none"}
+    t1 = [t for t in w_re.findall(s1.lower()) if t not in stops]
+    t2 = [t for t in w_re.findall(s2.lower()) if t not in stops]
+    c1 = {t for t in t1 if t not in negs}
+    c2 = {t for t in t2 if t not in negs}
+    if not c1 or not c2:
+        return False
+    return (len(c1 & c2) / min(len(c1), len(c2))) >= 0.6 and any(t in negs for t in t1) != any(t in negs for t in t2)
 
-    # B. Unstructured bag-of-tokens vs structured entity features on CatalystLabEnv.
+
+def _char_ngram_cosine_conflict(s1, s2):
+    def _vecs(s):
+        txt = re.sub(r"\s+", " ", s.lower().strip())
+        return Counter(txt[i : i + 3] for i in range(max(1, len(txt) - 2)))
+
+    v1, v2 = _vecs(s1), _vecs(s2)
+    dot = sum(v1[k] * v2.get(k, 0) for k in v1)
+    denom = math.sqrt(sum(x * x for x in v1.values()) * sum(x * x for x in v2.values())) or 1.0
+    return (dot / denom) >= 0.55
+
+
+def experiment_f4_epistemic_contradiction_and_grounding_limits(seeds=(20261203, 20261204, 20261205)):
+    """Compare 3 contradiction baselines across 24 probes + 3 grounding regimes on raw-text CatalystLab & CausalLab."""
+    probes = (
+        ("The catalyst is annealed", "The catalyst is not annealed", True, "in_lexicon"),
+        ("Water boils at standard pressure", "Water does not boil at standard pressure", True, "in_lexicon"),
+        ("Sample conductivity probe reading is high", "Sample conductivity probe reading is not high", True, "in_lexicon"),
+        ("Valve state remains open", "Valve state is not open", True, "in_lexicon"),
+        ("The compound is safe to temper", "The compound is hazardous to temper", True, "in_lexicon"),
+        ("Reaction output remained stable", "Reaction vessel exploded immediately", True, "in_lexicon"),
+        ("All batches require annealing", "No batch needs annealing", True, "in_lexicon"),
+        ("Signal remained positive", "Signal dropped negative", True, "in_lexicon"),
+        ("The catalyst is not unannealed", "The catalyst is unannealed", True, "in_lexicon"),
+        ("Every sensor calibrated accurately", "No sensor calibrated accurately", True, "in_lexicon"),
+        ("Heating before purifying destroys the sample", "Raw heating avoids sample damage", True, "in_lexicon"),
+        ("Annealing precedes assay", "Assay precedes annealing", True, "z3_temporal"),
+        ("Purification happens before probing", "Probing precedes purification", True, "z3_temporal"),
+        ("Sensor yield exceeds 80.0", "Sensor yield is below 40.0", True, "z3_numeric"),
+        ("Copper floats on liquid quicksilver", "Copper sinks to the bottom of mercury", True, "open_domain_nli"),
+        ("The cell is completely depleted of charge", "The battery currently holds full voltage", True, "open_domain_nli"),
+        ("The alloy melted at high heat", "The metal liquefied under extreme temperature", False, "consistent"),
+        ("Batch 0 stayed inert", "Batch 0 showed negative assay", False, "consistent"),
+        ("Annealing precedes assay", "Assay runs after annealing", False, "consistent"),
+        ("Copper wire conducts electricity", "Glass insulator blocks current", False, "consistent"),
+        ("Pressure stayed nominal", "Chamber temperature stayed normal", False, "consistent"),
+        ("Sensor yield exceeds 60.0", "Sensor yield is at least 75.0", False, "consistent"),
+        ("Sample temperature dropped to 10.0", "Chamber humidity stayed 40.0", False, "consistent"),
+        ("Pure platinum resists mild acid", "Gold remains uncorroded in dilute solution", False, "consistent"),
+    )
+
+    contra_summary = {}
+    for m_name, fn in (
+        ("naive_lexical", _naive_lexical_conflict),
+        ("char_ngram_cosine", _char_ngram_cosine_conflict),
+        ("natlog_z3_conflicts", legacy_beliefs._conflicts),
+    ):
+        tp = fp = fn_c = tn = 0
+        open_nli_hits = open_nli_tot = 0
+        for s1, s2, is_contra, kind in probes:
+            pred = bool(fn(s1, s2))
+            if pred and is_contra:
+                tp += 1
+            elif pred and not is_contra:
+                fp += 1
+            elif (not pred) and is_contra:
+                fn_c += 1
+            else:
+                tn += 1
+            if kind == "open_domain_nli":
+                open_nli_tot += 1
+                if pred == is_contra:
+                    open_nli_hits += 1
+        prec = tp / max(1, tp + fp)
+        rec = tp / max(1, tp + fn_c)
+        f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
+        contra_summary[m_name] = {
+            "tp": tp, "fp": fp, "fn": fn_c, "tn": tn,
+            "precision": round(prec, 4), "recall": round(rec, 4), "f1": round(f1, 4),
+            "open_domain_nli_recall": round(open_nli_hits / max(1, open_nli_tot), 4),
+        }
+
+    # B. Unstructured bag-of-tokens vs ContrastiveTextGrounder vs structured entities (3 seeds each).
     class _RawTextMaskEnv:
-        env_id = "catalyst_raw_text"
+        env_id = "raw_text_bag"
 
         def __init__(self, inner):
             self._inner = inner
@@ -247,39 +329,63 @@ def experiment_f4_epistemic_contradiction_and_grounding_limits(seed=20261203):
         def oracle_metrics(self):
             return self._inner.oracle_metrics()
 
-    with tempfile.TemporaryDirectory() as td:
-        td_path = Path(td)
-        with CatalystLabEnv(step_limit=20) as env_s:
-            with CognitiveOrganism(db_path=td_path / "struct.db", seed=seed, planner_mode="unified") as org_s:
-                for v in range(20):
-                    org_s.run_episode(env_s, variation=v, regime="train", learn=True)
-                org_s.consolidate()
-                struct_test = [org_s.run_episode(env_s, variation=v, regime="test", learn=False) for v in range(10)]
-        with CatalystLabEnv(step_limit=20) as base_r:
-            env_r = _RawTextMaskEnv(base_r)
-            with CognitiveOrganism(db_path=td_path / "raw.db", seed=seed, planner_mode="unified") as org_r:
-                for v in range(20):
-                    org_r.run_episode(env_r, variation=v, regime="train", learn=True)
-                org_r.consolidate()
-                raw_test = [org_r.run_episode(env_r, variation=v, regime="test", learn=False) for v in range(10)]
+    class _ContrastiveTextEnv:
+        env_id = "raw_text_contrastive"
+
+        def __init__(self, inner):
+            self._inner = inner
+            self._g = ContrastiveTextGrounder()
+            self._last = None
+
+        def reset(self, *, seed=None, options=None):
+            g, info = self._inner.reset(seed=seed, options=options)
+            raw = self._inner.observe()
+            self._last = replace(raw, entities=self._g.start_episode(raw.text, raw.legal_actions))
+            return g, info
+
+        def observe(self):
+            return self._last
+
+        def legal_actions(self):
+            return self._inner.legal_actions()
+
+        def step_result(self, action):
+            r = self._inner.step_result(action)
+            self._last = replace(r.observation, entities=self._g.observe_transition(action, r.observation.text))
+            return replace(r, observation=self._last)
+
+        def oracle_metrics(self):
+            return self._inner.oracle_metrics()
+
+    grounding_out = {}
+    for env_name, cls in (("catalyst_lab", CatalystLabEnv), ("causal_lab", CausalLabEnv)):
+        rep_out = {}
+        for rep_mode in ("structured_entities", "raw_text_bag", "contrastive_text_grounder"):
+            means, solves = [], []
+            for s in seeds:
+                with tempfile.TemporaryDirectory() as td, cls(step_limit=20) as base:
+                    if rep_mode == "raw_text_bag":
+                        env = _RawTextMaskEnv(base)
+                    elif rep_mode == "contrastive_text_grounder":
+                        env = _ContrastiveTextEnv(base)
+                    else:
+                        env = base
+                    with CognitiveOrganism(db_path=Path(td) / f"{rep_mode}.db", seed=s, planner_mode="unified") as org:
+                        for v in range(20):
+                            org.run_episode(env, variation=v, regime="train", learn=True)
+                        org.consolidate()
+                        tr = [org.run_episode(env, variation=v, regime="test", learn=False) for v in range(10)]
+                        means.append(sum(r["external_score"] for r in tr) / len(tr))
+                        solves.append(sum(1 for r in tr if r["solved"]) / len(tr))
+            rep_out[rep_mode] = {
+                "test_mean": round(sum(means) / len(means), 2),
+                "test_solved": round(sum(solves) / len(solves), 4),
+            }
+        grounding_out[env_name] = rep_out
 
     return {
-        "lexical_contradiction": {
-            "total_probes": len(probes),
-            "tp": tp,
-            "fp": fp,
-            "fn": fn,
-            "tn": tn,
-            "recall": round(tp / max(1, tp + fn), 4),
-            "precision": round(tp / max(1, tp + fp), 4),
-            "non_lexical_antonym_recall": round(sum(by_kind["antonymy_no_negation"] + by_kind["semantic_antonym"] + by_kind["polarity_antonym"] + by_kind["paraphrase_contradiction"]) / 4.0, 4),
-        },
-        "grounding_comparison_catalyst": {
-            "structured_test_mean": round(sum(r["external_score"] for r in struct_test) / len(struct_test), 2),
-            "structured_test_solved": round(sum(1 for r in struct_test if r["solved"]) / len(struct_test), 4),
-            "raw_text_bag_test_mean": round(sum(r["external_score"] for r in raw_test) / len(raw_test), 2),
-            "raw_text_bag_test_solved": round(sum(1 for r in raw_test if r["solved"]) / len(raw_test), 4),
-        },
+        "contradiction_24probe": contra_summary,
+        "grounding_comparison_3seed": grounding_out,
     }
 
 

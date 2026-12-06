@@ -236,6 +236,23 @@ class AdaptiveTrustEngine(BayesianBeliefEngine):
         log_odds = min(20.0, max(-20.0, log_odds))
         return 1.0 / (1.0 + math.exp(-log_odds))
 
+    def _update_pair_joint(self, claims, true_bool):
+        """Update per-pair joint error contingency counts."""
+        sids = sorted(claims.keys())
+        for i in range(len(sids)):
+            for j in range(i + 1, len(sids)):
+                s1, s2 = sids[i], sids[j]
+                e1 = claims[s1] != true_bool
+                e2 = claims[s2] != true_bool
+                row = self._pair_joint[(s1, s2)]
+                if e1 and e2:
+                    row[0] += 1.0
+                elif e1 and not e2:
+                    row[1] += 1.0
+                elif not e1 and e2:
+                    row[2] += 1.0
+                row[3] += 1.0
+
     def verify_against_reality(self, prop_id, true_bool):
         """Score prequentially, detect regime change-points, and update error-correlation table."""
         if not isinstance(prop_id, str) or not prop_id.strip():
@@ -248,21 +265,7 @@ class AdaptiveTrustEngine(BayesianBeliefEngine):
             self._preq_predictions.append((pred, true_bool))
             self._verified[prop_id] = true_bool
             claims = self._claims.get(prop_id, {})
-
-            sids = sorted(claims.keys())
-            for i in range(len(sids)):
-                for j in range(i + 1, len(sids)):
-                    s1, s2 = sids[i], sids[j]
-                    e1 = claims[s1] != true_bool
-                    e2 = claims[s2] != true_bool
-                    row = self._pair_joint[(s1, s2)]
-                    if e1 and e2:
-                        row[0] += 1.0
-                    elif e1 and not e2:
-                        row[1] += 1.0
-                    elif not e1 and e2:
-                        row[2] += 1.0
-                    row[3] += 1.0
+            self._update_pair_joint(claims, true_bool)
 
             for source_id, claimed in claims.items():
                 src = self._ensure_source(source_id)
@@ -363,21 +366,7 @@ class BOCPDTrustEngine(AdaptiveTrustEngine):
             self._preq_predictions.append((pred, true_bool))
             self._verified[prop_id] = true_bool
             claims = self._claims.get(prop_id, {})
-
-            sids = sorted(claims.keys())
-            for i in range(len(sids)):
-                for j in range(i + 1, len(sids)):
-                    s1, s2 = sids[i], sids[j]
-                    e1 = claims[s1] != true_bool
-                    e2 = claims[s2] != true_bool
-                    row = self._pair_joint[(s1, s2)]
-                    if e1 and e2:
-                        row[0] += 1.0
-                    elif e1 and not e2:
-                        row[1] += 1.0
-                    elif not e1 and e2:
-                        row[2] += 1.0
-                    row[3] += 1.0
+            self._update_pair_joint(claims, true_bool)
 
             for source_id, claimed in claims.items():
                 src = self._ensure_source(source_id)
@@ -446,3 +435,211 @@ class BOCPDTrustEngine(AdaptiveTrustEngine):
         self._runs = {}
         for sid, rlist in state.get("runs", {}).items():
             self._runs[sid] = [(float(w), float(a), float(b)) for w, a, b in rlist]
+
+
+class RegimeSwitchingTrustEngine(AdaptiveTrustEngine):
+    """Sticky 3-regime HMM (honest / deceptive / uncertain) with learned transition matrix + Phi collusion weighting."""
+
+    def __init__(self, prior_prob=0.5, switch_prior=0.10, drift_gamma=0.88):
+        super().__init__(prior_prob=prior_prob)
+        if not (0.0 < switch_prior < 0.5) or not (0.0 < drift_gamma <= 1.0):
+            raise ValueError("invalid RegimeSwitchingTrustEngine hyperparameters")
+        self.switch_prior = float(switch_prior)
+        self.drift_gamma = float(drift_gamma)
+        self._regimes = {}
+
+    def _ensure_regime(self, source_id):
+        self._ensure_source(source_id)
+        if source_id not in self._regimes:
+            sp = self.switch_prior
+            stay = 1.0 - 2.0 * sp
+            # Regime states: 0=honest [0.72..0.98], 1=deceptive [0.02..0.28], 2=uncertain/drift.
+            self._regimes[source_id] = {
+                "post": [0.40, 0.20, 0.40],
+                "ab": [[8.0, 1.0], [1.0, 8.0], [1.5, 1.5]],
+                "trans": [
+                    [10.0 * stay, 10.0 * sp, 10.0 * sp],
+                    [10.0 * sp, 10.0 * stay, 10.0 * sp],
+                    [10.0 * sp, 10.0 * sp, 10.0 * stay],
+                ],
+            }
+        return self._regimes[source_id]
+
+    def _predictive_prior(self, rec):
+        post = rec["post"]
+        trans = rec["trans"]
+        pred_q = [0.0, 0.0, 0.0]
+        for i in range(3):
+            row_sum = sum(trans[i]) or 1.0
+            for j in range(3):
+                pred_q[j] += post[i] * (trans[i][j] / row_sum)
+        norm = sum(pred_q) or 1.0
+        return [q / norm for q in pred_q]
+
+    @staticmethod
+    def _regime_thetas(rec):
+        ab = rec["ab"]
+        t_h = min(0.98, max(0.72, ab[0][0] / (ab[0][0] + ab[0][1])))
+        t_d = min(0.28, max(0.02, ab[1][0] / (ab[1][0] + ab[1][1])))
+        t_u = min(0.95, max(0.05, ab[2][0] / (ab[2][0] + ab[2][1])))
+        return (t_h, t_d, t_u)
+
+    def source_reliability(self, source_id):
+        rec = self._ensure_regime(source_id)
+        q_pred = self._predictive_prior(rec)
+        thetas = self._regime_thetas(rec)
+        mean = sum(q_pred[k] * thetas[k] for k in range(3))
+        return min(0.98, max(0.02, mean))
+
+    def verify_against_reality(self, prop_id, true_bool):
+        if not isinstance(prop_id, str) or not prop_id.strip():
+            raise ValueError("prop_id must be non-empty")
+        if not isinstance(true_bool, bool):
+            raise ValueError("true_bool must be bool")
+
+        pred = self.posterior(prop_id)
+        if prop_id not in self._verified:
+            self._preq_predictions.append((pred, true_bool))
+            self._verified[prop_id] = true_bool
+            claims = self._claims.get(prop_id, {})
+            self._update_pair_joint(claims, true_bool)
+
+            for source_id, claimed in claims.items():
+                src = self._ensure_source(source_id)
+                rec = self._ensure_regime(source_id)
+                match = claimed == true_bool
+                prev_q = list(rec["post"])
+                pred_q = self._predictive_prior(rec)
+                thetas = self._regime_thetas(rec)
+                lik = [th if match else (1.0 - th) for th in thetas]
+                unnorm = [pred_q[k] * lik[k] for k in range(3)]
+                norm = sum(unnorm) or 1.0
+                new_q = [u / norm for u in unnorm]
+
+                # Update sticky Dirichlet transitions and regime emission posteriors.
+                trans = rec["trans"]
+                for i in range(3):
+                    for j in range(3):
+                        trans[i][j] = 0.96 * trans[i][j] + prev_q[i] * new_q[j]
+                        if len(self._preq_predictions) > 0:
+                            trans[i][j] = max(0.05, trans[i][j])
+                ab = rec["ab"]
+                ab[0][0] = min(40.0, ab[0][0] + new_q[0] * (1.0 if match else 0.0))
+                ab[0][1] = min(40.0, ab[0][1] + new_q[0] * (0.0 if match else 1.0))
+                ab[1][0] = min(40.0, ab[1][0] + new_q[1] * (1.0 if match else 0.0))
+                ab[1][1] = min(40.0, ab[1][1] + new_q[1] * (0.0 if match else 1.0))
+                ab[2][0] = 1.5 + self.drift_gamma * (ab[2][0] - 1.5) + (1.0 if match else 0.0)
+                ab[2][1] = 1.5 + self.drift_gamma * (ab[2][1] - 1.5) + (0.0 if match else 1.0)
+                rec["post"] = new_q
+                src["alpha"] = sum(new_q[k] * ab[k][0] for k in range(3))
+                src["beta"] = sum(new_q[k] * ab[k][1] for k in range(3))
+
+                if match:
+                    src["claims_verified"] += 1
+                else:
+                    src["claims_falsified"] += 1
+
+        return {
+            "prop_id": prop_id,
+            "predicted_prob": pred,
+            "actual": true_bool,
+            "brier": (pred - float(true_bool)) ** 2,
+        }
+
+    def export_state(self):
+        base = super().export_state()
+        base["regimes"] = {
+            sid: {
+                "post": list(rec["post"]),
+                "ab": [list(x) for x in rec["ab"]],
+                "trans": [list(r) for r in rec["trans"]],
+            }
+            for sid, rec in self._regimes.items()
+        }
+        return base
+
+    def load_state(self, state):
+        super().load_state(state)
+        self._regimes = {}
+        for sid, rec in state.get("regimes", {}).items():
+            self._regimes[sid] = {
+                "post": [float(x) for x in rec["post"]],
+                "ab": [[float(v) for v in row] for row in rec["ab"]],
+                "trans": [[float(v) for v in row] for row in rec["trans"]],
+            }
+
+
+class HybridTrustEngine(AdaptiveTrustEngine):
+    """Sticky Bayesian Model Averaging over Sticky-HMM and Adams-MacKay BOCPD + Phi collusion filter."""
+
+    def __init__(self, prior_prob=0.5, hmm_switch_prior=0.10, bocpd_hazard=0.08, model_stickiness=0.98):
+        super().__init__(prior_prob=prior_prob)
+        self._hmm = RegimeSwitchingTrustEngine(prior_prob=prior_prob, switch_prior=hmm_switch_prior)
+        self._bocpd = BOCPDTrustEngine(prior_prob=prior_prob, hazard=bocpd_hazard, max_run_length=48)
+        self._model_stickiness = float(model_stickiness)
+        self._hmm_weights = {}
+
+    def record_claim(self, prop_id, source_id, claimed_bool, tick=None):
+        super().record_claim(prop_id, source_id, claimed_bool, tick=tick)
+        self._hmm.record_claim(prop_id, source_id, claimed_bool, tick=tick)
+        self._bocpd.record_claim(prop_id, source_id, claimed_bool, tick=tick)
+
+    def source_reliability(self, source_id):
+        w = self._hmm_weights.get(source_id, 0.5)
+        rel = w * self._hmm.source_reliability(source_id) + (1.0 - w) * self._bocpd.source_reliability(source_id)
+        return min(0.98, max(0.02, rel))
+
+    def verify_against_reality(self, prop_id, true_bool):
+        if not isinstance(prop_id, str) or not prop_id.strip():
+            raise ValueError("prop_id must be non-empty")
+        if not isinstance(true_bool, bool):
+            raise ValueError("true_bool must be bool")
+
+        pred = self.posterior(prop_id)
+        if prop_id not in self._verified:
+            self._preq_predictions.append((pred, true_bool))
+            self._verified[prop_id] = true_bool
+            claims = self._claims.get(prop_id, {})
+            self._update_pair_joint(claims, true_bool)
+            for sid, claimed in claims.items():
+                match = claimed == true_bool
+                th_h = self._hmm.source_reliability(sid)
+                th_b = self._bocpd.source_reliability(sid)
+                lh = th_h if match else (1.0 - th_h)
+                lb = th_b if match else (1.0 - th_b)
+                w = self._hmm_weights.get(sid, 0.5)
+                s = self._model_stickiness
+                wh = s * w + (1.0 - s) * (1.0 - w)
+                wb = 1.0 - wh
+                nh = wh * lh
+                nb = wb * lb
+                self._hmm_weights[sid] = nh / (nh + nb) if (nh + nb) > 0.0 else 0.5
+            self._hmm.verify_against_reality(prop_id, true_bool)
+            self._bocpd.verify_against_reality(prop_id, true_bool)
+            for sid, claimed in claims.items():
+                src = self._ensure_source(sid)
+                if claimed == true_bool:
+                    src["claims_verified"] += 1
+                else:
+                    src["claims_falsified"] += 1
+        return {
+            "prop_id": prop_id,
+            "predicted_prob": pred,
+            "actual": true_bool,
+            "brier": (pred - float(true_bool)) ** 2,
+        }
+
+    def export_state(self):
+        base = super().export_state()
+        base["hmm_weights"] = dict(self._hmm_weights)
+        base["hmm_state"] = self._hmm.export_state()
+        base["bocpd_state"] = self._bocpd.export_state()
+        return base
+
+    def load_state(self, state):
+        super().load_state(state)
+        self._hmm_weights = {k: float(v) for k, v in state.get("hmm_weights", {}).items()}
+        if "hmm_state" in state:
+            self._hmm.load_state(state["hmm_state"])
+        if "bocpd_state" in state:
+            self._bocpd.load_state(state["bocpd_state"])

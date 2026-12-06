@@ -134,11 +134,16 @@ SIGNATURES = {
     "epistemic/text_grounding.py": {
         "parse_relational_action": ("action",),
         "lift_action_roles": ("observation", "action"),
+        "parse_connect_ports": ("action",),
+        "classify_port_components": ("observation",),
+        "ContrastiveTextGrounder": (),
     },
     "epistemic/beliefs_v2.py": {
         "BayesianBeliefEngine": ("prior_prob", "trust_alpha", "trust_beta"),
         "AdaptiveTrustEngine": ("prior_prob", "trust_alpha", "trust_beta", "gamma", "surprise_threshold", "reset_streak"),
         "BOCPDTrustEngine": ("prior_prob", "trust_alpha", "trust_beta", "hazard", "max_run_length"),
+        "RegimeSwitchingTrustEngine": ("prior_prob", "switch_prior", "drift_gamma"),
+        "HybridTrustEngine": ("prior_prob", "hmm_switch_prior", "bocpd_hazard", "model_stickiness"),
         "LazyBeliefEvaluator": ("prior_prob",),
     },
     "epistemic/planner.py": {

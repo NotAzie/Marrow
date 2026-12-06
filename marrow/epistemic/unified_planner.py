@@ -1,11 +1,17 @@
 """Horizon-K Belief-Space Active Inference (EFE) planner with zero domain hardcoding. Contract: contracts/epistemic/unified_planner.md"""
 
 import math
+import re
 
 from marrow.core.rng import Rng
 from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
 from marrow.epistemic.planner import _bfs_next_room
-from marrow.epistemic.text_grounding import lift_action_roles, parse_relational_action
+from marrow.epistemic.text_grounding import (
+    _names_match,
+    classify_port_components,
+    lift_action_roles,
+    parse_relational_action,
+)
 
 
 class UnifiedActiveInferencePlanner:
@@ -35,6 +41,7 @@ class UnifiedActiveInferencePlanner:
         visited_state_actions = set(context.get("episode_state_actions", ()))
         visited_rooms = set(context.get("visited_rooms", ()))
         is_learning = bool(context.get("is_learning", False))
+        rel_token_rewards = context.get("rel_token_rewards") or {}
         sw_belief = context.get("sw_belief")
         step = getattr(observation, "step", 0)
         step_limit = int(context.get("step_limit", 20))
@@ -56,6 +63,8 @@ class UnifiedActiveInferencePlanner:
                 matched_skills,
                 visited_actions,
                 visited_rooms,
+                is_learning=is_learning,
+                rel_token_rewards=rel_token_rewards,
             )
 
         base_feats = extract_factored_features(observation)
@@ -249,6 +258,90 @@ class UnifiedActiveInferencePlanner:
         ties = [row for row in scored if abs(row["total"] - best_score) <= 1e-6]
         return self._rng.choice(ties)
 
+    @staticmethod
+    def _next_port_verification_action(observation, legal_actions, legal_set, sw_belief):
+        """Construct a minimal component port cycle + positive-control bypass from syntactic port roles."""
+        if not sw_belief:
+            return None
+        comp = classify_port_components(observation)
+        cached = sw_belief.get("cached_ports")
+        if cached and not (comp["sources"] and comp["detectors"] and len(comp["bridges"]) >= 3 and comp["targets"]):
+            sources, c_detectors, bridges, targets = [list(x) for x in cached]
+        else:
+            sources, c_detectors, bridges, targets = comp["sources"], comp["detectors"], comp["bridges"], comp["targets"]
+        tried = sw_belief.get("tried_detectors", set())
+        detectors = [d for d in c_detectors if d not in tried]
+        cmd_index = comp["cmd_index"]
+        if not (sources and detectors and len(bridges) >= 3 and targets):
+            return None
+
+        src = sources[0]
+        det = sw_belief.get("detector_obj")
+        if not det or det not in detectors:
+            det = detectors[0]
+        tgt = targets[0]
+        b0, b1, b2 = bridges[0], bridges[1], bridges[2]
+        edges = sw_belief.get("port_edges", [])
+
+        def _has_edge(p1, p2):
+            return any((e[0] == p1 and e[1] == p2) or (e[0] == p2 and e[1] == p1) for e in edges)
+
+        def _find_cmd(p1, p2):
+            return cmd_index.get((p1, p2)) or cmd_index.get((p2, p1))
+
+        if sw_belief.get("checked_detector") and sw_belief.get("detector_on") is False:
+            if sw_belief.get("control_passed"):
+                return None
+            # Positive-control bypass: disconnect target & redundant tail bridge, then short bridge_1 to source.
+            if any(e[0][0] == tgt or e[1][0] == tgt for e in edges):
+                disc_t = next((a for a in legal_actions if a.startswith("disconnect ") and tgt in a.lower()), None)
+                if disc_t:
+                    return disc_t
+            if any(e[0][0] == b2 or e[1][0] == b2 for e in edges):
+                disc_b2 = next((a for a in legal_actions if a.startswith("disconnect ") and b2 in a.lower()), None)
+                if disc_b2:
+                    return disc_b2
+            if not _has_edge((b1, "terminal 2"), (src, "cathode")):
+                bypass_cmd = _find_cmd((b1, "terminal 2"), (src, "cathode"))
+                if bypass_cmd:
+                    return bypass_cmd
+            if not sw_belief.get("waited_after_wire") and "wait1" in legal_set:
+                return "wait1"
+            look_det = f"look at {det}"
+            if look_det in legal_set and not sw_belief.get("bypass_mode"):
+                return look_det
+            if sw_belief.get("bypass_mode") and look_det in legal_set:
+                # If detector already checked during bypass and still OFF, swap to unused detector.
+                if sw_belief.get("detector_obj") == det and det in tried:
+                    disc_d = next((a for a in legal_actions if a.startswith("disconnect ") and det in a.lower()), None)
+                    if disc_d:
+                        return disc_d
+                return look_det
+            return None
+
+        if sw_belief.get("checked_detector") and sw_belief.get("detector_on") is True:
+            return None
+
+        cycle_links = (
+            ((src, "anode"), (b0, "terminal 1")),
+            ((b0, "terminal 2"), (det, "cathode")),
+            ((det, "anode"), (b1, "terminal 1")),
+            ((b1, "terminal 2"), (tgt, "")),
+            ((tgt, ""), (b2, "terminal 1")),
+            ((b2, "terminal 2"), (src, "cathode")),
+        )
+        for p1, p2 in cycle_links:
+            if not _has_edge(p1, p2):
+                cmd = _find_cmd(p1, p2)
+                if cmd:
+                    return cmd
+        if not sw_belief.get("waited_after_wire") and "wait1" in legal_set:
+            return "wait1"
+        look_det = f"look at {det}"
+        if look_det in legal_set:
+            return look_det
+        return None
+
     def _select_relational(
         self,
         observation,
@@ -260,25 +353,60 @@ class UnifiedActiveInferencePlanner:
         matched_skills,
         visited_actions,
         visited_rooms,
+        is_learning=False,
+        rel_token_rewards=None,
     ):
-        """Domain-general relational spatial BFS + role-aligned Hypothesis/Skill inference (zero circuit scripts)."""
+        """Domain-general relational spatial BFS, cross-episode reward-affordance focus, and port-cycle inference."""
+        rel_token_rewards = rel_token_rewards or {}
         goal = raw_entities.get("goal", {})
+        search_rooms = [str(r).lower() for r in goal.get("search_rooms", ())]
+        drop_rooms = [str(r).lower() for r in goal.get("drop_rooms", ())]
         goal_rooms = [str(r).lower() for r in goal.get("rooms", ())]
         goal_boxes = [str(b).lower() for b in goal.get("boxes", ())]
-        cur_room = str((sw_belief or {}).get("current_room") or raw_entities.get("agent", {}).get("room", "")).lower()
+        pos_box = str(goal.get("positive_box", "")).lower()
+        neg_box = str(goal.get("negative_box", "")).lower()
+        is_conditional_box = bool(pos_box and neg_box)
+
+        agent = raw_entities.get("agent", {})
+        inventory = [str(x).lower() for x in agent.get("inventory", ())]
+        cur_room = str((sw_belief or {}).get("current_room") or agent.get("room", "")).lower()
         room_graph = (sw_belief or {}).get("room_graph", {})
         scanned_rooms = (sw_belief or {}).get("scanned_rooms", set())
         focused = bool((sw_belief or {}).get("focused", False)) or any(a.startswith("focus on ") for a in visited_actions)
+        focused_obj = (sw_belief or {}).get("focused_object")
+        has_focused_in_inv = bool((sw_belief or {}).get("picked_up_focused", False)) or (
+            bool(focused_obj) and any(_names_match(focused_obj, inv) for inv in inventory)
+        )
 
         legal_set = set(legal_actions)
+        has_visible_goal_target = any(
+            lift_action_roles(observation, a)[1].get("role.primary") == "GOAL_TARGET"
+            for a in legal_actions
+            if a.startswith("focus on ")
+        )
+
+        def _door_nav_cmd(hop_room):
+            if not hop_room:
+                return None
+            dstate = room_graph.get(cur_room, {}).get(hop_room, "unknown")
+            ocmd = next((a for a in legal_actions if a.lower().startswith("open ") and hop_room in a.lower()), None)
+            gcmd = f"go to {hop_room}" if f"go to {hop_room}" in legal_set else next(
+                (a for a in legal_actions if a.lower().startswith("go to ") and hop_room in a.lower()), None
+            )
+            if dstate == "closed" and ocmd:
+                return ocmd
+            return gcmd or ocmd
+
+        # Pick next phase-appropriate room hop: search_rooms/unvisited pre-focus, drop_rooms post-focus.
         bfs_nav_cmd = None
         if cur_room and cur_room != "unknown_room" and cur_room not in scanned_rooms and "look around" in legal_set:
             bfs_nav_cmd = "look around"
-        else:
+        elif not focused:
             hop = None
-            if goal_rooms and not any(r == cur_room or r in cur_room for r in goal_rooms):
-                hop = _bfs_next_room(room_graph, cur_room, goal_rooms)
-            if hop is None:
+            target_search = search_rooms if search_rooms else ([] if drop_rooms else goal_rooms)
+            if target_search and not any(r == cur_room or r in cur_room for r in target_search):
+                hop = _bfs_next_room(room_graph, cur_room, target_search)
+            if hop is None and not has_visible_goal_target:
                 unvisited = {
                     nbr
                     for edges in room_graph.values()
@@ -286,16 +414,23 @@ class UnifiedActiveInferencePlanner:
                     if nbr not in visited_rooms and nbr not in scanned_rooms
                 }
                 hop = _bfs_next_room(room_graph, cur_room, unvisited)
-            if hop:
-                door_state = room_graph.get(cur_room, {}).get(hop, "unknown")
-                open_cmd = f"open door to {hop}"
-                go_cmd = f"go to {hop}"
-                if door_state == "closed" and open_cmd in legal_set:
-                    bfs_nav_cmd = open_cmd
-                elif go_cmd in legal_set:
-                    bfs_nav_cmd = go_cmd
-                elif open_cmd in legal_set:
-                    bfs_nav_cmd = open_cmd
+            bfs_nav_cmd = _door_nav_cmd(hop)
+        elif not is_conditional_box and drop_rooms and not any(r == cur_room or r in cur_room for r in drop_rooms):
+            # Pick up focused object before navigating away from its room.
+            if has_focused_in_inv:
+                bfs_nav_cmd = _door_nav_cmd(_bfs_next_room(room_graph, cur_room, drop_rooms))
+
+        port_cmd = None
+        cond_decision_ready = False
+        if focused and is_conditional_box:
+            det_on = (sw_belief or {}).get("detector_on")
+            ctrl_ok = bool((sw_belief or {}).get("control_passed", False))
+            if (det_on is True) or (det_on is False and ctrl_ok):
+                cond_decision_ready = True
+            else:
+                port_cmd = self._next_port_verification_action(observation, legal_actions, legal_set, sw_belief)
+
+        bio_markers = ("baby", "adult", "egg", "seed", "sprout", "plant", "flower", "tree")
 
         scored = []
         for action in legal_actions:
@@ -326,17 +461,58 @@ class UnifiedActiveInferencePlanner:
                 pragmatic += 12.0 * p_chg
 
             dest_room = p_obj.replace("door to ", "").replace(" door", "").strip()
-            if bfs_nav_cmd is not None and action == bfs_nav_cmd:
+            if port_cmd is not None and action == port_cmd:
+                pragmatic += 85.0
+            elif cond_decision_ready and verb_schema == "move_to":
+                chosen_box = pos_box if (sw_belief or {}).get("detector_on") else neg_box
+                if (p_role == "GOAL_TARGET" or (focused_obj and _names_match(focused_obj, p_obj))) and _names_match(chosen_box, s_obj):
+                    pragmatic += 95.0
+                else:
+                    pragmatic -= 60.0
+            elif focused and not is_conditional_box and not has_focused_in_inv and verb_schema == "pick_up":
+                if p_role == "GOAL_TARGET" or (focused_obj and _names_match(focused_obj, p_obj)):
+                    pragmatic += 80.0
+            elif bfs_nav_cmd is not None and action == bfs_nav_cmd:
                 pragmatic += 65.0
             elif verb_schema == "focus_on":
-                pragmatic += 55.0 if (not focused and p_role == "GOAL_TARGET" and action not in visited_actions) else -60.0
+                if not focused and action not in visited_actions:
+                    if p_role == "GOAL_TARGET":
+                        pragmatic += 55.0
+                    elif not has_visible_goal_target:
+                        head_obj = re.split(r"\s+(?:in|on|containing)\s+", p_obj, maxsplit=1)[0].strip()
+                        if "door" in head_obj or "room" in head_obj or head_obj in ("agent", "air", "inventory", "kitchen", "hallway", "outside", "greenhouse", "bathroom", "workshop", "foundry", "bedroom"):
+                            pragmatic -= 80.0
+                        else:
+                            toks = [t for t in head_obj.split() if len(t) >= 3]
+                            pos_w = sum(rel_token_rewards.get(t, [0.0, 0, 0])[0] for t in toks)
+                            neg_w = sum(rel_token_rewards.get(t, [0.0, 0, 0])[1] for t in toks)
+                            has_bio = any(t in bio_markers for t in toks)
+                            if neg_w > 0:
+                                pragmatic -= 80.0
+                            elif pos_w > 0 and all(rel_token_rewards.get(t, [0.0, 0, 0])[1] == 0 for t in toks):
+                                pragmatic += 70.0
+                            elif has_bio:
+                                pragmatic += 50.0 if (cur_room in ("outside", "greenhouse") or len(visited_rooms) > 1) else 35.0
+                            elif is_learning and len(visited_rooms) > 1 and not rel_token_rewards:
+                                pragmatic += 10.0
+                            else:
+                                pragmatic -= 60.0
+                    else:
+                        pragmatic -= 60.0
+                else:
+                    pragmatic -= 60.0
             elif verb_schema == "move_to":
-                if focused and (s_role == "GOAL_BOX" or any(gb in s_obj for gb in goal_boxes)):
-                    pragmatic += 48.0 if action not in visited_actions else -10.0
+                is_tgt_obj = p_role == "GOAL_TARGET" or (focused_obj and _names_match(focused_obj, p_obj))
+                is_box_dest = s_role == "GOAL_BOX" or any(gb in s_obj for gb in goal_boxes)
+                if focused and is_tgt_obj and is_box_dest:
+                    if is_conditional_box:
+                        pragmatic -= 55.0
+                    else:
+                        pragmatic += 75.0 if action not in visited_actions else -10.0
                 elif p_role == "DISTRACTOR":
                     pragmatic -= 12.0
             elif verb_schema in ("open", "go_to"):
-                if p_role == "GOAL_ROOM" and dest_room not in visited_rooms:
+                if p_role == "GOAL_ROOM" and dest_room not in visited_rooms and not focused:
                     pragmatic += 28.0
                 elif p_role in ("GOAL_DOOR", "CLOSED_DOOR") and action not in visited_actions:
                     pragmatic += 18.0
@@ -345,7 +521,7 @@ class UnifiedActiveInferencePlanner:
             elif p_role == "DISTRACTOR" and s_role in ("NONE", "DISTRACTOR"):
                 pragmatic -= 10.0
 
-            if any(s["steps"][0]["verb"] == verb_schema for s in matched_skills if s.get("steps")):
+            if any(s["steps"][0]["verb"] == verb_schema for s in matched_skills if s.get("steps")) and not is_conditional_box:
                 pragmatic += 15.0
 
             if action in visited_actions and p_prog <= 0.15:

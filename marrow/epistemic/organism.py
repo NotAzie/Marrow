@@ -13,12 +13,18 @@ from marrow.epistemic.causal import CausalModel
 from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.hypotheses import HypothesisEngine, extract_action_schema, extract_factored_features
 from marrow.epistemic.planner import EPCPPlanner, ThompsonPlanner
-from marrow.epistemic.text_grounding import lift_action_roles, parse_relational_action
+from marrow.epistemic.text_grounding import (
+    classify_port_components,
+    lift_action_roles,
+    parse_connect_ports,
+    parse_relational_action,
+)
 from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
 from marrow.epistemic.unified_world import UnifiedWorldModel
 from marrow.memory.sqlite_store import open_store
 
-_MOVE_TO_RE = re.compile(r"you move to the ([^.\n]+)\.", re.IGNORECASE)
+_MOVE_TO_RE = re.compile(r"you move (?:through the door )?to the ([^.\n]+)\.", re.IGNORECASE)
+_FOCUS_MSG_RE = re.compile(r"you focus on (?:the )?([^.\n]+)\.", re.IGNORECASE)
 
 
 def _edge_for_connect_action(action, sw_belief):
@@ -93,6 +99,7 @@ class CognitiveOrganism:
         self._claims_history = {}
         self._reality_history = {}
         self._learned_probe_acc = {"purified": (1.0, 1.0), "raw": (1.0, 1.0)}
+        self._rel_token_rewards = {}
         self._load_persisted()
 
     def __enter__(self):
@@ -193,10 +200,22 @@ class CognitiveOrganism:
             "scanned_rooms": scanned,
             "room_graph": room_graph,
             "focused": False,
+            "focused_object": None,
+            "picked_up_focused": False,
             "connections": set(),
             "circuit_checked": False,
             "bulb_on": None,
             "apparatus": {},
+            "port_edges": [],
+            "port_used": set(),
+            "waited_after_wire": False,
+            "checked_detector": False,
+            "detector_on": None,
+            "detector_obj": None,
+            "tried_detectors": set(),
+            "control_passed": False,
+            "bypass_mode": False,
+            "cached_ports": None,
         }
 
     @staticmethod
@@ -228,19 +247,60 @@ class CognitiveOrganism:
                 sw_belief["scanned_rooms"].add(sw_belief["current_room"])
 
         cur_room = sw_belief["current_room"]
-        if "the door is now open" in msg and action.lower().startswith("open door to "):
-            dest = action[len("open door to "):].strip().lower()
-            if cur_room != "unknown_room":
+        if ("the door is now open" in msg or "already open" in msg) and action.lower().startswith("open "):
+            alow = action.lower().strip()
+            if alow.startswith("open door to "):
+                dest = alow[len("open door to "):].strip()
+            elif alow.endswith(" door"):
+                dest = alow[len("open "):-len(" door")].strip()
+            else:
+                dest = ""
+            if dest and cur_room != "unknown_room":
                 sw_belief["room_graph"][cur_room][dest] = "open"
 
+        if action.strip().lower() in ("look around", "look") or next_obs.entities.get("room_state", {}).get("visible"):
+            comp = classify_port_components(next_obs)
+            if comp["sources"] and comp["detectors"] and len(comp["bridges"]) >= 3:
+                sw_belief["cached_ports"] = (
+                    tuple(comp["sources"]),
+                    tuple(comp["detectors"]),
+                    tuple(comp["bridges"]),
+                    tuple(comp["targets"]),
+                )
         if "you focus on " in msg:
             sw_belief["focused"] = True
+            fm = _FOCUS_MSG_RE.search(msg)
+            if fm:
+                sw_belief["focused_object"] = fm.group(1).strip().lower()
+        if action.lower().startswith("pick up ") and ("to the inventory" in msg or "already in inventory" in msg):
+            if sw_belief.get("focused"):
+                sw_belief["picked_up_focused"] = True
         app = sw_belief.get("apparatus", {})
-        if action == "wait1" and app:
-            if not sw_belief.get("circuit_checked"):
-                app["waited"] = True
-            elif app.get("ctrl_stage") == 3:
-                app["ctrl_stage"] = 4
+        if action == "wait1":
+            sw_belief["waited_after_wire"] = True
+            if app:
+                if not sw_belief.get("circuit_checked"):
+                    app["waited"] = True
+                elif app.get("ctrl_stage") == 3:
+                    app["ctrl_stage"] = 4
+        if action.startswith("disconnect "):
+            disc_obj = action[len("disconnect "):].strip().lower()
+            sw_belief["port_edges"] = [
+                e for e in sw_belief.get("port_edges", []) if e[0][0] != disc_obj and e[1][0] != disc_obj
+            ]
+            sw_belief["port_used"] = {
+                pt for e in sw_belief["port_edges"] for pt in e
+            }
+            sw_belief["waited_after_wire"] = False
+            if disc_obj == sw_belief.get("detector_obj"):
+                sw_belief["tried_detectors"].add(disc_obj)
+                sw_belief["detector_obj"] = None
+                sw_belief["checked_detector"] = False
+                sw_belief["detector_on"] = None
+                sw_belief["bypass_mode"] = False
+                sw_belief["control_passed"] = False
+            elif sw_belief.get("checked_detector") and sw_belief.get("detector_on") is False:
+                sw_belief["bypass_mode"] = True
         if action.startswith("disconnect ") and sw_belief.get("circuit_checked"):
             if app.get("ctrl_stage", 0) == 0:
                 app["ctrl_stage"] = 1
@@ -266,6 +326,13 @@ class CognitiveOrganism:
                     sw_belief["circuit_checked"] = False
                     sw_belief["bulb_on"] = None
         if "is now connected to" in msg:
+            parsed_conn = parse_connect_ports(action)
+            if parsed_conn is not None:
+                (oa, pa), (ob, pb) = parsed_conn
+                sw_belief["port_edges"].append(((oa, pa), (ob, pb)))
+                sw_belief["port_used"].add((oa, pa))
+                sw_belief["port_used"].add((ob, pb))
+                sw_belief["waited_after_wire"] = False
             edge = _edge_for_connect_action(action, sw_belief)
             if edge is not None:
                 sw_belief["connections"].add(edge)
@@ -275,6 +342,19 @@ class CognitiveOrganism:
             elif action == sw_belief.get("pending_ctrl_cmd") and app.get("ctrl_stage") == 2:
                 app["ctrl_stage"] = 3
                 sw_belief["pending_ctrl_cmd"] = None
+        if action.lower().startswith("look at ") and ("which is on" in msg or "which is off" in msg):
+            det_name = action[len("look at "):].strip().lower()
+            is_on = "which is on" in msg
+            if not sw_belief.get("bypass_mode"):
+                sw_belief["detector_obj"] = det_name
+                sw_belief["detector_on"] = is_on
+                sw_belief["checked_detector"] = True
+            else:
+                if is_on:
+                    sw_belief["control_passed"] = True
+                else:
+                    sw_belief["tried_detectors"].add(det_name)
+                    sw_belief["detector_obj"] = det_name
         if action.lower().startswith("look at ") and "light bulb" in action.lower():
             app_bulb = app.get("bulb", "")
             if not app_bulb or app_bulb in action.lower():
@@ -345,6 +425,7 @@ class CognitiveOrganism:
                 "episode_state_actions": episode_state_actions,
                 "visited_rooms": visited_rooms,
                 "sw_belief": sw_belief,
+                "rel_token_rewards": self._rel_token_rewards,
                 "step_limit": step_limit,
                 "is_learning": learn,
                 "learned_purified_probe_acc": pur_acc,
@@ -369,6 +450,18 @@ class CognitiveOrganism:
                 self._update_sw_belief(sw_belief, action, step_res, obs, next_obs)
 
             outcome_label = self._outcome_label(verb, step_res, prev_obs=obs)
+            if learn and "goal" in obs.entities and verb == "focus_on":
+                _, raw_roles = parse_relational_action(action)
+                p_name = re.split(r"\s+(?:in|on|containing)\s+", raw_roles.get("primary", ""), maxsplit=1)[0].strip()
+                if "door" not in p_name and "room" not in p_name:
+                    for tok in p_name.split():
+                        if len(tok) >= 3:
+                            rec = self._rel_token_rewards.setdefault(tok, [0.0, 0, 0])
+                            if step_res.reward > 0:
+                                rec[0] += float(step_res.reward)
+                            elif step_res.reward < -20.0:
+                                rec[1] += 1
+                            rec[2] += 1
             post_feats = (
                 lift_action_roles(next_obs, action)[1]
                 if "goal" in next_obs.entities

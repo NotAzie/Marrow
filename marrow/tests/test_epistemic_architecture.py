@@ -1,6 +1,7 @@
 """Comprehensive tests for SQLite store, consequential arenas, and EPCP cognition."""
 
 import contextlib
+from dataclasses import replace
 import importlib.util
 import io
 import json
@@ -14,17 +15,31 @@ from marrow.envs.code_arena import CodeArenaEnv
 from marrow.envs.scienceworld_env import parse_scienceworld_observation
 from marrow.envs.social_arena import SocialArenaEnv
 from marrow.epistemic.abstraction import MDLAbstractor, SkillInducer, TrajectoryKernelModel
-from marrow.epistemic.beliefs_v2 import AdaptiveTrustEngine, BOCPDTrustEngine, BayesianBeliefEngine, LazyBeliefEvaluator
+from marrow.epistemic.beliefs_v2 import (
+    AdaptiveTrustEngine,
+    BOCPDTrustEngine,
+    BayesianBeliefEngine,
+    HybridTrustEngine,
+    LazyBeliefEvaluator,
+    RegimeSwitchingTrustEngine,
+)
 from marrow.epistemic.causal import CausalModel
 from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.hypotheses import HypothesisEngine
 from marrow.epistemic.organism import CognitiveOrganism
 from marrow.epistemic.self_improve import SelfImprovementEngine
-from marrow.epistemic.text_grounding import lift_action_roles, parse_relational_action
+from marrow.epistemic.text_grounding import (
+    ContrastiveTextGrounder,
+    classify_port_components,
+    lift_action_roles,
+    parse_connect_ports,
+    parse_relational_action,
+)
 from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
 from marrow.epistemic.unified_world import UnifiedWorldModel
 from marrow.main import main as marrow_main
 from marrow.memory.sqlite_store import open_store
+from marrow.research import beliefs as legacy_beliefs
 
 HAS_SCIENCEWORLD = importlib.util.find_spec("scienceworld") is not None
 
@@ -826,6 +841,106 @@ class TestUnifiedCognitionAndCatalystLab(unittest.TestCase):
             ["look around"],
         )
         self.assertIn("water", ent_boil["goal"]["targets"])
+
+    def test_regime_switching_and_hybrid_trust_engines_beat_stationary_and_persist(self):
+        hmm = RegimeSwitchingTrustEngine(switch_prior=0.10)
+        hyb = HybridTrustEngine()
+        stat = BayesianBeliefEngine()
+        with SocialArenaEnv(step_limit=15, mode="strategic") as senv:
+            for v in range(60):
+                senv.reset(seed=20261203, options={"variation": v, "regime": "test"})
+                pid = f"sw:{v}"
+                senv.step_result("query_agent tactical_deceiver")
+                c = senv.observe().entities["informants"]["tactical_deceiver"]
+                claimed = c == "conductive"
+                truth = bool(senv.oracle_metrics()["true_conductive"])
+                for eng in (hmm, hyb, stat):
+                    eng.record_claim(pid, "tactical_deceiver", claimed, tick=v)
+                    eng.verify_against_reality(pid, truth)
+        self.assertLess(hmm.calibration_report()["brier_score"], stat.calibration_report()["brier_score"])
+        self.assertLess(hyb.calibration_report()["brier_score"], stat.calibration_report()["brier_score"])
+        hyb_copy = HybridTrustEngine()
+        hyb_copy.load_state(hyb.export_state())
+        self.assertAlmostEqual(
+            hyb_copy.source_reliability("tactical_deceiver"),
+            hyb.source_reliability("tactical_deceiver"),
+            places=9,
+        )
+
+    def test_contrastive_text_grounder_recovers_raw_text_catalyst_lab(self):
+        grounder = ContrastiveTextGrounder()
+
+        class _TextOnlyEnv:
+            env_id = "raw_text_only"
+
+            def __init__(self, inner):
+                self._inner = inner
+                self._last = None
+
+            def reset(self, *, seed=None, options=None):
+                g, info = self._inner.reset(seed=seed, options=options)
+                obs = self._inner.observe()
+                self._last = replace(obs, entities=grounder.start_episode(obs.text, obs.legal_actions))
+                return g, info
+
+            def observe(self):
+                return self._last
+
+            def legal_actions(self):
+                return self._inner.legal_actions()
+
+            def step_result(self, action):
+                r = self._inner.step_result(action)
+                self._last = replace(r.observation, entities=grounder.observe_transition(action, r.observation.text))
+                return replace(r, observation=self._last)
+
+            def oracle_metrics(self):
+                return self._inner.oracle_metrics()
+
+        with tempfile.TemporaryDirectory() as td, CatalystLabEnv(step_limit=20) as base:
+            env = _TextOnlyEnv(base)
+            with CognitiveOrganism(db_path=Path(td) / "cg.db", seed=20261203, planner_mode="unified") as org:
+                for v in range(20):
+                    org.run_episode(env, variation=v, regime="train", learn=True)
+                org.consolidate()
+                test_rows = [org.run_episode(env, variation=v, regime="test", learn=False) for v in range(10)]
+        self.assertGreaterEqual(sum(r["external_score"] for r in test_rows) / len(test_rows), 80.0)
+
+    def test_classify_port_components_discovers_sources_detectors_bridges_syntactically(self):
+        self.assertEqual(
+            parse_connect_ports("connect terminal 1 in yellow wire to cathode in blue light bulb"),
+            (("yellow wire", "terminal 1"), ("blue light bulb", "cathode")),
+        )
+        obs = {
+            "entities": {
+                "goal": {"targets": ("unknown substance o",)},
+                "room_state": {
+                    "visible": (
+                        "table. on the table is: a battery, a blue light bulb, which is off, a yellow wire",
+                        "unknown substance o",
+                    )
+                },
+            },
+            "legal_actions": (
+                "connect anode in battery to terminal 1 in yellow wire",
+                "connect battery cathode to terminal 2 in yellow wire",
+                "connect terminal 1 in yellow wire to cathode in blue light bulb",
+                "connect anode in blue light bulb to unknown substance",
+            ),
+        }
+        comp = classify_port_components(obs)
+        self.assertEqual(comp["sources"], ["battery"])
+        self.assertEqual(comp["detectors"], ["blue light bulb"])
+        self.assertEqual(comp["bridges"], ["yellow wire"])
+        self.assertEqual(comp["targets"], ["unknown substance"])
+
+    def test_natlog_z3_contradiction_handles_antonyms_morphology_temporal_and_numeric_bounds(self):
+        self.assertTrue(legacy_beliefs._conflicts("The compound is safe to temper", "The compound is hazardous to temper"))
+        self.assertTrue(legacy_beliefs._conflicts("Reaction output remained stable", "Reaction vessel exploded immediately"))
+        self.assertTrue(legacy_beliefs._conflicts("Annealing precedes assay", "Assay precedes annealing"))
+        self.assertFalse(legacy_beliefs._conflicts("Annealing precedes assay", "Assay runs after annealing"))
+        self.assertTrue(legacy_beliefs._conflicts("Sensor yield exceeds 80.0", "Sensor yield is below 40.0"))
+        self.assertFalse(legacy_beliefs._conflicts("Copper wire conducts electricity", "Glass insulator blocks current"))
 
 
 if __name__ == "__main__":

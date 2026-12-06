@@ -1273,3 +1273,14 @@ Across `unified_cognition_experiment.py` and `phase0_frontier_experiments.py` (`
   2. *Lexical Contradiction Blind Spot (`F4`):* `research/beliefs._conflicts` gets `0.5455` recall overall (`1.0` precision) and `0.0` recall on non-negated semantic antonymy/paraphrase across 16 probes.
   3. *Strategic Equilibrium ToM (`F2`):* Passive run-length filtering reduces `tactical_deceiver_single` Brier (`0.26082 -> 0.20122`), leaving belief-aware game-theoretic opponents open.
   4. *Phenomenal Consciousness / Subjective Emotion / Metaphysical Free Will / Open-Source Self-Modification (`Unknown` / `Absent`):* No current scientific operationalization renders `Qualia`, `Phenomenal consciousness`, `Sentience`, `Subjective emotion`, `Free will`, or `Lived empathy` falsifiable within software benchmarks; `Autopoiesis` and arbitrary unverified source rewriting remain explicitly `Absent` / bounded by locked external verification.
+
+### 3. Second-Pass Frontier Exhaustion (`2026-12-07`)
+
+After challenging all preliminary Phase 0 plateaus with competing algorithms from literature (`phase0_frontier_experiments.py`), three of the four frontiers proved **engineering/algorithmic gaps and were solved**:
+
+| Frontier | Prior Baseline | Upgraded Mechanism | Measured Result | True Remaining Boundary |
+| --- | --- | --- | --- | --- |
+| **F1 Relational Planning** | `test-conductivity`: `60.0` (`0/10`); `find-living-thing`: `22.33` | Syntactic port-role cycle + Popper bypass + 2-phase `search/drop` BFS + focus reward attribution | `conductivity 300–309`: **`100.0` (`10/10`)**; `find-living`: **`94.33`** (`2/3`) | Continuous thermodynamic multi-step procedures (`boil 0–2`: `3.0`) |
+| **F2 Strategic ToM** | `BOCPD`: `0.2096` (`tactical`), `0.0688` (`team`) | `RegimeSwitchingTrustEngine` (Sticky-HMM) & `HybridTrustEngine` (Sticky BMA) | `tactical`: **`0.1811`** (near ~`0.1615` switch bound); `team`: **`0.0534`** (`0.0491` ECE BMA) | Feedback-reactive adversary (`0.2525–0.2586` vs maximin `0.2377`) requires minimax randomization |
+| **F4-A Contradiction** | `naive_lexical`: `0.5455` F1 | NatLog morphology/pole canonicalization + Z3 temporal/numeric solver (`research/beliefs.py`) | `24`-probe: **`0.8966` F1** (`1.0` prec, `0.8125` rec vs char-3gram `0.6667`) | Out-of-lexicon world-knowledge paraphrases (`0.0` open NLI recall without pretrained Transformer NLI) |
+| **F4-B Raw Grounding** | `raw_text_bag`: `13.33` (`56.67%`) | `ContrastiveTextGrounder` differential `slot_<verb>` induction (`text_grounding.py`) | Raw-text `CatalystLab` & `CausalLab` (3 seeds): **`86.67` (`93.33%`)** = oracle entity parity | Dense continuous sensorimotor perception beyond text streams |
