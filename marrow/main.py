@@ -25,6 +25,18 @@ def main(argv=None):
     resolved = config.settings()
 
     seed = resolved["seed"] if args.seed is None else args.seed
+    if args.runtime_bench:
+        from marrow.runtime.bench import run_benchmarks
+        print(json.dumps(run_benchmarks(), indent=2, sort_keys=True))
+        return 0
+    if args.recover:
+        from marrow.runtime.transactions import TransactionCoordinator
+        coord = TransactionCoordinator(resolved["data_root"], resolved["sandbox_root"])
+        rec = coord.recover()
+        _recover_interrupted_transition()
+        out = {"status": rec["status"], "checkpoint_id": rec.get("checkpoint_id")}
+        print(json.dumps(out, sort_keys=True) if args.json else f"Recovered: {out['status']}")
+        return 0
     if args.epcp or args.unified:
         if args.episodes < 1:
             parser.error("--episodes must be >= 1")
@@ -38,6 +50,9 @@ def main(argv=None):
         parser.error("--interval must be >= 0")
 
     state_path = Path(resolved["data_root"]) / "state.json"
+    if (Path(resolved["data_root"]) / "txn_intent.json").is_file():
+        from marrow.runtime.transactions import TransactionCoordinator
+        TransactionCoordinator(resolved["data_root"], resolved["sandbox_root"]).recover()
     _recover_interrupted_transition()
     state = _load_state(state_path, args.seed)
     if state is None:
@@ -174,6 +189,10 @@ def _parser():
                         help="number of --epcp training episodes to run before consolidating (default: 5)")
     parser.add_argument("--db", default=None,
                         help="optional SQLite path for --epcp (default: $MARROW_DATA/marrow.db)")
+    parser.add_argument("--runtime-bench", action="store_true",
+                        help="run Phase 1 Core Runtime micro/macro benchmarks and print JSON")
+    parser.add_argument("--recover", action="store_true",
+                        help="execute 2PC intent and protected-checkpoint crash recovery and exit")
     return parser
 
 

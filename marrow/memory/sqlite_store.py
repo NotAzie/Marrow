@@ -12,6 +12,7 @@ from marrow.storage import mkdir_durable
 
 _FTS_TOKEN = re.compile(r"[a-z0-9_]+")
 _MAX_DB_CHECKPOINTS = 32
+DB_SCHEMA_VERSION = 1
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS episodes (
@@ -131,6 +132,33 @@ class CognitiveStore:
         self._conn = self._connect()
         with self._conn:
             self._conn.executescript(_SCHEMA_SQL)
+            self._migrate_schema()
+
+    def _migrate_schema(self):
+        """Record and enforce forward SQLite PRAGMA user_version schema versioning."""
+        cur_ver = int(self._conn.execute("PRAGMA user_version").fetchone()[0])
+        if cur_ver > DB_SCHEMA_VERSION:
+            raise ValueError(
+                f"CognitiveStore schema version {cur_ver} exceeds supported {DB_SCHEMA_VERSION}"
+            )
+        if cur_ver < DB_SCHEMA_VERSION:
+            self._conn.execute(f"PRAGMA user_version = {DB_SCHEMA_VERSION}")
+
+    def schema_version(self):
+        """Return active SQLite PRAGMA user_version schema number."""
+        return int(self._conn.execute("PRAGMA user_version").fetchone()[0])
+
+    def integrity_check(self):
+        """Verify SQLite B-tree/page structural integrity via PRAGMA quick_check."""
+        rows = [row[0] for row in self._conn.execute("PRAGMA quick_check").fetchall()]
+        return {"ok": rows == ["ok"], "details": rows}
+
+    def wal_checkpoint(self, mode="PASSIVE"):
+        """Flush WAL frames cleanly back into main DB (`PASSIVE`/`FULL`/`RESTART`/`TRUNCATE`)."""
+        if mode not in ("PASSIVE", "FULL", "RESTART", "TRUNCATE"):
+            raise ValueError(f"invalid WAL checkpoint mode {mode!r}")
+        row = self._conn.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
+        return {"busy": int(row[0]), "log_frames": int(row[1]), "checkpointed_frames": int(row[2])}
 
     def _connect(self):
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)

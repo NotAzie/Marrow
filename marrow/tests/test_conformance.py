@@ -77,6 +77,17 @@ MODULES = (
     "research/social.py",
     "self/improvement.py",
     "comms/report.py",
+    "runtime/versioning.py",
+    "runtime/events.py",
+    "runtime/telemetry.py",
+    "runtime/scheduler.py",
+    "runtime/plugins.py",
+    "runtime/transactions.py",
+    "runtime/isolation.py",
+    "runtime/repro.py",
+    "runtime/diagnostics.py",
+    "runtime/bench.py",
+    "runtime/kernel.py",
     "config.py",
     "storage.py",
     "main.py",
@@ -265,6 +276,55 @@ SIGNATURES = {
         "get": ("proposal_id",),
     },
     "comms/report.py": {"digest": ("state",)},
+    "runtime/versioning.py": {
+        "parse_semver": ("version",),
+        "compatible_version": ("requirement", "actual"),
+        "state_digest": ("state_or_dict",),
+        "diff_states": ("before", "after"),
+        "migrate_state_payload": ("payload",),
+        "compare_and_swap": ("read_fn", "write_fn", "expected_digest", "updater"),
+    },
+    "runtime/events.py": {
+        "RuntimeEvent": ("seq", "sim_time", "wall_time", "topic", "payload", "trace_id", "span_id", "cause_seq"),
+        "EventBus": ("log_path", "max_queue", "clock"),
+    },
+    "runtime/telemetry.py": {
+        "StructuredLogger": ("log_path", "ring_size", "max_bytes", "redact_keys"),
+        "MetricsRegistry": ("max_hist_samples",),
+        "Tracer": ("clock", "metrics", "max_spans"),
+    },
+    "runtime/scheduler.py": {
+        "SimulatedClock": ("start",),
+        "split_seed": ("parent_seed", "labels"),
+        "Scheduler": ("clock", "rate_limit_per_sec", "max_burst", "age_boost_per_sec"),
+    },
+    "runtime/plugins.py": {
+        "PluginManifest": ("name", "version", "api_requirement", "permissions", "depends_on", "hooks"),
+        "PluginManager": ("allowed_permissions", "api_version", "failure_limit"),
+    },
+    "runtime/transactions.py": {
+        "TransactionCoordinator": ("data_root", "sandbox_root", "store"),
+    },
+    "runtime/isolation.py": {
+        "SandboxQuota": ("max_files", "max_total_bytes"),
+        "run_isolated": ("argv", "cwd", "timeout", "cpu_seconds", "memory_mb", "max_file_mb", "max_fds"),
+    },
+    "runtime/repro.py": {
+        "capture_manifest": ("seed", "config", "code_root"),
+        "verify_reproducibility": ("run_fn", "seed", "repeats"),
+    },
+    "runtime/diagnostics.py": {
+        "profile_callable": ("fn", "args", "kwargs", "top_n"),
+        "diff_checkpoints": ("cp_a", "cp_b"),
+        "export_debug_bundle": ("out_dir", "kernel"),
+    },
+    "runtime/bench.py": {
+        "run_benchmarks": ("n_files", "n_events", "n_tasks"),
+        "main": ("argv",),
+    },
+    "runtime/kernel.py": {
+        "RuntimeKernel": ("data_root", "sandbox_root", "seed", "use_sim_clock", "allowed_permissions"),
+    },
     "config.py": {"settings": ("env",)},
     "storage.py": {
         "fsync_directory": ("path",),

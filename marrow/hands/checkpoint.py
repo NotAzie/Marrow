@@ -1,10 +1,17 @@
 """State checkpoints. Contract: contracts/hands/checkpoint.md"""
 
+import contextlib
 import hashlib
 import json
 import os
 import re
+import threading
 from pathlib import Path
+
+try:
+    import fcntl as _fcntl
+except ImportError:
+    _fcntl = None
 
 from marrow.storage import atomic_write_bytes as _atomic_write_bytes
 from marrow.storage import atomic_write_text as _atomic_write_text
@@ -17,9 +24,11 @@ DEFAULT_SANDBOX = Path(__file__).resolve().parents[1] / "workspace"
 _CHECKPOINT_DIR = "checkpoints"
 _BLOB_DIR = "blobs"
 _PROTECTED_FILE = "protected.json"
+_LOCK_FILE = ".checkpoint.lock"
 _ID = re.compile(r"cp-[1-9][0-9]*")
 _SHA = re.compile(r"[0-9a-f]{64}")
 _APPEND_ONLY_LOGS = frozenset({"episodic.jsonl", "journal.jsonl", "narrative.jsonl"})
+_SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
 # Snapshots are bounded: a long run would otherwise grow without limit. Content
 # is stored once per distinct version, so the newest snapshot is never evicted
@@ -28,29 +37,59 @@ MAX_CHECKPOINTS = 20
 _BLOB_REF_ROOT = None
 _BLOB_REF_COUNTS = {}
 _CHECKPOINT_BLOBS = {}
+_STAT_CACHE = {}
+_STAT_CACHE_ENABLED = True
+_LOCK_STATE = threading.local()
+
+
+@contextlib.contextmanager
+def _locked():
+    """Acquire a re-entrant advisory POSIX lock on the checkpoint directory."""
+    depth = getattr(_LOCK_STATE, "depth", 0)
+    if depth > 0 or _fcntl is None:
+        _LOCK_STATE.depth = depth + 1
+        try:
+            yield
+        finally:
+            _LOCK_STATE.depth = depth
+        return
+    directory = _checkpoint_dir()
+    mkdir_durable(directory)
+    lock_path = directory / _LOCK_FILE
+    _LOCK_STATE.depth = 1
+    try:
+        with lock_path.open("a+", encoding="utf-8") as handle:
+            _fcntl.flock(handle.fileno(), _fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                _fcntl.flock(handle.fileno(), _fcntl.LOCK_UN)
+    finally:
+        _LOCK_STATE.depth = 0
 
 
 def save(state):
     """Snapshot `state`, the data root and the sandbox root; return the id."""
-    cache_ready = _ensure_blob_refs()
-    directory = _checkpoint_dir()
-    mkdir_durable(directory)
-    checkpoint_id = _next_id()
-    roots = _manifest()
-    payload = {
-        "id": checkpoint_id,
-        "state": _state_fields(state),
-        "roots": roots,
-    }
-    try:
-        _write_atomic(_path(checkpoint_id), payload)
-    except BaseException:
-        _collect_blobs()
-        raise
-    if cache_ready:
-        _remember_checkpoint(checkpoint_id, roots)
-    _prune()
-    return checkpoint_id
+    with _locked():
+        cache_ready = _ensure_blob_refs()
+        directory = _checkpoint_dir()
+        mkdir_durable(directory)
+        checkpoint_id = _next_id()
+        roots = _manifest()
+        payload = {
+            "id": checkpoint_id,
+            "state": _state_fields(state),
+            "roots": roots,
+        }
+        try:
+            _write_atomic(_path(checkpoint_id), payload)
+        except BaseException:
+            _collect_blobs()
+            raise
+        if cache_ready:
+            _remember_checkpoint(checkpoint_id, roots)
+        _prune()
+        return checkpoint_id
 
 
 def restore(id):
@@ -258,11 +297,42 @@ def _walk_root(root, skip_checkpoints):
         return
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root).as_posix()
-        if skip_checkpoints and relative.split("/")[0] == _CHECKPOINT_DIR:
+        top = relative.split("/")[0]
+        if skip_checkpoints and (
+            top == _CHECKPOINT_DIR
+            or top == "db_checkpoints"
+            or relative.endswith(_SQLITE_SIDECARS)
+        ):
             continue
         if not path.is_file() or path.is_symlink():
             continue
         yield relative, path
+
+
+def _scandir_files(root, skip_checkpoints):
+    """Fast `os.scandir` walk yielding `(relative_posix, path_str, stat_result)` sorted cleanly."""
+    if not root.is_dir():
+        return []
+    out = []
+    root_str = os.fspath(root)
+    stack = [("", root_str)]
+    while stack:
+        rel_dir, cur_dir = stack.pop()
+        with os.scandir(cur_dir) as it:
+            entries = sorted(it, key=lambda e: e.name)
+        for entry in entries:
+            rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+            top = rel.split("/", 1)[0]
+            if skip_checkpoints and (top == _CHECKPOINT_DIR or top == "db_checkpoints" or rel.endswith(_SQLITE_SIDECARS)):
+                continue
+            if entry.is_symlink():
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                stack.append((rel, entry.path))
+            elif entry.is_file(follow_symlinks=False):
+                out.append((rel, entry.path, entry.stat(follow_symlinks=False)))
+    out.sort(key=lambda item: item[0])
+    return out
 
 
 def _blob_path(digest):
@@ -297,17 +367,31 @@ def _read_blob(checkpoint_id, name, blob):
 
 
 def _manifest():
-    """Snapshot ordinary bytes and record append-only logs by their offsets."""
+    """Snapshot ordinary bytes (with scandir + hoisted root key + inode/mtime/size cache) and append-only logs."""
     manifest = {}
+    root_key = _ref_root_key()
     for name, path in _roots():
         files = {}
-        for relative, file_path in _walk_root(path, name == "data"):
+        for relative, file_path_str, st in _scandir_files(path, name == "data"):
             if name == "data" and relative in _APPEND_ONLY_LOGS:
-                files[relative] = {"append_only": True, "size": file_path.stat().st_size}
+                files[relative] = {"append_only": True, "size": st.st_size}
                 continue
-            data = file_path.read_bytes()
+            cache_key = (file_path_str, root_key)
+            cached = _STAT_CACHE.get(cache_key) if _STAT_CACHE_ENABLED else None
+            if (
+                cached is not None
+                and cached[0] == st.st_ino
+                and cached[1] == st.st_mtime_ns
+                and cached[2] == st.st_size
+                and (_BLOB_REF_COUNTS.get(cached[3], 0) > 0 or _blob_path(cached[3]).is_file())
+            ):
+                files[relative] = {"sha256": cached[3], "size": st.st_size}
+                continue
+            data = Path(file_path_str).read_bytes()
             digest = hashlib.sha256(data).hexdigest()
             _put_blob(digest, data)
+            if _STAT_CACHE_ENABLED:
+                _STAT_CACHE[cache_key] = (st.st_ino, st.st_mtime_ns, len(data), digest)
             files[relative] = {"sha256": digest, "size": len(data)}
         manifest[name] = files
     return manifest
@@ -415,16 +499,18 @@ def _remember_checkpoint(checkpoint_id, roots):
 
 def _revert(checkpoint_id):
     """Put the checkpointed roots back to the snapshot; returns (state, manifest)."""
-    record = _load(checkpoint_id)
-    recorded = record["roots"]
+    with _locked():
+        record = _load(checkpoint_id)
+        recorded = record["roots"]
 
-    for name, path in _roots():
-        files = recorded.get(name, {})
-        if not path.is_dir() and not files:
-            continue
-        _revert_root(path, files, name == "data", checkpoint_id)
+        for name, path in _roots():
+            files = recorded.get(name, {})
+            if not path.is_dir() and not files:
+                continue
+            _revert_root(path, files, name == "data", checkpoint_id)
 
-    return record["state"], recorded
+        _STAT_CACHE.clear()
+        return record["state"], recorded
 
 
 def _revert_root(root, files, skip_checkpoints, checkpoint_id):

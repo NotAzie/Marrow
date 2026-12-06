@@ -1,0 +1,16 @@
+# runtime/telemetry.py
+
+**Purpose:** Capture redacting size-rotating structured JSONL logs, counters/gauges/quantile histograms, and OpenTelemetry-style trace spans.
+
+**Signature:**
+- `StructuredLogger(log_path=None, ring_size=512, max_bytes=1_048_576, redact_keys=...)`
+- `MetricsRegistry(max_hist_samples=2048)`
+- `Tracer(clock=None, metrics=None, max_spans=1024)`
+
+**Inputs:** Log severity/subsystem/message, numeric telemetry observations, and trace span names/attributes.
+
+**Outputs:** Structured log records, metric quantile snapshots (`p50`, `p95`, `p99`), and nested parent-child span traces.
+
+**Failure modes:** Invalid severity levels or non-finite metric samples raise `ValueError`.
+
+**Invariant:** Sensitive keys (`password`, `token`, `secret`, `api_key`, `authorization`) are redacted before storage; span IDs use deterministic hashing without nondeterministic RNG APIs.

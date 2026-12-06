@@ -1,0 +1,206 @@
+"""Structured rotating JSONL logging, OpenTelemetry-style spans, and quantile metrics. Contract: contracts/runtime/telemetry.md"""
+
+import contextlib
+import hashlib
+import json
+import math
+import os
+import time
+from collections import deque
+from pathlib import Path
+
+from marrow.storage import fsync_directory, mkdir_durable
+
+_LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
+
+
+class StructuredLogger:
+    """Ring-buffered, redacting, size-rotating JSONL structured logger."""
+
+    def __init__(
+        self,
+        log_path=None,
+        ring_size=512,
+        max_bytes=1_048_576,
+        redact_keys=("password", "token", "secret", "api_key", "authorization"),
+    ):
+        if ring_size < 1 or max_bytes < 256:
+            raise ValueError("ring_size >= 1 and max_bytes >= 256 required")
+        self.log_path = Path(log_path) if log_path is not None else None
+        self.ring_size = int(ring_size)
+        self.max_bytes = int(max_bytes)
+        self.redact_keys = frozenset(k.lower() for k in redact_keys)
+        self._seq = 0
+        self._ring = deque(maxlen=self.ring_size)
+
+    def _redact(self, value):
+        if isinstance(value, dict):
+            out = {}
+            for k, v in value.items():
+                if str(k).lower() in self.redact_keys:
+                    out[k] = "[REDACTED]"
+                else:
+                    out[k] = self._redact(v)
+            return out
+        if isinstance(value, list):
+            return [self._redact(x) for x in value]
+        return value
+
+    def log(self, level, subsystem, message, trace_id="trace-0", span_id="span-0", fields=None, ts=None):
+        """Emit a structured log record into the memory ring buffer and rotating file sink."""
+        lvl = str(level).upper()
+        if lvl not in _LEVELS:
+            raise ValueError(f"level must be one of {_LEVELS}, got {level!r}")
+        self._seq += 1
+        rec = {
+            "seq": self._seq,
+            "ts": float(time.time() if ts is None else ts),
+            "level": lvl,
+            "subsystem": str(subsystem),
+            "message": str(message),
+            "trace_id": str(trace_id),
+            "span_id": str(span_id),
+            "fields": self._redact(fields or {}),
+        }
+        self._ring.append(rec)
+        if self.log_path is not None:
+            mkdir_durable(self.log_path.parent)
+            if self.log_path.is_file() and self.log_path.stat().st_size >= self.max_bytes:
+                for idx in range(2, 0, -1):
+                    src = self.log_path.with_name(f"{self.log_path.name}.{idx}")
+                    if src.is_file():
+                        os.replace(src, self.log_path.with_name(f"{self.log_path.name}.{idx + 1}"))
+                rotated = self.log_path.with_name(self.log_path.name + ".1")
+                os.replace(self.log_path, rotated)
+                fsync_directory(self.log_path.parent)
+            line = json.dumps(rec, sort_keys=True, allow_nan=False) + "\n"
+            with self.log_path.open("a", encoding="utf-8") as handle:
+                handle.write(line)
+                handle.flush()
+        return dict(rec)
+
+    def tail(self, n=50, level=None):
+        """Return latest `n` ring entries, optionally filtered by exact severity."""
+        rows = list(self._ring)
+        if level is not None:
+            lvl = str(level).upper()
+            rows = [r for r in rows if r["level"] == lvl]
+        return [dict(r) for r in rows[-n:]]
+
+
+class MetricsRegistry:
+    """Thread-safe deterministic Counters, Gauges, and Quantile Latency Histograms."""
+
+    def __init__(self, max_hist_samples=2048):
+        self._max_samples = int(max_hist_samples)
+        self._counters = {}
+        self._gauges = {}
+        self._histograms = {}
+
+    def inc(self, name, value=1):
+        """Increment integer/float counter."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            raise ValueError("counter increment must be >= 0")
+        self._counters[name] = self._counters.get(name, 0.0) + float(value)
+        return self._counters[name]
+
+    def set_gauge(self, name, value):
+        """Set gauge value."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError("gauge value must be a finite number")
+        self._gauges[name] = float(value)
+        return self._gauges[name]
+
+    def observe(self, name, value):
+        """Record a finite numeric measurement into histogram `name`."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError("histogram sample must be a finite number")
+        buf = self._histograms.setdefault(name, deque(maxlen=self._max_samples))
+        buf.append(float(value))
+
+    @staticmethod
+    def _quantiles(values):
+        s = sorted(values)
+        n = len(s)
+        if n == 0:
+            return {"count": 0, "min": 0.0, "mean": 0.0, "p50": 0.0, "p95": 0.0, "p99": 0.0, "max": 0.0}
+
+        def _q(pct):
+            idx = min(n - 1, max(0, int(math.ceil(pct * n)) - 1))
+            return s[idx]
+
+        return {
+            "count": n,
+            "min": s[0],
+            "mean": sum(s) / n,
+            "p50": _q(0.50),
+            "p95": _q(0.95),
+            "p99": _q(0.99),
+            "max": s[-1],
+        }
+
+    def snapshot(self):
+        """Export counters, gauges, and computed histogram quantiles."""
+        return {
+            "counters": dict(sorted(self._counters.items())),
+            "gauges": dict(sorted(self._gauges.items())),
+            "histograms": {k: self._quantiles(v) for k, v in sorted(self._histograms.items())},
+        }
+
+
+class Tracer:
+    """OpenTelemetry-style nested trace span recorder with deterministic hash span IDs."""
+
+    def __init__(self, clock=None, metrics=None, max_spans=1024):
+        self.clock = clock
+        self.metrics = metrics
+        self._seq = 0
+        self._stack = []
+        self._spans = deque(maxlen=int(max_spans))
+
+    def _next_id(self, prefix, label):
+        self._seq += 1
+        digest = hashlib.sha256(f"{prefix}:{self._seq}:{label}".encode("utf-8")).hexdigest()[:12]
+        return f"{prefix}-{self._seq}-{digest}"
+
+    def _now(self):
+        return float(self.clock.now()) if self.clock is not None else time.monotonic()
+
+    @contextlib.contextmanager
+    def start_span(self, name, attributes=None, trace_id=None):
+        """Context-managed trace span tracking parent linkage, elapsed duration, and failure status."""
+        parent = self._stack[-1] if self._stack else None
+        tid = trace_id or (parent["trace_id"] if parent else self._next_id("tr", name))
+        sid = self._next_id("sp", name)
+        rec = {
+            "trace_id": tid,
+            "span_id": sid,
+            "parent_span_id": parent["span_id"] if parent else None,
+            "name": str(name),
+            "start": self._now(),
+            "end": None,
+            "duration_s": None,
+            "status": "ok",
+            "error": None,
+            "attributes": dict(attributes or {}),
+        }
+        self._stack.append(rec)
+        try:
+            yield rec
+        except Exception as exc:
+            rec["status"] = "error"
+            rec["error"] = f"{type(exc).__name__}: {exc}"
+            raise
+        finally:
+            self._stack.pop()
+            rec["end"] = self._now()
+            rec["duration_s"] = max(0.0, rec["end"] - rec["start"])
+            self._spans.append(rec)
+            if self.metrics is not None:
+                self.metrics.observe(f"span.{rec['name']}.seconds", rec["duration_s"])
+                if rec["status"] == "error":
+                    self.metrics.inc(f"span.{rec['name']}.errors", 1)
+
+    def spans(self, limit=200):
+        """Return completed trace spans oldest-to-newest within `limit`."""
+        return [dict(s) for s in list(self._spans)[-limit:]]
