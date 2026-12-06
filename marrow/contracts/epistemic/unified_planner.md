@@ -11,4 +11,4 @@
 
 **Failure modes:** Empty `legal_actions` or negative hyperparameters raise `ValueError`.
 
-**Invariant:** Zero factored-arena verb names (`purify`, `probe_conductivity`, `anneal`, `assay`, `run_smoke`, `apply_patch`) appear in the planner; multi-step preparatory chains emerge strictly from rolled-out information gain and Z3 safety reduction.
+**Invariant:** Zero factored-arena verb names (`purify`, `probe_conductivity`, `anneal`, `assay`, `run_smoke`, `apply_patch`) and zero scripted ScienceWorld circuit policies (`_desired_relational_action`) appear in the planner; multi-step preparatory chains emerge strictly from rolled-out information gain and Z3 safety reduction, while relational tasks fall back to spatial BFS + Hypothesis/Skill inference.

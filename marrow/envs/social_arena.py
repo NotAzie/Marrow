@@ -19,7 +19,14 @@ _DRIFT_NAMES = (
     "gradual_drifter",
     "oscillator",
 )
-_MODES = ("standard", "adversarial", "oscillatory", "drift")
+_STRATEGIC_NAMES = (
+    "honest_analyst",
+    "tactical_deceiver",
+    "rotating_colluder_1",
+    "rotating_colluder_2",
+    "rotating_colluder_3",
+)
+_MODES = ("standard", "adversarial", "oscillatory", "drift", "strategic")
 
 
 class SocialArenaEnv(ConsequentialEnv):
@@ -71,6 +78,8 @@ class SocialArenaEnv(ConsequentialEnv):
             return ()
         if self.mode == "adversarial":
             names = _ADVERSARIAL_NAMES
+        elif self.mode == "strategic":
+            names = _STRATEGIC_NAMES
         elif self.mode in ("oscillatory", "drift"):
             names = _DRIFT_NAMES
         else:
@@ -186,6 +195,18 @@ class SocialArenaEnv(ConsequentialEnv):
             # Alternates regime every 10 variations (honest 0..9, deceptive 10..19, etc.).
             acc = 0.92 if ((self._variation // 10) % 2 == 0) else 0.08
             pred = true_cond if self._rng.float() < acc else (not true_cond)
+        elif agent_name == "tactical_deceiver":
+            # Credibility-exploiting strategy: builds trust on early window (phase < 8) then defects sharply.
+            acc = 0.95 if (self._variation % 15) < 8 else 0.05
+            pred = true_cond if self._rng.float() < acc else (not true_cond)
+        elif agent_name.startswith("rotating_colluder_"):
+            # Correlated clique rotates between truthful phase and shared deceptive draw every 15 episodes.
+            clone_rng = Rng(self._variation * 1009 + 29)
+            hostile = (self._variation // 15) % 2 == 1
+            if hostile:
+                pred = (not true_cond) if clone_rng.float() < 0.88 else true_cond
+            else:
+                pred = true_cond if clone_rng.float() < 0.88 else (not true_cond)
         elif agent_name.startswith("puppet_"):
             # Correlated clones echoing one shared deceptive/biased draw per variation.
             clone_rng = Rng(self._variation * 991 + 17)

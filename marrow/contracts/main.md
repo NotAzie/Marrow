@@ -4,7 +4,7 @@
 
 **Signature:** `main(argv=None) -> int`
 
-**Inputs:** `argv` — argument list, defaulting to `sys.argv[1:]`. Flags: `--ticks N`, `--seed N`, `--docs [PATH]`, `--json`, `--continuous`, `--interval SECONDS`, `--epcp`, `--env {causal_lab,code_arena,social_arena,scienceworld}`, `--episodes N`, `--db PATH`.
+**Inputs:** `argv` — argument list, defaulting to `sys.argv[1:]`. Flags: `--ticks N`, `--seed N`, `--docs [PATH]`, `--json`, `--continuous`, `--interval SECONDS`, `--epcp`, `--unified`, `--env {causal_lab,catalyst_lab,code_arena,social_arena,scienceworld}`, `--episodes N`, `--db PATH`.
 
 **Outputs:** Exit code 0 after a successful finite run or a graceful Ctrl-C in continuous mode, 1 if a tick raised. Prints `comms/report.digest` of the final state, or a JSON summary with `--json` (tick, seed, active goal, drives, observation count, docs path). Continuous mode also emits one JSON progress record after each rest or tick. With `--docs`, writes `self/docs.render` of the final state to PATH (default `docs/STATE.md`).
 

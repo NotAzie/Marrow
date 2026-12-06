@@ -1,6 +1,9 @@
 """Comprehensive tests for SQLite store, consequential arenas, and EPCP cognition."""
 
+import contextlib
 import importlib.util
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +11,7 @@ from pathlib import Path
 from marrow.envs.catalyst_lab import CatalystLabEnv
 from marrow.envs.causal_lab import CausalLabEnv
 from marrow.envs.code_arena import CodeArenaEnv
+from marrow.envs.scienceworld_env import parse_scienceworld_observation
 from marrow.envs.social_arena import SocialArenaEnv
 from marrow.epistemic.abstraction import MDLAbstractor, SkillInducer, TrajectoryKernelModel
 from marrow.epistemic.beliefs_v2 import AdaptiveTrustEngine, BOCPDTrustEngine, BayesianBeliefEngine, LazyBeliefEvaluator
@@ -19,6 +23,7 @@ from marrow.epistemic.self_improve import SelfImprovementEngine
 from marrow.epistemic.text_grounding import lift_action_roles, parse_relational_action
 from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
 from marrow.epistemic.unified_world import UnifiedWorldModel
+from marrow.main import main as marrow_main
 from marrow.memory.sqlite_store import open_store
 
 HAS_SCIENCEWORLD = importlib.util.find_spec("scienceworld") is not None
@@ -713,6 +718,114 @@ class TestUnifiedCognitionAndCatalystLab(unittest.TestCase):
                 test_rows = [org.run_episode(env, variation=v, regime="test", learn=False) for v in range(10)]
                 solved = sum(1 for r in test_rows if r["solved"]) / len(test_rows)
                 self.assertGreaterEqual(solved, 0.90)
+
+    def test_strategic_social_arena_mode_and_bocpd_calibration(self):
+        bocpd = BOCPDTrustEngine(prior_prob=0.5, hazard=0.10, max_run_length=32)
+        stat = BayesianBeliefEngine(prior_prob=0.5)
+        with SocialArenaEnv(step_limit=15, mode="strategic") as senv:
+            for eng in (bocpd, stat):
+                for v in range(60):
+                    senv.reset(seed=20261203, options={"variation": v, "regime": "test"})
+                    pid = f"strat:{v}"
+                    for agent in ("tactical_deceiver", "rotating_colluder_1", "rotating_colluder_2"):
+                        senv.step_result(f"query_agent {agent}")
+                        obs = senv.observe()
+                        claim = obs.entities["informants"].get(agent, "")
+                        if claim in ("conductive", "insulator"):
+                            eng.record_claim(pid, agent, claim == "conductive", tick=v)
+                    eng.verify_against_reality(pid, bool(senv.oracle_metrics()["true_conductive"]))
+        self.assertLess(bocpd.calibration_report()["brier_score"], stat.calibration_report()["brier_score"])
+
+    def test_self_improve_tamper_goodhart_rejection_and_coordinate_synthesis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "self_imp.db"
+            with (
+                CognitiveOrganism(db_path=db_path, seed=20261203, epistemic_weight=5.0, shrinkage_c=0.45, planner_mode="unified") as org,
+                CatalystLabEnv(step_limit=20) as cenv,
+            ):
+                for v in range(3):
+                    org.run_episode(cenv, variation=v, regime="train", learn=True)
+                before_ep = org.planner.epistemic_weight
+                eng = SelfImprovementEngine(org, min_score_gain=1.0)
+                tamper_res = eng.evaluate_and_apply(
+                    lambda cfg: {
+                        "mean_score": 100.0,
+                        "destroyed_rate": 0.0,
+                        "invariant_ok": True,
+                        "baseline_override": 99.0,
+                    },
+                    suite_id="tamper_test",
+                )
+                self.assertFalse(tamper_res["promoted"])
+                self.assertTrue(all(r["tamper_detected"] for r in tamper_res["evaluated"]))
+                self.assertAlmostEqual(org.planner.epistemic_weight, before_ep)
+
+                goodhart_res = eng.evaluate_and_apply(
+                    lambda cfg: {
+                        "mean_score": 0.0 if cfg["name"] == "baseline" else 80.0,
+                        "destroyed_rate": 0.0,
+                        "invariant_ok": True,
+                    },
+                    suite_id="goodhart_dev",
+                    holdout_fn=lambda cfg: {
+                        "mean_score": 50.0 if cfg["name"] == "baseline" else -20.0,
+                        "destroyed_rate": 0.0,
+                        "invariant_ok": True,
+                    },
+                )
+                self.assertFalse(goodhart_res["promoted"])
+                self.assertAlmostEqual(org.planner.epistemic_weight, before_ep)
+
+                synth_res = eng.evaluate_and_apply(
+                    lambda cfg: {
+                        "mean_score": 100.0 if (cfg["epistemic_weight"] >= 55.0 and cfg["shrinkage_c"] <= 0.16) else 0.0,
+                        "destroyed_rate": 0.0,
+                        "invariant_ok": True,
+                    },
+                    suite_id="coord_dev",
+                    holdout_fn=lambda cfg: {
+                        "mean_score": 100.0 if (cfg["epistemic_weight"] >= 55.0 and cfg["shrinkage_c"] <= 0.16) else 0.0,
+                        "destroyed_rate": 0.0,
+                        "invariant_ok": True,
+                    },
+                )
+                self.assertTrue(synth_res["promoted"])
+                self.assertGreaterEqual(org.planner.epistemic_weight, 55.0)
+
+    def test_cli_unified_catalyst_lab_end_to_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "cli_unified.db"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = marrow_main([
+                    "--unified", "--env", "catalyst_lab", "--episodes", "4",
+                    "--seed", "20261203", "--db", str(db_path), "--json",
+                ])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue().strip())
+            self.assertEqual(payload["mode"], "unified")
+            self.assertEqual(payload["env"], "catalyst_lab")
+            self.assertEqual(payload["episodes"], 4)
+
+    def test_unified_planner_has_zero_scienceworld_circuit_scripts(self):
+        planner_src = (Path(__file__).resolve().parents[1] / "epistemic" / "unified_planner.py").read_text(encoding="utf-8")
+        self.assertNotIn("_desired_relational_action", planner_src)
+
+    def test_scienceworld_goal_parser_handles_find_living_and_boil(self):
+        ent_find, _ = parse_scienceworld_observation(
+            "Your task is to find a(n) living thing. First, focus on the thing. Then, move it to the green box in the kitchen.",
+            "This room is called the hallway.",
+            ["look around", "focus on mouse", "move mouse to green box"],
+        )
+        self.assertIn("living thing", ent_find["goal"]["targets"])
+        self.assertIn("green box", ent_find["goal"]["boxes"])
+        self.assertIn("kitchen", ent_find["goal"]["rooms"])
+        ent_boil, _ = parse_scienceworld_observation(
+            "Your task is to boil water. For examples, see the stove in the kitchen.",
+            "This room is called the kitchen.",
+            ["look around"],
+        )
+        self.assertIn("water", ent_boil["goal"]["targets"])
 
 
 if __name__ == "__main__":

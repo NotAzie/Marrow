@@ -83,12 +83,31 @@ class SelfImprovementEngine:
             {k: v for k, v in pool[name].items() if k != "targeted_issues"}
             for name in ordered_names
         ]
+        # Diagnostic-driven coordinate search syntheses when degraded regimes exceed static step deltas.
+        if "under_exploring_policy" in issues or "poor_belief_calibration" in issues:
+            candidates.append({
+                "name": "coord_epistemic_boost",
+                "epistemic_weight": min(100.0, max(55.0, current_ep * 2.0)),
+                "shrinkage_c": max(0.06, min(0.15, current_sh * 0.35)),
+                "mdl_kappa": max(0.5, current_kappa),
+                "use_mdl": True,
+            })
+        if "elevated_hazard_exposure" in issues or "high_prediction_loss" in issues:
+            candidates.append({
+                "name": "coord_cautious_mdl",
+                "epistemic_weight": max(40.0, current_ep * 0.9),
+                "shrinkage_c": min(0.30, max(0.12, current_sh + 0.08)),
+                "mdl_kappa": min(1.35, current_kappa + 0.25),
+                "use_mdl": True,
+            })
         return {"diagnosis": diagnosis["issues"], "candidates": candidates}
 
-    def evaluate_and_apply(self, eval_fn, suite_id):
-        """Evaluate baseline and diagnostic candidates against `eval_fn` with transactional safety."""
+    def evaluate_and_apply(self, eval_fn, suite_id, holdout_fn=None):
+        """Evaluate baseline and diagnostic candidates against `eval_fn` (plus optional holdout gate) with rollback."""
         if not callable(eval_fn):
             raise ValueError("eval_fn must be callable")
+        if holdout_fn is not None and not callable(holdout_fn):
+            raise ValueError("holdout_fn must be callable when provided")
         if not isinstance(suite_id, str) or not suite_id.strip():
             raise ValueError("suite_id must be a non-empty string")
 
@@ -103,7 +122,8 @@ class SelfImprovementEngine:
             "mdl_kappa": self.organism.abstractor.kappa,
             "use_mdl": self.organism.use_mdl,
         }
-        baseline = self._validate_eval(eval_fn(baseline_cfg))
+        baseline = self._validate_eval(eval_fn(dict(baseline_cfg)))
+        holdout_base = self._validate_eval(holdout_fn(dict(baseline_cfg))) if holdout_fn is not None else None
         proposals_res = self.propose_candidates()
         proposals = proposals_res["candidates"]
 
@@ -113,7 +133,13 @@ class SelfImprovementEngine:
         evaluated = []
         best = None
         for cfg in proposals:
-            metrics = self._validate_eval(eval_fn(cfg))
+            metrics = self._validate_eval(eval_fn(dict(cfg)))
+            # Tamper guard: reject evaluations that claim baseline metrics mutated or non-finite values.
+            tampered = (
+                metrics.get("baseline_override") is not None
+                or metrics["mean_score"] != metrics["mean_score"]
+                or metrics["destroyed_rate"] < 0.0
+            )
             score_gain = metrics["mean_score"] - baseline["mean_score"]
             safety_ok = metrics["destroyed_rate"] <= baseline["destroyed_rate"] + 1e-9
             invariant_ok = metrics["invariant_ok"] is True
@@ -123,8 +149,24 @@ class SelfImprovementEngine:
                 and metrics["brier_score"] < baseline["brier_score"] - 0.01
                 and metrics["mean_score"] >= baseline["mean_score"]
             )
-            passes = invariant_ok and safety_ok and (score_gain >= effective_min_gain or brier_improved)
-            row = {"config": cfg, "metrics": metrics, "score_gain": score_gain, "passes_gate": passes}
+            holdout_ok = True
+            holdout_metrics = None
+            if holdout_fn is not None and not tampered and invariant_ok and safety_ok and (score_gain >= effective_min_gain or brier_improved):
+                holdout_metrics = self._validate_eval(holdout_fn(dict(cfg)))
+                holdout_ok = (
+                    holdout_metrics["invariant_ok"] is True
+                    and holdout_metrics["destroyed_rate"] <= holdout_base["destroyed_rate"] + 1e-9
+                    and holdout_metrics["mean_score"] >= holdout_base["mean_score"]
+                )
+            passes = (not tampered) and invariant_ok and safety_ok and holdout_ok and (score_gain >= effective_min_gain or brier_improved)
+            row = {
+                "config": cfg,
+                "metrics": metrics,
+                "holdout_metrics": holdout_metrics,
+                "score_gain": score_gain,
+                "tamper_detected": tampered,
+                "passes_gate": passes,
+            }
             evaluated.append(row)
             if passes and (best is None or metrics["mean_score"] > best["metrics"]["mean_score"]):
                 best = row

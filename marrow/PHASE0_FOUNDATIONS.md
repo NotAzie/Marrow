@@ -1249,3 +1249,27 @@ tests, relevant system integration, and scorecard/limitations are consistent.
 The Phase 0 program as a whole remains incomplete until its capability graph
 and evidence register justify a narrower stopping boundary; no finite audit
 can establish that no scientific improvement is possible.
+
+---
+
+## Phase 0 Closure Audit & Frontier Evidence (`2026-12-06`)
+
+### 1. Principle Reduction (Minimum Empirically Necessary Core)
+
+Across `unified_cognition_experiment.py` and `phase0_frontier_experiments.py` (`F1`–`F4`), ablating any one of five mechanisms collapses downstream competence in non-overlapping arenas:
+
+1. **Factored Operator-Delta & Parameter-Homomorphic Transition Model (`UnifiedWorldModel`):** Removing verb-parameter homomorphism causes combinatorial failure on unseen patches (`CodeArenaEnv` test `51.67 / 70.0%` vs `Thompson -80.0`, `p=0.0`); removing causal-ancestor-preceded conditional Markov-blanket sensor MI (`_refresh_sensor_contexts`) collapses `CatalystLabEnv` from `86.67` (`93.33%`) to hardcoded/naive `epcp -26.67` (`36.67%`, `p=2.9e-5`) and fails `CausalLabEnv` seed `20261205` under noisy colliders.
+2. **Stratified Interventional Causal & Z3 Formal Hazard Verification (`CausalModel` + `CounterfactualEngine`):** Observational association fails Simpson's paradox confounding; CMH + exact Fisher (`informative == 1`) + Z3 hazard axioms maintain `0.0%` destroyed rate across unseen `CatalystLabEnv` and `CausalLabEnv` while supporting Pearl Abduction-Action-Prediction counterfactual queries.
+3. **Horizon-2 Belief-Space Expected Free Energy with Diagnostic Deferral (`UnifiedActiveInferencePlanner`):** Balancing shrinkage-gated `EIG` against `E[U]` and Z3 `Risk` (plus invalidating-action deferral `resets_passing`) enables multi-step `purify -> probe -> submit` and `inspect -> apply -> run_smoke -> submit` discovery without verb hardcoding.
+4. **Non-Stationary Run-Length & Collusion-Deweighted Source Trust (`BOCPDTrustEngine`):** Adams-MacKay Beta-Bernoulli run-length inference + pairwise Phi collusion correction strictly outperforms stationary Bayesian belief tracking across adversarial ensembles (`0.0268` vs `0.0784` Brier), gradual drift (`0.1307` vs `0.2281`), oscillatory channels (`0.1948` vs `0.2595`), and `strategic` tactical/colluder regimes (`0.07746` vs `0.11103` ensemble; `0.20122` vs `0.26082` single deceiver).
+5. **Isolated Verification, Checkpointed Rollback & Holdout-Gated Self-Improvement (`CognitiveStore`, `CodeArenaEnv`, `SelfImprovementEngine`):** Detached `python -B -E -s` suites prevent stale bytecode/verifier gaming, SQLite snapshots give zero-residue rollback, and `holdout_fn` + `baseline_override` checks block Goodhart overfitting and metric tampering while promoting verified `coord_epistemic_boost` improvements (`0.0 -> 100.0` dev & holdout on degraded `CatalystLab`).
+
+### 2. Capability Dependency Spine (Implemented vs Open Frontiers)
+
+- **Foundational Substrate (`Robust`/`Functional`):** Deterministic seeded state & budgets -> Atomic POSIX file persistence & SQLite WAL checkpoints -> Process-isolated executors (`-B -E -s`, `RLIMIT`) & immutable verifier boundaries.
+- **Epistemic Core (`Emerging`):** Structured entity-attribute observation (`F4` proves `100.0 -> -20.0` collapse when replaced with ungrounded token bags) -> Factored MDL abstraction + Parametric Transition Operators -> CMH/Fisher/Z3 Causal Model + Counterfactual SCM -> `BOCPDTrustEngine` + Phi collusion filter -> Horizon-2 `E[U] + lambda * EIG - Risk` Planning -> Skill Induction & Diagnostic/Holdout-Gated `SelfImprovementEngine`.
+- **Quantified Open Frontiers & Scientific Limits (`F1`–`F4`):**
+  1. *Combinatorial Physical Topology Priors (`F1`):* Zero-script `UnifiedActiveInferencePlanner` beats `epcp` on `find-living-thing` (`22.33` vs `19.67` vs `random -30.67`) and reaches `60.0` on `test-conductivity` (`vs random -33.33`), but lacks electrical circuit wiring priors (`+40.0` below scripted `100.0`).
+  2. *Lexical Contradiction Blind Spot (`F4`):* `research/beliefs._conflicts` gets `0.5455` recall overall (`1.0` precision) and `0.0` recall on non-negated semantic antonymy/paraphrase across 16 probes.
+  3. *Strategic Equilibrium ToM (`F2`):* Passive run-length filtering reduces `tactical_deceiver_single` Brier (`0.26082 -> 0.20122`), leaving belief-aware game-theoretic opponents open.
+  4. *Phenomenal Consciousness / Subjective Emotion / Metaphysical Free Will / Open-Source Self-Modification (`Unknown` / `Absent`):* No current scientific operationalization renders `Qualia`, `Phenomenal consciousness`, `Sentience`, `Subjective emotion`, `Free will`, or `Lived empathy` falsifiable within software benchmarks; `Autopoiesis` and arbitrary unverified source rewriting remain explicitly `Absent` / bounded by locked external verification.

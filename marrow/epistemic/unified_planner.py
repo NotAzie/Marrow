@@ -4,7 +4,7 @@ import math
 
 from marrow.core.rng import Rng
 from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
-from marrow.epistemic.planner import _desired_relational_action
+from marrow.epistemic.planner import _bfs_next_room
 from marrow.epistemic.text_grounding import lift_action_roles, parse_relational_action
 
 
@@ -202,7 +202,7 @@ class UnifiedActiveInferencePlanner:
                                     if dec_sim is not None:
                                         if dec_sim > 50.0:
                                             b_val = max(b_val, 35.0)
-                                        elif dec_sim >= -10.0:
+                                        elif dec_sim >= -10.0 and not resets_passing:
                                             sim_pred = hypothesis_engine.predict(sim_obs, cand_dec)
                                             if sim_pred.get("n_eff", 0.0) >= 1.0:
                                                 p_sol = sim_pred.get("probs", {}).get("solved", 0.0)
@@ -261,12 +261,41 @@ class UnifiedActiveInferencePlanner:
         visited_actions,
         visited_rooms,
     ):
-        subgoal_action = _desired_relational_action(legal_actions, raw_entities, sw_belief)
-        has_undersampled_op = (
-            is_learning
-            and world_model is not None
-            and any(world_model.verb_experience_count(v) < 10 for v in candidate_verbs)
-        )
+        """Domain-general relational spatial BFS + role-aligned Hypothesis/Skill inference (zero circuit scripts)."""
+        goal = raw_entities.get("goal", {})
+        goal_rooms = [str(r).lower() for r in goal.get("rooms", ())]
+        goal_boxes = [str(b).lower() for b in goal.get("boxes", ())]
+        cur_room = str((sw_belief or {}).get("current_room") or raw_entities.get("agent", {}).get("room", "")).lower()
+        room_graph = (sw_belief or {}).get("room_graph", {})
+        scanned_rooms = (sw_belief or {}).get("scanned_rooms", set())
+        focused = bool((sw_belief or {}).get("focused", False)) or any(a.startswith("focus on ") for a in visited_actions)
+
+        legal_set = set(legal_actions)
+        bfs_nav_cmd = None
+        if cur_room and cur_room != "unknown_room" and cur_room not in scanned_rooms and "look around" in legal_set:
+            bfs_nav_cmd = "look around"
+        else:
+            hop = None
+            if goal_rooms and not any(r == cur_room or r in cur_room for r in goal_rooms):
+                hop = _bfs_next_room(room_graph, cur_room, goal_rooms)
+            if hop is None:
+                unvisited = {
+                    nbr
+                    for edges in room_graph.values()
+                    for nbr in edges
+                    if nbr not in visited_rooms and nbr not in scanned_rooms
+                }
+                hop = _bfs_next_room(room_graph, cur_room, unvisited)
+            if hop:
+                door_state = room_graph.get(cur_room, {}).get(hop, "unknown")
+                open_cmd = f"open door to {hop}"
+                go_cmd = f"go to {hop}"
+                if door_state == "closed" and open_cmd in legal_set:
+                    bfs_nav_cmd = open_cmd
+                elif go_cmd in legal_set:
+                    bfs_nav_cmd = go_cmd
+                elif open_cmd in legal_set:
+                    bfs_nav_cmd = open_cmd
 
         scored = []
         for action in legal_actions:
@@ -283,6 +312,7 @@ class UnifiedActiveInferencePlanner:
             verb_schema, role_feats = lift_action_roles(observation, action)
             _, raw_roles = parse_relational_action(action)
             p_obj = raw_roles.get("primary", "")
+            s_obj = raw_roles.get("secondary", "")
             p_role = role_feats.get("role.primary", "DISTRACTOR")
             s_role = role_feats.get("role.secondary", "NONE")
             p_prog = probs.get("progress", 0.0)
@@ -291,33 +321,37 @@ class UnifiedActiveInferencePlanner:
             pragmatic = -0.5
             eig_raw = 0.0
             if p_prog > 0.15:
-                pragmatic = 40.0 * p_prog
-            elif p_chg > 0.25 and p_role in ("GOAL_DOOR", "CLOSED_DOOR", "GOAL_ROOM", "GOAL_TARGET", "TEST_APPARATUS"):
-                pragmatic = 10.0 * p_chg
+                pragmatic += 45.0 * p_prog
+            elif p_chg > 0.25 and p_role != "DISTRACTOR":
+                pragmatic += 12.0 * p_chg
 
             dest_room = p_obj.replace("door to ", "").replace(" door", "").strip()
-            if subgoal_action is not None and action == subgoal_action:
-                pragmatic += 180.0
+            if bfs_nav_cmd is not None and action == bfs_nav_cmd:
+                pragmatic += 65.0
             elif verb_schema == "focus_on":
-                pragmatic += 45.0 if (p_role == "GOAL_TARGET" and action not in visited_actions) else -60.0
+                pragmatic += 55.0 if (not focused and p_role == "GOAL_TARGET" and action not in visited_actions) else -60.0
+            elif verb_schema == "move_to":
+                if focused and (s_role == "GOAL_BOX" or any(gb in s_obj for gb in goal_boxes)):
+                    pragmatic += 48.0 if action not in visited_actions else -10.0
+                elif p_role == "DISTRACTOR":
+                    pragmatic -= 12.0
             elif verb_schema in ("open", "go_to"):
                 if p_role == "GOAL_ROOM" and dest_room not in visited_rooms:
-                    pragmatic += 22.0
+                    pragmatic += 28.0
                 elif p_role in ("GOAL_DOOR", "CLOSED_DOOR") and action not in visited_actions:
-                    pragmatic += 14.0
+                    pragmatic += 18.0
                 elif dest_room in visited_rooms or action in visited_actions:
-                    pragmatic -= 15.0
-            elif verb_schema == "move_to" and p_role == "GOAL_TARGET" and s_role == "GOAL_BOX":
-                app_state = (sw_belief or {}).get("apparatus", {})
-                ready = sw_belief and (sw_belief.get("bulb_on") is True or (sw_belief.get("circuit_checked") and app_state.get("control_passed")))
-                pragmatic += (-150.0 if not ready else (12.0 if action not in visited_actions else -10.0))
+                    pragmatic -= 18.0
             elif p_role == "DISTRACTOR" and s_role in ("NONE", "DISTRACTOR"):
-                pragmatic -= 12.0
+                pragmatic -= 10.0
+
+            if any(s["steps"][0]["verb"] == verb_schema for s in matched_skills if s.get("steps")):
+                pragmatic += 15.0
 
             if action in visited_actions and p_prog <= 0.15:
-                pragmatic -= 10.0
-            if subgoal_action is None and pred.get("status") == "unknown" and action not in visited_actions and verb_schema != "focus_on":
-                eig_raw = 0.22 if p_role != "DISTRACTOR" else 0.01
+                pragmatic -= 12.0
+            if pred.get("status") == "unknown" and action not in visited_actions and verb_schema != "focus_on":
+                eig_raw = max(eig_raw, 0.20 if p_role != "DISTRACTOR" else 0.02)
 
             bias_floor = self.shrinkage_c / math.sqrt(n_eff + 1.0)
             if pred.get("status") == "unknown" and action not in visited_actions:

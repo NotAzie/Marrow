@@ -466,6 +466,18 @@ class UnifiedWorldModel:
                 w_p = sum(1 for r in exact_param if r.get("outcome_label") == "wrong_submission")
                 if w_p >= 2 and s_p == 0:
                     return -90.0
+        elif dec_rows:
+            non_static = [k for k in cur_feats if k not in static_attrs]
+            if len(non_static) >= 2:
+                exact_unmutated = [
+                    r for r in dec_rows
+                    if all(str(r.get("pre_features", {}).get(k)) == str(cur_feats.get(k)) for k in non_static)
+                ]
+                if exact_unmutated:
+                    s_u = sum(1 for r in exact_unmutated if r.get("outcome_label") == "solved")
+                    w_u = sum(1 for r in exact_unmutated if r.get("outcome_label") == "wrong_submission")
+                    if w_u >= 1 and s_u == 0:
+                        return -90.0
 
         if abs(belief_p - 0.5) >= 0.15:
             return 200.0 * belief_p - 100.0

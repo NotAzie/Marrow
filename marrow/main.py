@@ -25,7 +25,7 @@ def main(argv=None):
     resolved = config.settings()
 
     seed = resolved["seed"] if args.seed is None else args.seed
-    if args.epcp:
+    if args.epcp or args.unified:
         if args.episodes < 1:
             parser.error("--episodes must be >= 1")
         return _run_epcp(args, seed, resolved["data_root"])
@@ -166,8 +166,10 @@ def _parser():
                         help="seconds between continuous transitions (default 1)")
     parser.add_argument("--epcp", action="store_true",
                         help="run CognitiveOrganism in a consequential arena instead of legacy filesystem ticks")
-    parser.add_argument("--env", choices=("causal_lab", "code_arena", "social_arena", "scienceworld"),
-                        default="causal_lab", help="consequential arena for --epcp (default: causal_lab)")
+    parser.add_argument("--unified", action="store_true",
+                        help="run domain-general UnifiedWorldModel + BOCPD CognitiveOrganism in a consequential arena")
+    parser.add_argument("--env", choices=("causal_lab", "catalyst_lab", "code_arena", "social_arena", "scienceworld"),
+                        default="causal_lab", help="consequential arena for --epcp/--unified (default: causal_lab)")
     parser.add_argument("--episodes", type=int, default=5,
                         help="number of --epcp training episodes to run before consolidating (default: 5)")
     parser.add_argument("--db", default=None,
@@ -176,6 +178,7 @@ def _parser():
 
 
 def _run_epcp(args, seed, data_root):
+    from marrow.envs.catalyst_lab import CatalystLabEnv
     from marrow.envs.causal_lab import CausalLabEnv
     from marrow.envs.code_arena import CodeArenaEnv
     from marrow.envs.social_arena import SocialArenaEnv
@@ -183,6 +186,8 @@ def _run_epcp(args, seed, data_root):
 
     if args.env == "causal_lab":
         env = CausalLabEnv(step_limit=20)
+    elif args.env == "catalyst_lab":
+        env = CatalystLabEnv(step_limit=20)
     elif args.env == "code_arena":
         env = CodeArenaEnv(step_limit=15)
     elif args.env == "social_arena":
@@ -191,16 +196,17 @@ def _run_epcp(args, seed, data_root):
         from marrow.envs.scienceworld_env import ScienceWorldConsequentialEnv
         env = ScienceWorldConsequentialEnv(step_limit=30)
 
+    mode = "unified" if getattr(args, "unified", False) else "epcp"
     db_path = Path(args.db) if args.db else Path(data_root) / "marrow.db"
     try:
-        with CognitiveOrganism(db_path=db_path, seed=seed) as org:
+        with CognitiveOrganism(db_path=db_path, seed=seed, planner_mode=mode) as org:
             results = [
                 org.run_episode(env, variation=v, regime="train", learn=True)
                 for v in range(args.episodes)
             ]
             con = org.consolidate()
             summary = {
-                "mode": "epcp",
+                "mode": mode,
                 "env": args.env,
                 "seed": seed,
                 "episodes": len(results),
