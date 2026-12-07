@@ -27,13 +27,19 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install cognitive and conformance dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-cognitive.txt
 
       - name: Compile check and git whitespace hygiene
         run: |
           python -m compileall -q marrow
           git diff --check
 
-      - name: Run structural conformance & contract suite (stdlib-only import check)
+      - name: Run structural conformance & contract suite
         run: |
           python -W error::ResourceWarning -m unittest marrow.tests.test_conformance
 
