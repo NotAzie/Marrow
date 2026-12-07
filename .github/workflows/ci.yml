@@ -28,6 +28,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+          cache-dependency-path: requirements-cognitive.txt
 
       - name: Install cognitive and conformance dependencies
         run: |
@@ -61,6 +62,7 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
+          cache-dependency-path: requirements-cognitive.txt
 
       - name: Install optional cognitive & document dependencies
         run: |
