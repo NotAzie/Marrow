@@ -29,6 +29,10 @@ def main(argv=None):
         from marrow.runtime.bench import run_benchmarks
         print(json.dumps(run_benchmarks(), indent=2, sort_keys=True))
         return 0
+    if args.embodiment_bench:
+        from marrow.embodiment.bench import run_benchmarks as run_embodiment_benchmarks
+        print(json.dumps(run_embodiment_benchmarks(), indent=2, sort_keys=True))
+        return 0
     if args.recover:
         from marrow.runtime.transactions import TransactionCoordinator
         coord = TransactionCoordinator(resolved["data_root"], resolved["sandbox_root"])
@@ -183,7 +187,7 @@ def _parser():
                         help="run CognitiveOrganism in a consequential arena instead of legacy filesystem ticks")
     parser.add_argument("--unified", action="store_true",
                         help="run domain-general UnifiedWorldModel + BOCPD CognitiveOrganism in a consequential arena")
-    parser.add_argument("--env", choices=("causal_lab", "catalyst_lab", "code_arena", "social_arena", "scienceworld"),
+    parser.add_argument("--env", choices=("causal_lab", "catalyst_lab", "code_arena", "social_arena", "scienceworld", "embodiment_world"),
                         default="causal_lab", help="consequential arena for --epcp/--unified (default: causal_lab)")
     parser.add_argument("--episodes", type=int, default=5,
                         help="number of --epcp training episodes to run before consolidating (default: 5)")
@@ -191,6 +195,8 @@ def _parser():
                         help="optional SQLite path for --epcp (default: $MARROW_DATA/marrow.db)")
     parser.add_argument("--runtime-bench", action="store_true",
                         help="run Phase 1 Core Runtime micro/macro benchmarks and print JSON")
+    parser.add_argument("--embodiment-bench", action="store_true",
+                        help="run Phase 2 Embodiment benchmarks and print JSON")
     parser.add_argument("--recover", action="store_true",
                         help="execute 2PC intent and protected-checkpoint crash recovery and exit")
     return parser
@@ -211,6 +217,9 @@ def _run_epcp(args, seed, data_root):
         env = CodeArenaEnv(step_limit=15)
     elif args.env == "social_arena":
         env = SocialArenaEnv(step_limit=15)
+    elif args.env == "embodiment_world":
+        from marrow.embodiment.world import EmbodimentEnv
+        env = EmbodimentEnv(step_limit=30)
     else:
         from marrow.envs.scienceworld_env import ScienceWorldConsequentialEnv
         env = ScienceWorldConsequentialEnv(step_limit=30)
