@@ -2,10 +2,37 @@
 
 import os
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
 from marrow.storage import atomic_write_bytes, mkdir_durable
+
+
+def build_uinput_setup_packet(name="marrow-virtual-hid", vendor=0x1D6B, product=0x0104, version=1):
+    """Build exact Linux kernel 92-byte `struct uinput_setup` (`<HHHH80sI`) payload for `UI_DEV_SETUP`."""
+    raw_name = str(name).encode("utf-8")[:79]
+    padded = raw_name + b"\x00" * (80 - len(raw_name))
+    # bustype=0x03 (BUS_USB), vendor, product, version, name[80], ff_effects_max
+    return struct.pack("<HHHH80sI", 0x03, int(vendor) & 0xFFFF, int(product) & 0xFFFF, int(version) & 0xFFFF, padded, 0)
+
+
+def probe_uinput_capabilities():
+    """Verify kernel `/dev/uinput` openability read-only/non-creating without emitting phantom events."""
+    dev = Path("/dev/uinput")
+    if not dev.exists():
+        return {"present": False, "writable": False}
+    writable = os.access(dev, os.R_OK | os.W_OK)
+    can_open = False
+    err = None
+    if writable:
+        try:
+            fd = os.open(str(dev), os.O_WRONLY | os.O_NONBLOCK)
+            os.close(fd)
+            can_open = True
+        except OSError as exc:
+            err = exc.strerror
+    return {"present": True, "writable": writable, "can_open": can_open, "error": err}
 
 
 def probe_desktop_capabilities():
@@ -95,6 +122,25 @@ class DesktopSession:
             "--object-path", "/org/a11y/bus",
             "--method", "org.a11y.Bus.GetAddress",
         ])
+
+    def a11y_children(self):
+        """Query top-level accessible applications from live AT-SPI2 registry over D-Bus cleanly."""
+        bus_res = self.dbus_a11y_bus()
+        if not bus_res.get("ok"):
+            return {"ok": False, "error": bus_res.get("error", "at-spi unavailable"), "raw": ""}
+        addr = bus_res["stdout"].strip().strip("()").strip(",").strip("'")
+        if not addr or not shutil.which("gdbus"):
+            return {"ok": False, "error": "empty at-spi bus address", "raw": ""}
+        proc = subprocess.run(
+            [
+                "gdbus", "call", "--address", addr,
+                "--dest", "org.a11y.atspi.Registry",
+                "--object-path", "/org/a11y/atspi/accessible/root",
+                "--method", "org.a11y.atspi.Accessible.GetChildren",
+            ],
+            capture_output=True, text=True, timeout=3.0, check=False,
+        )
+        return {"ok": proc.returncode == 0, "address": addr, "raw": proc.stdout.strip()}
 
     def send_notification(self, summary, body=""):
         """Policy-gated desktop notification (executes OS `notify-send` only when `mode == 'live'`)."""

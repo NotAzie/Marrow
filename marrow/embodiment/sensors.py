@@ -7,8 +7,10 @@ import os
 import shutil
 import struct
 import subprocess
+import threading
 import time
 import wave
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -469,3 +471,63 @@ class TouchSensor:
             quality=1.0,
             metadata={"in_contact": peak_force > 0.05, "total_force": round(total_force, 4), "slip": abs(float(slip_delta)) > 0.2},
         )
+
+
+class MediaStreamRing:
+    """Thread-safe bounded real-time streaming sensor ring buffer with backpressure drop counters and subscribers."""
+
+    def __init__(self, max_frames=32):
+        if int(max_frames) < 1:
+            raise ValueError("max_frames must be >= 1")
+        self.max_frames = int(max_frames)
+        self._buf = deque(maxlen=self.max_frames)
+        self._lock = threading.Lock()
+        self._subs = []
+        self._pushed = 0
+        self._dropped = 0
+        self._first_ns = None
+        self._last_ns = None
+
+    def subscribe(self, fn):
+        if not callable(fn):
+            raise ValueError("subscriber must be callable")
+        with self._lock:
+            self._subs.append(fn)
+
+    def push(self, frame):
+        """Append `SensorFrame` to bounded stream ring and notify registered callbacks."""
+        now_ns = time.monotonic_ns()
+        with self._lock:
+            if len(self._buf) >= self.max_frames:
+                self._dropped += 1
+            self._buf.append(frame)
+            self._pushed += 1
+            if self._first_ns is None:
+                self._first_ns = now_ns
+            self._last_ns = now_ns
+            callbacks = list(self._subs)
+        for cb in callbacks:
+            cb(frame)
+        return self.stats()
+
+    def latest(self):
+        with self._lock:
+            return self._buf[-1] if self._buf else None
+
+    def drain(self):
+        with self._lock:
+            items = list(self._buf)
+            self._buf.clear()
+            return items
+
+    def stats(self):
+        with self._lock:
+            dt_s = max(1e-6, ((self._last_ns or 0) - (self._first_ns or 0)) / 1_000_000_000.0)
+            rate = (self._pushed - 1) / dt_s if self._pushed > 1 else 0.0
+            return {
+                "capacity": self.max_frames,
+                "buffered": len(self._buf),
+                "pushed": self._pushed,
+                "dropped": self._dropped,
+                "rate_hz": round(rate, 3),
+            }

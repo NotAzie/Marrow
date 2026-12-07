@@ -19,6 +19,7 @@
 - `CameraSensor(device="/dev/video0", frame_id="cam0")`
 - `AudioSensor(device="pulse", sample_rate=16000, frame_id="mic0")`
 - `TouchSensor(frame_id="touch0")`
+- `MediaStreamRing(max_frames=32)`
 
 **Inputs:** Linux device paths, RGB24/PPM buffers, PCM16/WAV streams, Linux 24-byte `input_event` bytes, tactile arrays, and LiDAR range arrays.
 

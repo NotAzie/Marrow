@@ -10,6 +10,7 @@
 - `PIDController(kp, ki=0.0, kd=0.0, u_min=-1.0, u_max=1.0, i_clamp=1.0)`
 - `ActuatorSpec(name, q_min=-pi, q_max=pi, v_max=4.0, tau_max=10.0)`
 - `SafeActuatorBus(specs, watchdog_timeout_s=0.5)`
+- `VisualServoController(kp_x=0.35, kp_y=0.35, max_step=0.12, deadband=0.02)`
 
 **Inputs:** Rigid poses, link lengths, joint targets, PID setpoints/measurements, time steps `dt`, and `ActuatorSpec` safety caps.
 

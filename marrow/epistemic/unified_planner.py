@@ -70,6 +70,25 @@ class UnifiedActiveInferencePlanner:
         base_feats = extract_factored_features(observation)
         candidate_verbs = sorted({extract_action_schema(a)[0] for a in legal_actions})
 
+        if world_model is not None:
+            bfs_plan = world_model.plan_horizon_k(base_feats, legal_actions, horizon=6)
+            if bfs_plan:
+                first_act = bfs_plan[0]
+                if is_learning:
+                    # Wait until all verbs have minimal cold-start calibration before exploiting learned Horizon-K chain, OR run if already explored.
+                    all_sampled = all(world_model.verb_experience_count(v) >= 2 for v in candidate_verbs)
+                else:
+                    all_sampled = True
+                if all_sampled:
+                    return {
+                        "action": first_act,
+                        "total": 200.0,
+                        "pragmatic": 200.0,
+                        "eig_raw": 0.0,
+                        "eig_gated": 0.0,
+                        "risk": 0.0,
+                    }
+
         has_undersampled_op = (
             is_learning
             and world_model is not None

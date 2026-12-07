@@ -228,3 +228,26 @@ class SafeActuatorBus:
             "velocities": dict(self._velocities),
             "torques": dict(self._torques),
         }
+
+
+class VisualServoController:
+    """Closed-loop image-based visual servoing (IBVS) converting pixel target centroid error `[0..1]` to workspace deltas."""
+
+    def __init__(self, kp_x=0.35, kp_y=0.35, max_step=0.12, deadband=0.02):
+        self.kp_x = float(kp_x)
+        self.kp_y = float(kp_y)
+        self.max_step = abs(float(max_step))
+        self.deadband = abs(float(deadband))
+
+    def compute_delta(self, target_centroid, goal_cx=0.5, goal_cy=0.5):
+        """Compute bounded `(dx, dy)` workspace motion vector directly from camera `target_centroid` pixels."""
+        if not isinstance(target_centroid, dict) or "cx_norm" not in target_centroid or "cy_norm" not in target_centroid:
+            return {"acquired": False, "dx": 0.0, "dy": 0.0, "pixel_error": None}
+        ex = float(target_centroid["cx_norm"]) - float(goal_cx)
+        ey = float(goal_cy) - float(target_centroid["cy_norm"])
+        err = math.hypot(ex, ey)
+        if err <= self.deadband:
+            return {"acquired": True, "aligned": True, "dx": 0.0, "dy": 0.0, "pixel_error": round(err, 6)}
+        dx = max(-self.max_step, min(self.max_step, self.kp_x * ex))
+        dy = max(-self.max_step, min(self.max_step, self.kp_y * ey))
+        return {"acquired": True, "aligned": False, "dx": round(dx, 6), "dy": round(dy, 6), "pixel_error": round(err, 6)}

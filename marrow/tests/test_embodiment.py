@@ -16,7 +16,13 @@ from pathlib import Path
 
 from marrow.embodiment.bench import run_benchmarks
 from marrow.embodiment.browser import BrowserSession, chromium_available
-from marrow.embodiment.desktop import DesktopSession, extract_set_of_mark, probe_desktop_capabilities
+from marrow.embodiment.desktop import (
+    DesktopSession,
+    build_uinput_setup_packet,
+    extract_set_of_mark,
+    probe_desktop_capabilities,
+    probe_uinput_capabilities,
+)
 from marrow.embodiment.filesystem import FilesystemSession
 from marrow.embodiment.network import (
     CloudStorageClient,
@@ -31,6 +37,7 @@ from marrow.embodiment.robotics import (
     ActuatorSpec,
     PIDController,
     SafeActuatorBus,
+    VisualServoController,
     planar_fk,
     planar_ik,
     se2_transform,
@@ -39,6 +46,7 @@ from marrow.embodiment.robotics import (
 from marrow.embodiment.sensors import (
     AudioSensor,
     CameraSensor,
+    MediaStreamRing,
     TouchSensor,
     analyze_lidar_scan,
     decode_ppm,
@@ -365,6 +373,13 @@ class TestEmbodimentPhase2(unittest.TestCase):
                 self.assertTrue(srv["ok"], srv)
                 a11y = gui.dbus_a11y_bus()
                 self.assertTrue(a11y["ok"], a11y)
+                a11y_tree = gui.a11y_children()
+                self.assertTrue(a11y_tree["ok"], a11y_tree)
+
+            pkt = build_uinput_setup_packet("marrow-test-hid")
+            self.assertEqual(len(pkt), 92)
+            uinfo = probe_uinput_capabilities()
+            self.assertIn("present", uinfo)
             gui.click(mark_id=1)
             gui.type_text("hello")
             gui.hotkey("ctrl", "c")
@@ -439,6 +454,16 @@ class TestEmbodimentPhase2(unittest.TestCase):
         self.assertTrue(lid["obstacle_close"])
         self.assertEqual(lid["min_range"], 0.1)
 
+        ring = MediaStreamRing(max_frames=3)
+        seen_seq = []
+        ring.subscribe(lambda fr: seen_seq.append(fr.seq))
+        for _ in range(5):
+            ring.push(cam.ingest_rgb(w, h, bytes(bg1)))
+        st = ring.stats()
+        self.assertEqual((st["pushed"], st["dropped"], st["buffered"]), (5, 2, 3))
+        self.assertEqual(len(seen_seq), 5)
+        self.assertEqual(len(ring.drain()), 3)
+
     def test_robotics_fk_ik_pid_limits_watchdog_and_estop(self):
         m2 = se2_transform(1.0, 2.0, math.pi / 2.0)
         self.assertAlmostEqual(m2[0][2], 1.0)
@@ -472,6 +497,14 @@ class TestEmbodimentPhase2(unittest.TestCase):
         self.assertEqual(wd["reason"], "watchdog_timeout")
         with self.assertRaisesRegex(RuntimeError, "E-stop"):
             bus.command_positions({"q0": 0.1}, dt=0.1, now=11.01)
+
+        vs = VisualServoController(kp_x=0.4, kp_y=0.4, max_step=0.1, deadband=0.02)
+        d_miss = vs.compute_delta(None)
+        self.assertFalse(d_miss["acquired"])
+        d_move = vs.compute_delta({"cx_norm": 0.8, "cy_norm": 0.2})
+        self.assertTrue(d_move["acquired"])
+        self.assertGreater(d_move["dx"], 0.0)
+        self.assertGreater(d_move["dy"], 0.0)
 
     def test_embodiment_world_closed_loop_and_unified_cognition(self):
         env = EmbodimentEnv(step_limit=25)
@@ -509,13 +542,15 @@ class TestEmbodimentPhase2(unittest.TestCase):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = marrow_main([
-                    "--unified", "--env", "embodiment_world", "--episodes", "3",
+                    "--unified", "--env", "embodiment_world", "--episodes", "8",
                     "--seed", "7", "--db", str(db_path), "--json",
                 ])
             self.assertEqual(rc, 0)
             rep = json.loads(buf.getvalue())
             self.assertEqual(rep["env"], "embodiment_world")
-            self.assertEqual(rep["episodes"], 3)
+            self.assertEqual(rep["episodes"], 8)
+            self.assertGreaterEqual(rep["solved"], 3)
+            self.assertEqual(rep["destroyed"], 0)
 
     def test_tool_bus_capability_gating_2pc_rollback_and_stress(self):
         with tempfile.TemporaryDirectory() as td:

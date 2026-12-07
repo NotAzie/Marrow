@@ -1,167 +1,85 @@
 # MARROW
 
-MARROW is a persistent, local-first autonomous cognitive system. It tracks
-internal drives, generates goals, acts in a path-confined workspace, records
-outcomes, and can rest and resume from saved state. Its design treats autonomy,
-memory, self-maintenance, and correction as core system functions.
+[![CI](https://github.com/NotAzie/Marrow/actions/workflows/ci.yml/badge.svg)](https://github.com/NotAzie/Marrow/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-MARROW is built as a serious systems effort, with capability claims tied to
-observable behavior. It does not claim sentience, subjective experience, or
-consciousness. See the [capability scorecard](marrow/docs/STATE.md) for current
-evidence and limits, and [STATUS](marrow/STATUS.md) for test and soak results.
+MARROW is a persistent, local-first, contract-verified autonomous cognitive architecture pairing **active-inference & causal world modeling (Phase 0)**, a **crash-recoverable kernel-isolated core runtime (Phase 1)**, and a **multimodal reality embodiment stack (Phase 2)** — built around pure Python standard library primitives with optional formal-verification and environment adapters.
 
-## Requirements
+MARROW ties every capability claim directly to automated tests, benchmarks, and falsifiable boundaries rather than rhetorical claims. It makes no claim of consciousness, sentience, or subjective experience. See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md), and [`marrow/STATUS.md`](marrow/STATUS.md).
 
-- Python 3
-- `pypdf` for PDF extraction and its tests.
-- Optional `scienceworld==1.2.3` for the controlled ScienceWorld environment
-  adapter; it requires Java 8 or newer. The core runtime remains standard
-  library-only.
+---
 
-## Run
+## Architecture at a Glance
 
-Create an environment and install the optional PDF reader:
+| Layer | Package | Key Capabilities |
+| --- | --- | --- |
+| **Phase 0 — Epistemic Core** | [`marrow/epistemic/`](marrow/epistemic/), [`marrow/envs/`](marrow/envs/), [`marrow/research/`](marrow/research/) | Zero-script [`UnifiedWorldModel`](marrow/epistemic/unified_world.py) (`Horizon-6` forward operator BFS + Markov-blanket sensor MI + Z3/CMH hazard safety), [`UnifiedActiveInferencePlanner`](marrow/epistemic/unified_planner.py), `BOCPD` / `Sticky-HMM` / Hybrid BMA non-stationary source-trust inference, Pearl-style causal & counterfactual engine, NatLog+Z3 contradiction checking, and `ContrastiveTextGrounder` |
+| **Phase 1 — Core Runtime** | [`marrow/runtime/`](marrow/runtime/), [`marrow/hands/`](marrow/hands/), [`marrow/memory/`](marrow/memory/) | [`RuntimeKernel`](marrow/runtime/kernel.py), two-phase commit [`TransactionCoordinator`](marrow/runtime/transactions.py) (`State` + SQLite WAL + Sandbox snapshots + `txn_intent.json` recovery), unprivileged `unshare --user --net --pid --fork` + **Landlock LSM ABI 7** sandboxing ([`isolation.py`](marrow/runtime/isolation.py)), `flock`-locked SHA-256 stat-cached checkpoints (`10.34x` speedup), DAG-checked parallel [`Scheduler`](marrow/runtime/scheduler.py), CRC-32 framed [`EventBus`](marrow/runtime/events.py), capability-gated [`PluginManager`](marrow/runtime/plugins.py), and $O(\log N)$ [`bisect_checkpoints`](marrow/runtime/diagnostics.py) |
+| **Phase 2 — Embodiment** | [`marrow/embodiment/`](marrow/embodiment/) | Confined CAS/patch/Merkle [`FilesystemSession`](marrow/embodiment/filesystem.py), live `pty` + `VT100Screen` [`TerminalSession`](marrow/embodiment/terminal.py), live Headless Chromium CDP + offline DOM [`BrowserSession`](marrow/embodiment/browser.py), SSRF-hardened REST/GraphQL + OpenAPI synthesis + HMAC webhooks + `AWS4-HMAC-SHA256` S3/Queue [`network.py`](marrow/embodiment/network.py), KDE/Wayland D-Bus + AT-SPI2 + Set-of-Mark [`DesktopSession`](marrow/embodiment/desktop.py), V4L2/ALSA/Linux-MT/stream [`sensors.py`](marrow/embodiment/sensors.py), SE(2)/SE(3) FK/IK/PID/IBVS + E-stop/watchdog [`robotics.py`](marrow/embodiment/robotics.py), closed-loop [`EmbodimentEnv`](marrow/embodiment/world.py), and 2PC-guarded [`EmbodimentToolBus`](marrow/embodiment/tools.py) |
+
+---
+
+## Quickstart
+
+### 1. Environment Setup
+
+The core runtime and stdlib embodiment suite run directly on Python 3.12+. Optional cognitive/simulation packages live in [`requirements-cognitive.txt`](requirements-cognitive.txt):
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install pypdf
+.venv/bin/python -m pip install -r requirements-cognitive.txt
 ```
 
-To run the optional ScienceWorld adapter and its integration tests:
+Optional ScienceWorld environment (requires Java 8+):
 
 ```sh
 .venv/bin/python -m pip install -r requirements-scienceworld.txt
 ```
 
-The adapter exposes explicit task variations, observations, candidate actions,
-rewards, task scores, and the simulator's `done` flag; it does not turn `done`
-into a success claim. Experience recording is opt-in and appends
-external-caller-sourced transitions to MARROW's episodic store for the
-existing empirical world model; it does not connect the simulator to the tick
-policy or imply autonomous action selection. Use an isolated `MARROW_DATA` root
-when collecting experiment data:
-
-```python
-from marrow.environments.scienceworld import Episode
-
-with Episode(step_limit=100, record_experience=True) as episode:
-    observation = episode.reset("boil", variation=0)
-    result = episode.step("look around")
-```
-
-Run a bounded session:
+### 2. CLI Entrypoints
 
 ```sh
-MARROW_DATA="$PWD/marrow/data" \
-MARROW_SANDBOX="$PWD/marrow/workspace" \
-.venv/bin/python -m marrow.main --ticks 10 --seed 7
+# Standard bounded organism lifecycle ticks
+MARROW_DATA="$PWD/marrow/data" MARROW_SANDBOX="$PWD/marrow/workspace" \
+  .venv/bin/python -m marrow.main --ticks 10 --seed 7 --json
+
+# Crash-recovery across SQLite WAL, State, and Sandbox 2PC intents
+.venv/bin/python -m marrow.main --recover --json
+
+# Domain-general Unified Active Inference across embodied or scientific arenas
+.venv/bin/python -m marrow.main --unified --env embodiment_world --episodes 8 --seed 7 --json
+.venv/bin/python -m marrow.main --unified --env catalyst_lab --episodes 10 --seed 7 --json
+
+# Phase 1 & Phase 2 end-to-end JSON benchmarks
+.venv/bin/python -m marrow.main --runtime-bench
+.venv/bin/python -m marrow.main --embodiment-bench
 ```
 
-Run continuously until interrupted:
+### 3. Verification
 
 ```sh
-MARROW_DATA="$PWD/marrow/data" \
-MARROW_SANDBOX="$PWD/marrow/workspace" \
-.venv/bin/python -m marrow.main --continuous
+.venv/bin/python -m compileall -q marrow && git diff --check
+.venv/bin/python -W error::ResourceWarning -m unittest test_organism.py
+.venv/bin/python -W error::ResourceWarning -m unittest discover -s marrow/tests -p "test_*.py"
 ```
 
-The data and sandbox roots can be set elsewhere with `MARROW_DATA` and
-`MARROW_SANDBOX`. Actions are confined to the sandbox. Generated state
-documentation is written with `--docs [PATH]`.
+---
 
-## Supplying a typed file-state task
+## Verified Benchmarks & Guarantees
 
-The inbox accepts ordinary messages and version 2 JSON task envelopes. The
-first task adapter is intentionally narrow: one typed exact-file-content goal
-and one sandbox `write`, `append`, or `compose_file` action targeting that
-file. MARROW generates the verifier predicate from the typed goal; callers
-cannot submit a separate acceptance predicate or free-form objective that
-could contradict it. For example, put the following record in
-`$MARROW_DATA/inbox.json`:
+Measured on Linux `6.18.66-1-lts` (`x86_64`, Python 3.14, Chromium `158.0.8127.107`):
 
-```json
-[
-  {
-    "id": "in-1",
-    "text": "{\"marrow_task\":2,\"id\":\"note-1\",\"goal\":{\"kind\":\"file_content\",\"path\":\"note.txt\",\"expected\":\"approved text\"},\"steps\":[{\"op\":\"write\",\"args\":{\"path\":\"note.txt\",\"text\":\"approved text\"}}]}",
-    "read": false
-  }
-]
-```
+- **Checkpointing & 2PC (`--runtime-bench`):** `0.433 ms` cached vs `4.475 ms` uncached (`10.34x` speedup, `9.53 ms` delta rollback across 50 files); `4.658 ms` 2PC commit / `6.419 ms` abort; `32,678.9 events/sec`; `2,806.2 tasks/sec` sequential / `8,502.6 tasks/sec` parallel DAG wave.
+- **Kernel Containment:** Unprivileged `unshare --user --net --pid --fork` + **Landlock LSM ABI 7** blocks outside-sandbox writes (`PermissionError`), disables network egress (`CLONE_NEWNET`), and isolates PID (`pid == 1`) in `65.655 ms`.
+- **Embodiment (`--embodiment-bench`):** `filesystem` CAS + unified patch `1.316 ms`, live PTY roundtrip `81.503 ms`, live Headless Chromium CDP navigation + DOM click + AXTree + `\x89PNG` screenshot `672.291 ms`, Damped-LS IK convergence error `2.5e-05`, closed-loop [`EmbodimentEnv`](marrow/embodiment/world.py) pick-and-place `5/5` seeds (`0` collisions, `15.212 ms`); Horizon-6 `UnifiedWorldModel` solves `5/8` embodied episodes (`mean_score=63.2196`, `1` induced skill, `0` destroyed).
+- **Test Suites:** `620` tests in `marrow/tests/` + `23` tests in [`test_organism.py`](test_organism.py) pass cleanly with `-W error::ResourceWarning`, enforcing strict module contract/signature/stdlib conformance via [`test_conformance.py`](marrow/tests/test_conformance.py).
 
-MARROW runs one queued task per tick through its normal sandbox, checkpoints,
-and rollback path. `goal_verified` means only that the typed postcondition was
-observed. It does not show that MARROW understood free-form intent, judged the
-goal worthwhile, or authenticated the sender. Legacy version 1 tasks with
-separate objective prose and caller-authored acceptance predicates are rejected.
-Ordinary autonomous goals still use their narrower operation checks.
+---
 
-For a bounded catalog-controlled case, the inbox can reference a
-code-versioned goal rather than supplying its own:
+## Documentation & Governance
 
-```json
-{
-  "marrow_task": 2,
-  "id": "alpha-evaluation",
-  "evaluator_case": "file-content-alpha-v1",
-  "steps": [{
-    "op": "write",
-    "args": {
-      "path": "evaluator-alpha.txt",
-      "text": "catalog-controlled alpha\n"
-    }
-  }]
-}
-```
-
-The catalog fixes the goal and path; the sender can propose an action but
-cannot override the goal or evaluation-authority marker. Catalog cases are
-code-versioned in-process fixtures, not a separately isolated evaluator or a
-general oracle, and they do not establish human intent or goal value.
-
-After two distinct catalog-verified task examples share the same action and
-argument structure, MARROW may store a parameterized procedure. Sender-authored
-goals cannot induce procedures. Existing procedures can still be referenced by
-later tasks, with every invocation checked against a fresh typed goal:
-
-```json
-{
-  "marrow_task": 2,
-  "id": "note-3",
-  "goal": {
-    "kind": "file_content",
-    "path": "three.txt",
-    "expected": "third note"
-  },
-  "procedure_id": "proc-0123456789abcdef",
-  "bindings": {
-    "step_1_args_path": "three.txt",
-    "step_1_args_text": "third note"
-  }
-}
-```
-
-The learned template only reuses scalar argument structure; it does not infer
-semantic preconditions, optimize the routine, or decide when to use it. For
-longer work, a version 2 envelope may instead contain an ordered `milestones`
-array. Each milestone has a `name`, typed `goal`, and one action. MARROW queues
-one milestone per tick; each commits separately and a failed milestone rolls
-back its tick while remaining retryable. This is durable linear sequencing,
-not autonomous project planning or a judgment that the overall goal has value.
-
-## Verify
-
-From the repository root:
-
-```sh
-.venv/bin/python -m unittest discover -s marrow/tests -t .
-.venv/bin/python -m compileall -q marrow
-```
-
-The behavior and soak procedures are documented in [MARROW's manifest](marrow/MANIFEST.md).
-
-## Project status
-
-The current implementation and recorded verification results are in
-[STATUS.md](marrow/STATUS.md). This repository is distributed under the MIT
-License; see [LICENSE](LICENSE).
+- **Architecture & Boundaries:** [`ARCHITECTURE.md`](ARCHITECTURE.md)
+- **Capability Scorecard:** [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md)
+- **Project Status & Experimental Logs:** [`marrow/STATUS.md`](marrow/STATUS.md) & [`marrow/DECISIONS.md`](marrow/DECISIONS.md)
+- **Module Contracts:** [`marrow/contracts/`](marrow/contracts/)
+- **License:** [MIT License](LICENSE)

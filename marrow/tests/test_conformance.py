@@ -359,6 +359,8 @@ SIGNATURES = {
         "BrowserSession": ("sandbox_root", "backend", "allow_private", "timeout"),
     },
     "embodiment/desktop.py": {
+        "build_uinput_setup_packet": ("name", "vendor", "product", "version"),
+        "probe_uinput_capabilities": (),
         "probe_desktop_capabilities": (),
         "extract_set_of_mark": ("widgets", "width", "height"),
         "DesktopSession": ("sandbox_root", "mode", "width", "height"),
@@ -380,6 +382,7 @@ SIGNATURES = {
         "CameraSensor": ("device", "frame_id"),
         "AudioSensor": ("device", "sample_rate", "frame_id"),
         "TouchSensor": ("frame_id",),
+        "MediaStreamRing": ("max_frames",),
     },
     "embodiment/robotics.py": {
         "se2_transform": ("x", "y", "theta"),
@@ -389,6 +392,7 @@ SIGNATURES = {
         "PIDController": ("kp", "ki", "kd", "u_min", "u_max", "i_clamp"),
         "ActuatorSpec": ("name", "q_min", "q_max", "v_max", "tau_max"),
         "SafeActuatorBus": ("specs", "watchdog_timeout_s"),
+        "VisualServoController": ("kp_x", "kp_y", "max_step", "deadband"),
     },
     "embodiment/world.py": {
         "EmbodimentEnv": ("step_limit",),

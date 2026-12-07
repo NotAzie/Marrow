@@ -42,6 +42,8 @@ class UnifiedWorldModel:
         self._decision_alignment = defaultdict(lambda: [0.0, 0.0, 0.0])
         self._decision_verbs = set()
         self._decision_has_latent_arg = False
+        # Domain-agnostic symbolic forward operator rules: (action, changed_pre_items) -> {changed_post_items, hits, reward_sum, solved_hits}
+        self._operator_transitions = {}
 
     def observe_episode(self, trajectory, solved, oracle=None, episode_id="ep"):
         """Ingest one completed trajectory to update transitions, sensors, and alignments."""
@@ -89,6 +91,20 @@ class UnifiedWorldModel:
                 if pre_val is not None and str(pre_val) != str(post_val):
                     self._op_deltas[verb][k][str(post_val)] += 1.0
                     self._op_deltas_specific[(verb, target)][k][str(post_val)] += 1.0
+
+            # Record domain-agnostic operator transition schema for Horizon-K BFS planning.
+            changed = {k: str(v) for k, v in post.items() if k in pre and str(pre[k]) != str(v)}
+            rew = float(step.get("reward", 0.0))
+            is_sol = outcome == "solved"
+            if changed or is_sol or rew >= 1.0:
+                req_items = tuple(sorted((k, str(v)) for k, v in pre.items() if isinstance(v, str) and v in ("True", "False")))
+                eff_items = tuple(sorted(changed.items()))
+                op_key = (step["action"], req_items, eff_items)
+                rec_op = self._operator_transitions.setdefault(op_key, {"hits": 0, "reward_sum": 0.0, "solved_hits": 0})
+                rec_op["hits"] += 1
+                rec_op["reward_sum"] += rew
+                if is_sol:
+                    rec_op["solved_hits"] += 1
 
             if outcome in ("solved", "wrong_submission"):
                 self._decision_verbs.add(verb)
@@ -555,3 +571,50 @@ class UnifiedWorldModel:
             branch[top_attr] = val
             branches.append((cnt / total, branch))
         return branches
+
+    def plan_horizon_k(self, state_feats, legal_actions, horizon=6):
+        """Domain-agnostic Horizon-K BFS forward operator planner over learned predicate transitions."""
+        if self._decision_has_latent_arg or not self._operator_transitions:
+            return None
+        legal_set = set(legal_actions)
+        # Collect compact boolean/discrete precondition-effect rules per action.
+        has_solved_rule = any(meta["solved_hits"] > 0 for meta in self._operator_transitions.values())
+        if not has_solved_rule:
+            return None
+
+        start = tuple(sorted((k, str(v)) for k, v in state_feats.items()))
+        if any(op_act in legal_set and req == tuple(sorted((k, str(v)) for k, v in state_feats.items() if k in dict(req))) and meta["solved_hits"] > 0
+               for (op_act, req, _), meta in self._operator_transitions.items()
+               if all(state_feats.get(rk) == rv for rk, rv in req)):
+            # Direct 1-step terminal solve available right now
+            for (op_act, req, _), meta in self._operator_transitions.items():
+                if op_act in legal_set and meta["solved_hits"] > 0 and all(str(state_feats.get(rk)) == rv for rk, rv in req):
+                    return [op_act]
+
+        from collections import deque
+        queue = deque([(start, [])])
+        visited = {start}
+        expansions = 0
+        while queue and expansions < 512:
+            cur_items, path = queue.popleft()
+            if len(path) >= int(horizon):
+                continue
+            cur_map = dict(cur_items)
+            for (op_act, req, eff), meta in sorted(self._operator_transitions.items()):
+                if not path and op_act not in legal_set:
+                    continue
+                if not all(str(cur_map.get(rk)) == rv for rk, rv in req):
+                    continue
+                if meta["solved_hits"] > 0:
+                    return path + [op_act]
+                if not eff:
+                    continue
+                nxt_map = dict(cur_map)
+                for ek, ev in eff:
+                    nxt_map[ek] = ev
+                nxt_items = tuple(sorted(nxt_map.items()))
+                if nxt_items not in visited:
+                    visited.add(nxt_items)
+                    queue.append((nxt_items, path + [op_act]))
+                    expansions += 1
+        return None
