@@ -19,6 +19,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from marrow.embodiment.network import HttpClient, validate_public_url
+from marrow.runtime.isolation import kernel_isolation_capabilities
 from marrow.storage import atomic_write_bytes, mkdir_durable
 
 
@@ -229,7 +230,14 @@ class BrowserSession:
         self._console = []
         self._network = []
         if self.backend == "chromium":
-            self._start_chromium()
+            try:
+                self._start_chromium()
+            except RuntimeError:
+                if backend == "auto":
+                    self._closed = False
+                    self.backend = "offline"
+                else:
+                    raise
 
     def _start_chromium(self):
         exe = chromium_available()
@@ -246,8 +254,10 @@ class BrowserSession:
             "--no-default-browser-check",
             "--disable-gpu",
             "--disable-background-networking",
-            "about:blank",
         ]
+        if not kernel_isolation_capabilities().get("user_net_pid_ns"):
+            argv.append("--no-sandbox")
+        argv.append("about:blank")
         self._proc = subprocess.Popen(
             argv,
             stdout=subprocess.PIPE,
