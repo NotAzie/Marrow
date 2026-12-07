@@ -1,4 +1,4 @@
-"""CPU/memory profiler (`cProfile` + `tracemalloc`), checkpoint diff inspector, and post-mortem debug bundle exporter. Contract: contracts/runtime/diagnostics.md"""
+"""CPU/memory profiler (`cProfile` + `tracemalloc`), O(log N) checkpoint bisector, replay verifier, and debug bundle exporter. Contract: contracts/runtime/diagnostics.md"""
 
 import cProfile
 import json
@@ -9,7 +9,7 @@ from pathlib import Path
 
 from marrow.hands import checkpoint
 from marrow.runtime.transactions import _root_env
-from marrow.runtime.versioning import diff_states
+from marrow.runtime.versioning import diff_states, state_digest
 from marrow.storage import atomic_write_text, mkdir_durable
 
 
@@ -78,6 +78,41 @@ def diff_checkpoints(cp_a, cp_b):
         "cp_b": cp_b,
         "state_diff": st_diff,
         "file_diffs": file_diffs,
+    }
+
+
+def bisect_checkpoints(cp_ids, predicate_fn):
+    """Binary-search ordered `cp_ids` in O(log N) probes to locate the first checkpoint where `predicate_fn(record)` fails."""
+    if not cp_ids or not callable(predicate_fn):
+        raise ValueError("cp_ids non-empty and callable predicate_fn required")
+    lo, hi = 0, len(cp_ids) - 1
+    first_bad = None
+    probes = 0
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        probes += 1
+        rec = checkpoint._load(cp_ids[mid])
+        if bool(predicate_fn(rec)):
+            lo = mid + 1
+        else:
+            first_bad = cp_ids[mid]
+            hi = mid - 1
+    return {"first_failing_checkpoint": first_bad, "probes": probes, "total_checkpoints": len(cp_ids)}
+
+
+def verify_event_replay(genesis_state, event_records, apply_fn, expected_final_digest):
+    """Deterministically reconstruct final state from `(genesis_state, event_records)` and verify canonical digest."""
+    if not callable(apply_fn):
+        raise ValueError("apply_fn must be callable")
+    state = genesis_state
+    for ev in event_records:
+        state = apply_fn(state, ev)
+    actual_digest = state_digest(state)
+    return {
+        "matched": actual_digest == expected_final_digest,
+        "expected_digest": expected_final_digest,
+        "actual_digest": actual_digest,
+        "events_applied": len(event_records),
     }
 
 

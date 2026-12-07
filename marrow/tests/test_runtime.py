@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
@@ -15,9 +16,15 @@ from marrow.hands import checkpoint
 from marrow.main import main as marrow_main
 from marrow.memory.sqlite_store import DB_SCHEMA_VERSION, open_store
 from marrow.runtime.bench import run_benchmarks
-from marrow.runtime.diagnostics import diff_checkpoints, export_debug_bundle, profile_callable
+from marrow.runtime.diagnostics import (
+    bisect_checkpoints,
+    diff_checkpoints,
+    export_debug_bundle,
+    profile_callable,
+    verify_event_replay,
+)
 from marrow.runtime.events import EventBus
-from marrow.runtime.isolation import SandboxQuota, run_isolated
+from marrow.runtime.isolation import SandboxQuota, kernel_isolation_capabilities, run_isolated
 from marrow.runtime.kernel import RuntimeKernel
 from marrow.runtime.plugins import PluginManager, PluginManifest
 from marrow.runtime.repro import capture_manifest, verify_reproducibility
@@ -380,6 +387,304 @@ class TestTransactionsCrashRecoveryIsolationAndKernel(unittest.TestCase):
         self.assertEqual(rc, 0)
         cli_rep = json.loads(buf.getvalue())
         self.assertIn("checkpoint_stat_cache", cli_rep)
+
+
+def _mp_checkpoint_worker(data_root_str, sandbox_root_str, worker_id, rounds, out_q):
+    """Spawned worker hammering `checkpoint.save` concurrently under flock."""
+    old_d = os.environ.get("MARROW_DATA")
+    old_s = os.environ.get("MARROW_SANDBOX")
+    os.environ["MARROW_DATA"] = data_root_str
+    os.environ["MARROW_SANDBOX"] = sandbox_root_str
+    ids = []
+    try:
+        for r in range(rounds):
+            st = State(
+                {"curiosity": 0.5, "safety": 0.9, "energy": 0.4},
+                "mem:mp",
+                {"worker": worker_id, "round": r},
+                [],
+                worker_id * 100 + r,
+                7,
+            )
+            ids.append(checkpoint.save(st))
+        out_q.put((True, ids))
+    except Exception as exc:
+        out_q.put((False, f"{type(exc).__name__}: {exc}"))
+    finally:
+        if old_d is None:
+            os.environ.pop("MARROW_DATA", None)
+        else:
+            os.environ["MARROW_DATA"] = old_d
+        if old_s is None:
+            os.environ.pop("MARROW_SANDBOX", None)
+        else:
+            os.environ["MARROW_SANDBOX"] = old_s
+
+
+class _CrashInjected(RuntimeError):
+    pass
+
+
+class TestPhase1SecondPassHardening(unittest.TestCase):
+    def test_kernel_namespace_landlock_isolation_blocks_escape_and_network(self):
+        caps = kernel_isolation_capabilities()
+        with tempfile.TemporaryDirectory() as td:
+            outside_target = Path(td) / "escape_attempt.txt"
+            s_root = Path(td) / "sbx"
+            s_root.mkdir()
+            old_s = os.environ.get("MARROW_SANDBOX")
+            os.environ["MARROW_SANDBOX"] = str(s_root)
+            try:
+                inside_code = (
+                    "import os, pathlib, socket; "
+                    "pathlib.Path('inside_ok.txt').write_text('ok', encoding='utf-8'); "
+                    f"out = pathlib.Path({str(outside_target)!r}); "
+                    "esc = 'ALLOWED'; "
+                    "\ntry:\n out.write_text('pwn', encoding='utf-8')\nexcept PermissionError:\n esc = 'BLOCKED_EACCES'\n"
+                    "net = 'OPEN'; "
+                    "\ntry:\n s = socket.socket(); s.settimeout(0.2); s.connect(('127.0.0.1', 1)); s.close()\nexcept OSError as e:\n net = f'ERR_{e.errno}'\n"
+                    "print(f'{os.getpid()}|{esc}|{net}')"
+                )
+                res = run_isolated(
+                    [sys.executable, "-B", "-E", "-s", "-c", inside_code],
+                    timeout=5.0,
+                    memory_mb=256,
+                    kernel_sandbox=True,
+                )
+                self.assertTrue(res["ok"], res)
+                self.assertTrue((s_root / "inside_ok.txt").is_file())
+                lines = res["stdout"].strip().splitlines()[-1].split("|")
+                pid_s, esc_status, net_status = lines[0], lines[1], lines[2]
+                if caps["landlock"]:
+                    self.assertEqual(res["isolation_level"], "kernel_namespace_landlock")
+                    self.assertEqual(esc_status, "BLOCKED_EACCES")
+                    self.assertFalse(outside_target.exists())
+                if caps["user_net_pid_ns"]:
+                    self.assertEqual(pid_s, "1")
+                    self.assertTrue(net_status.startswith("ERR_"), net_status)
+            finally:
+                if old_s is None:
+                    os.environ.pop("MARROW_SANDBOX", None)
+                else:
+                    os.environ["MARROW_SANDBOX"] = old_s
+
+    def test_exhaustive_2pc_failpoint_crash_matrix(self):
+        pre_abort_stages = ("after_cp_protect", "after_db_snapshot", "after_intent_prepared", "after_state_write")
+        for stage in pre_abort_stages:
+            with tempfile.TemporaryDirectory() as td:
+                d_root, s_root = Path(td) / "data", Path(td) / "sbx"
+                st0 = State({"curiosity": 0.5, "safety": 0.9, "energy": 0.4}, "mem:1", {"v": 0}, [], 0, 7)
+                st1 = State({"curiosity": 0.5, "safety": 0.9, "energy": 0.4}, "mem:1", {"v": 1}, [], 1, 7)
+                state_path = d_root / "state.json"
+
+                def _writer(s):
+                    state_path.write_text(
+                        json.dumps({
+                            "schema_version": STATE_SCHEMA_VERSION,
+                            "drives": s.drives,
+                            "memory_ref": s.memory_ref,
+                            "self_model": s.self_model,
+                            "goal_queue": s.goal_queue,
+                            "tick": s.tick,
+                            "seed": s.seed,
+                        }, sort_keys=True),
+                        encoding="utf-8",
+                    )
+
+                with open_store(d_root / "marrow.db") as store:
+                    d_root.mkdir(parents=True, exist_ok=True)
+                    s_root.mkdir(parents=True, exist_ok=True)
+                    _writer(st0)
+                    (s_root / "base.txt").write_text("clean", encoding="utf-8")
+                    store.log_episode({"session_id": "s0", "tick": 0, "env_id": "b", "action": "init"})
+
+                    def _fail_at(hit_stage, target=stage):
+                        if hit_stage == target:
+                            raise _CrashInjected(target)
+
+                    coord = TransactionCoordinator(d_root, s_root, store=store, failpoint_fn=_fail_at)
+                    with self.assertRaises(_CrashInjected):
+                        intent = coord.begin(st0)
+                        store.log_episode({"session_id": "s0", "tick": 1, "env_id": "b", "action": "mutated"})
+                        (s_root / "base.txt").write_text("dirty", encoding="utf-8")
+                        (s_root / "uncommitted.txt").write_text("temp", encoding="utf-8")
+                        coord.commit(intent, st1, state_writer=_writer)
+
+                with open_store(d_root / "marrow.db") as store2:
+                    rec_coord = TransactionCoordinator(d_root, s_root, store=store2)
+                    rec = rec_coord.recover(state_writer=_writer)
+                    self.assertIn(rec["status"], ("aborted_prepared", "recovered_protected"), (stage, rec))
+                    self.assertEqual(rec_coord.recover()["status"], "clean")
+                    self.assertEqual((s_root / "base.txt").read_text(encoding="utf-8"), "clean")
+                    self.assertFalse((s_root / "uncommitted.txt").exists())
+                    self.assertEqual(len(store2.query_episodes(limit=10)), 1)
+                    restored_payload = json.loads(state_path.read_text(encoding="utf-8"))
+                    self.assertEqual(restored_payload["tick"], 0)
+
+        for post_stage in ("after_intent_committed", "after_unprotect"):
+            with tempfile.TemporaryDirectory() as td:
+                d_root, s_root = Path(td) / "data", Path(td) / "sbx"
+                st0 = State({"curiosity": 0.5, "safety": 0.9, "energy": 0.4}, "mem:1", {"v": 0}, [], 0, 7)
+                st1 = State({"curiosity": 0.5, "safety": 0.9, "energy": 0.4}, "mem:1", {"v": 1}, [], 1, 7)
+                state_path = d_root / "state.json"
+
+                def _writer2(s):
+                    state_path.write_text(
+                        json.dumps({
+                            "schema_version": STATE_SCHEMA_VERSION,
+                            "drives": s.drives,
+                            "memory_ref": s.memory_ref,
+                            "self_model": s.self_model,
+                            "goal_queue": s.goal_queue,
+                            "tick": s.tick,
+                            "seed": s.seed,
+                        }, sort_keys=True),
+                        encoding="utf-8",
+                    )
+
+                with open_store(d_root / "marrow.db") as store:
+                    d_root.mkdir(parents=True, exist_ok=True)
+                    s_root.mkdir(parents=True, exist_ok=True)
+                    _writer2(st0)
+
+                    def _fail_post(hit_stage, target=post_stage):
+                        if hit_stage == target:
+                            raise _CrashInjected(target)
+
+                    coord = TransactionCoordinator(d_root, s_root, store=store, failpoint_fn=_fail_post)
+                    intent = coord.begin(st0)
+                    store.log_episode({"session_id": "s0", "tick": 1, "env_id": "b", "action": "committed"})
+                    with self.assertRaises(_CrashInjected):
+                        coord.commit(intent, st1, state_writer=_writer2)
+
+                with open_store(d_root / "marrow.db") as store2:
+                    rec_coord = TransactionCoordinator(d_root, s_root, store=store2)
+                    rec = rec_coord.recover(state_writer=_writer2)
+                    self.assertEqual(rec["status"], "finalized_committed")
+                    self.assertEqual(rec_coord.recover()["status"], "clean")
+                    self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["tick"], 1)
+                    self.assertEqual(len(store2.query_episodes(limit=10)), 1)
+
+    def test_multiprocess_checkpoint_flock_contention(self):
+        ctx = multiprocessing.get_context("spawn")
+        with tempfile.TemporaryDirectory() as td:
+            d_root, s_root = Path(td) / "data", Path(td) / "sbx"
+            d_root.mkdir()
+            s_root.mkdir()
+            (s_root / "shared.txt").write_text("payload", encoding="utf-8")
+            q = ctx.Queue()
+            procs = [
+                ctx.Process(target=_mp_checkpoint_worker, args=(str(d_root), str(s_root), wid, 4, q))
+                for wid in range(4)
+            ]
+            for p in procs:
+                p.start()
+            results = [q.get(timeout=15.0) for _ in procs]
+            for p in procs:
+                p.join(timeout=5.0)
+                self.assertEqual(p.exitcode, 0)
+            q.close()
+            q.join_thread()
+
+            all_ids = []
+            for ok, payload in results:
+                self.assertTrue(ok, payload)
+                all_ids.extend(payload)
+            self.assertEqual(len(all_ids), 16)
+            self.assertEqual(len(set(all_ids)), 16)
+            with _root_env(d_root, s_root):
+                listed = checkpoint.list()
+                self.assertTrue(listed)
+                for cid in listed:
+                    restored = checkpoint.restore(cid)
+                    self.assertEqual(restored.seed, 7)
+
+    def test_scheduler_dag_cycle_backpressure_and_parallel_wave(self):
+        sched = Scheduler(clock=SimulatedClock(0.0), max_pending=3)
+        t1 = sched.schedule(lambda: "a", name="root")
+        t2 = sched.schedule(lambda: "b", name="mid", depends_on=(t1,))
+        sched.schedule(lambda: "c", name="leaf", depends_on=(t2,))
+        with self.assertRaises(RuntimeError):
+            sched.schedule(lambda: "overflow", name="too_many")
+
+        cyc = Scheduler(clock=SimulatedClock(0.0))
+        a = cyc.schedule(lambda: 1, name="a")
+        with self.assertRaises(ValueError):
+            cyc.schedule(lambda: 2, name="self_cyc", depends_on=("task-2",))
+        b = cyc.schedule(lambda: 2, name="b", depends_on=(a,))
+        cyc._tasks[a]["depends_on"] = (b,)
+        with self.assertRaises(ValueError):
+            cyc.schedule(lambda: 3, name="triggers_cycle")
+
+        par = Scheduler(clock=SimulatedClock(0.0))
+        for i in range(6):
+            par.schedule(lambda v=i: v * 10, name=f"w{i}", priority=5 - (i % 3))
+        wave = par.run_parallel_wave(max_workers=4)
+        self.assertEqual(len(wave), 4)
+        self.assertEqual([row["status"] for row in wave], ["ok", "ok", "ok", "ok"])
+        rest = par.run_parallel_wave(max_workers=4)
+        self.assertEqual(len(rest), 2)
+        self.assertEqual(par.status()["completed"], 6)
+
+    def test_multistep_state_and_sqlite_migrations_bisect_replay_and_legacy_tick(self):
+        migrations = {
+            0: lambda d: {**d, "schema_version": 1},
+            1: lambda d: {**d, "schema_version": 2, "self_model": {**d.get("self_model", {}), "v2": True}},
+        }
+        legacy_payload = {
+            "drives": {"curiosity": 0.5, "safety": 0.9, "energy": 0.4},
+            "memory_ref": "mem:mig",
+            "self_model": {"origin": "v0"},
+            "goal_queue": [],
+            "tick": 3,
+            "seed": 7,
+        }
+        migrated = migrate_state_payload(legacy_payload, target_version=2, migrations=migrations)
+        self.assertEqual(migrated.self_model, {"origin": "v0", "v2": True})
+
+        with tempfile.TemporaryDirectory() as td:
+            d_root, s_root = Path(td) / "data", Path(td) / "sbx"
+            with open_store(Path(td) / "mig_marrow.db") as store:
+                store.log_episode({"session_id": "m1", "tick": 1, "env_id": "b", "action": "keep"})
+                mig_res = store.apply_migrations(
+                    2,
+                    {1: "ALTER TABLE episodes ADD COLUMN note TEXT DEFAULT 'v2_ok';"},
+                )
+                self.assertEqual(mig_res, {"from_version": 1, "to_version": 2, "applied": [2]})
+                self.assertEqual(store.schema_version(), 2)
+                self.assertEqual(len(store.query_episodes(limit=5)), 1)
+
+            with RuntimeKernel(d_root, s_root, seed=19) as kern:
+                st = kern.load_or_init_state()
+                with _root_env(d_root, s_root):
+                    for step_i in range(6):
+                        st = kern.step_transaction(
+                            st,
+                            lambda cur, ctx, v=step_i: State(
+                                cur.drives, cur.memory_ref, {"bug": v >= 4, "i": v}, cur.goal_queue, cur.tick + 1, cur.seed
+                            ),
+                            name="bisect_step",
+                        )
+                    cps = checkpoint.list()
+                    bi = bisect_checkpoints(cps, lambda rec: not rec["state"]["self_model"].get("bug", False))
+                    self.assertIsNotNone(bi["first_failing_checkpoint"])
+                    self.assertLessEqual(bi["probes"], 4)
+
+                ticked = kern.run_legacy_tick(st)
+                self.assertEqual(ticked.tick, st.tick + 1)
+
+        s0 = State({"curiosity": 0.5, "safety": 0.9, "energy": 0.4}, "mem:r", {"x": 0}, [], 0, 7)
+        evs = [{"delta": 1}, {"delta": 2}, {"delta": 3}]
+
+        def _apply(cur, ev):
+            return State(
+                cur.drives, cur.memory_ref, {"x": cur.self_model["x"] + ev["delta"]}, cur.goal_queue, cur.tick + 1, cur.seed
+            )
+
+        expected = State({"curiosity": 0.5, "safety": 0.9, "energy": 0.4}, "mem:r", {"x": 6}, [], 3, 7)
+        rep = verify_event_replay(s0, evs, _apply, state_digest(expected))
+        self.assertTrue(rep["matched"])
+        self.assertEqual(rep["events_applied"], 3)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ from marrow.hands import checkpoint, rollback
 from marrow.memory.sqlite_store import open_store
 from marrow.runtime.events import EventBus
 from marrow.runtime.isolation import run_isolated
+from marrow.runtime.kernel import RuntimeKernel
 from marrow.runtime.plugins import PluginManager, PluginManifest
 from marrow.runtime.repro import verify_reproducibility
 from marrow.runtime.scheduler import Scheduler, SimulatedClock
@@ -94,11 +95,22 @@ def _bench_events_and_scheduler(n_events=1000, n_tasks=500):
         sched.schedule(lambda: ran.__setitem__(0, ran[0] + 1), name=f"t{i}", priority=i % 5)
     sched.run_until(max_tasks=n_tasks + 10)
     sched_s = max(1e-9, time.monotonic() - t1)
+
+    p_sched = Scheduler(clock=SimulatedClock(0.0))
+    wave_n = min(n_tasks, 64)
+    for i in range(wave_n):
+        p_sched.schedule(lambda val=i: val * 2, name=f"w{i}", priority=i % 4)
+    t2 = time.monotonic()
+    while p_sched._tasks:
+        p_sched.run_parallel_wave(max_workers=4)
+    wave_s = max(1e-9, time.monotonic() - t2)
     return {
         "n_events": n_events,
         "events_per_sec": round(n_events / ev_s, 1),
         "n_tasks": n_tasks,
         "tasks_per_sec": round(n_tasks / sched_s, 1),
+        "parallel_wave_tasks": wave_n,
+        "parallel_wave_tasks_per_sec": round(wave_n / wave_s, 1),
     }
 
 
@@ -148,11 +160,20 @@ def _bench_2pc_and_isolation():
         return out
 
     repro = verify_reproducibility(_sim_run, seed=20261207, repeats=2)
+    with tempfile.TemporaryDirectory() as td_kern:
+        k_data, k_sbx = Path(td_kern) / "data", Path(td_kern) / "sbx"
+        with RuntimeKernel(k_data, k_sbx, seed=7) as kern:
+            st0 = kern.load_or_init_state()
+            tk0 = time.monotonic()
+            kern.run_legacy_tick(st0)
+            legacy_tick_ms = round(1000.0 * (time.monotonic() - tk0), 3)
     return {
         "two_phase_commit_ms": commit_ms,
         "two_phase_abort_ms": abort_ms,
         "isolated_subprocess_ms": iso_ms,
         "isolated_ok": iso["ok"],
+        "isolation_level": iso["isolation_level"],
+        "kernel_legacy_tick_ms": legacy_tick_ms,
         "plugin_dispatch_ok": pm.dispatch_hook("ping", {"x": 7})["results"][0]["result"] == 7,
         "bit_exact_reproducible": repro["reproducible"],
     }

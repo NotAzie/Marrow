@@ -8,7 +8,7 @@
 
 **Inputs:** File counts, event counts, task counts, and optional CLI flags (`--json`).
 
-**Outputs:** Deterministic JSON benchmark metrics (`speedup_ratio`, `events_per_sec`, `tasks_per_sec`, `two_phase_commit_ms`, `isolated_subprocess_ms`, `bit_exact_reproducible`).
+**Outputs:** Deterministic JSON benchmark metrics (`speedup_ratio`, `rollback_ms`, `events_per_sec`, `tasks_per_sec`, `parallel_wave_tasks_per_sec`, `two_phase_commit_ms`, `isolated_subprocess_ms`, `isolation_level`, `kernel_legacy_tick_ms`, `bit_exact_reproducible`).
 
 **Failure modes:** Restores `_STAT_CACHE_ENABLED` and `MARROW_DATA`/`MARROW_SANDBOX` even if a benchmark step fails.
 

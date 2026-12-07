@@ -3,7 +3,7 @@
 **Purpose:** Compose isolated multi-instance Phase 1 runtime state, SQLite store, 2PC transactions, event bus, scheduler, plugin manager, and telemetry.
 
 **Signature:**
-- `RuntimeKernel(data_root, sandbox_root, seed=7, use_sim_clock=True, allowed_permissions=("telemetry.read", "event.emit", "task.schedule"))`
+- `RuntimeKernel(data_root, sandbox_root, seed=7, use_sim_clock=True, allowed_permissions=("telemetry.read", "event.emit", "task.schedule"))` with `step_transaction(...)` and `run_legacy_tick(state)`
 
 **Inputs:** Isolated `data_root`, `sandbox_root`, integer seed, virtual-clock switch, and allowed plugin permissions.
 

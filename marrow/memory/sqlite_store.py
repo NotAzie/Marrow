@@ -148,6 +148,32 @@ class CognitiveStore:
         """Return active SQLite PRAGMA user_version schema number."""
         return int(self._conn.execute("PRAGMA user_version").fetchone()[0])
 
+    def apply_migrations(self, target_version, steps):
+        """Run ordered forward SQL/callable migrations `{from_ver: sql_or_fn}` up to `target_version` atomically."""
+        target = int(target_version)
+        cur = self.schema_version()
+        if target < cur:
+            raise ValueError(f"cannot downgrade schema from {cur} to {target}")
+        applied = []
+        if cur == target:
+            return {"from_version": cur, "to_version": cur, "applied": applied}
+        start = cur
+        with self._conn:
+            while cur < target:
+                if cur not in steps:
+                    raise ValueError(f"missing SQLite migration step from version {cur} to {cur + 1}")
+                step = steps[cur]
+                if callable(step):
+                    step(self._conn)
+                elif isinstance(step, str):
+                    self._conn.executescript(step)
+                else:
+                    raise TypeError(f"migration step {cur} must be SQL str or callable")
+                cur += 1
+                self._conn.execute(f"PRAGMA user_version = {cur}")
+                applied.append(cur)
+        return {"from_version": start, "to_version": cur, "applied": applied}
+
     def integrity_check(self):
         """Verify SQLite B-tree/page structural integrity via PRAGMA quick_check."""
         rows = [row[0] for row in self._conn.execute("PRAGMA quick_check").fetchall()]

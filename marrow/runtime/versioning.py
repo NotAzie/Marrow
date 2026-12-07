@@ -1,4 +1,4 @@
-"""Semantic versioning, schema migration, optimistic CAS, and structural state diffs. Contract: contracts/runtime/versioning.md"""
+"""Semantic versioning, multi-step schema migration, optimistic CAS, and structural state diffs. Contract: contracts/runtime/versioning.md"""
 
 import hashlib
 import json
@@ -12,6 +12,19 @@ DB_SCHEMA_VERSION = 1
 
 _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _FIELDS = ("drives", "memory_ref", "self_model", "goal_queue", "tick", "seed")
+
+
+def _default_v0_to_v1(payload):
+    out = dict(payload)
+    out["schema_version"] = 1
+    out.setdefault("self_model", {})
+    out.setdefault("goal_queue", [])
+    return out
+
+
+STATE_MIGRATIONS = {
+    0: _default_v0_to_v1,
+}
 
 
 def parse_semver(version):
@@ -98,14 +111,22 @@ def diff_states(before, after):
     }
 
 
-def migrate_state_payload(payload):
-    """Upgrade versioned or legacy unversioned JSON payload cleanly to `State`."""
+def migrate_state_payload(payload, target_version=STATE_SCHEMA_VERSION, migrations=None):
+    """Apply step-by-step registered schema transforms cleanly up to `target_version` and build `State`."""
     if not isinstance(payload, dict):
         raise ValueError("state payload must be a dict")
     ver = int(payload.get("schema_version", 0))
-    if ver > STATE_SCHEMA_VERSION:
-        raise ValueError(f"state schema_version {ver} exceeds supported {STATE_SCHEMA_VERSION}")
-    clean = {k: payload[k] for k in _FIELDS if k in payload}
+    if ver > target_version:
+        raise ValueError(f"state schema_version {ver} exceeds supported {target_version}")
+    reg = STATE_MIGRATIONS if migrations is None else migrations
+    cur = dict(payload)
+    while ver < target_version:
+        fn = reg.get(ver)
+        if fn is None:
+            raise ValueError(f"no migration path from schema_version {ver} to {ver + 1}")
+        cur = fn(cur)
+        ver = int(cur.get("schema_version", ver + 1))
+    clean = {k: cur[k] for k in _FIELDS if k in cur}
     if len(clean) != len(_FIELDS):
         missing = [k for k in _FIELDS if k not in clean]
         raise ValueError(f"state payload missing required fields: {missing}")

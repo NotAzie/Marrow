@@ -281,7 +281,7 @@ SIGNATURES = {
         "compatible_version": ("requirement", "actual"),
         "state_digest": ("state_or_dict",),
         "diff_states": ("before", "after"),
-        "migrate_state_payload": ("payload",),
+        "migrate_state_payload": ("payload", "target_version", "migrations"),
         "compare_and_swap": ("read_fn", "write_fn", "expected_digest", "updater"),
     },
     "runtime/events.py": {
@@ -296,18 +296,19 @@ SIGNATURES = {
     "runtime/scheduler.py": {
         "SimulatedClock": ("start",),
         "split_seed": ("parent_seed", "labels"),
-        "Scheduler": ("clock", "rate_limit_per_sec", "max_burst", "age_boost_per_sec"),
+        "Scheduler": ("clock", "rate_limit_per_sec", "max_burst", "age_boost_per_sec", "max_pending"),
     },
     "runtime/plugins.py": {
         "PluginManifest": ("name", "version", "api_requirement", "permissions", "depends_on", "hooks"),
         "PluginManager": ("allowed_permissions", "api_version", "failure_limit"),
     },
     "runtime/transactions.py": {
-        "TransactionCoordinator": ("data_root", "sandbox_root", "store"),
+        "TransactionCoordinator": ("data_root", "sandbox_root", "store", "failpoint_fn"),
     },
     "runtime/isolation.py": {
+        "kernel_isolation_capabilities": (),
         "SandboxQuota": ("max_files", "max_total_bytes"),
-        "run_isolated": ("argv", "cwd", "timeout", "cpu_seconds", "memory_mb", "max_file_mb", "max_fds"),
+        "run_isolated": ("argv", "cwd", "timeout", "cpu_seconds", "memory_mb", "max_file_mb", "max_fds", "kernel_sandbox"),
     },
     "runtime/repro.py": {
         "capture_manifest": ("seed", "config", "code_root"),
@@ -316,6 +317,8 @@ SIGNATURES = {
     "runtime/diagnostics.py": {
         "profile_callable": ("fn", "args", "kwargs", "top_n"),
         "diff_checkpoints": ("cp_a", "cp_b"),
+        "bisect_checkpoints": ("cp_ids", "predicate_fn"),
+        "verify_event_replay": ("genesis_state", "event_records", "apply_fn", "expected_final_digest"),
         "export_debug_bundle": ("out_dir", "kernel"),
     },
     "runtime/bench.py": {

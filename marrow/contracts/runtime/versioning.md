@@ -7,7 +7,7 @@
 - `compatible_version(requirement, actual)`
 - `state_digest(state_or_dict)`
 - `diff_states(before, after)`
-- `migrate_state_payload(payload)`
+- `migrate_state_payload(payload, target_version=STATE_SCHEMA_VERSION, migrations=None)`
 - `compare_and_swap(read_fn, write_fn, expected_digest, updater)`
 
 **Inputs:** Version strings, `State` instances or dicts, JSON payloads, and CAS accessor functions.

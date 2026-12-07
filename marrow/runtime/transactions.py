@@ -32,14 +32,19 @@ def _root_env(data_root, sandbox_root):
 
 
 class TransactionCoordinator:
-    """Two-phase commit + durable write-ahead intent coordinator preventing SQLite/Sandbox split-brain."""
+    """Two-phase commit + durable write-ahead intent + failpoint simulator preventing SQLite/Sandbox split-brain."""
 
-    def __init__(self, data_root, sandbox_root, store=None):
+    def __init__(self, data_root, sandbox_root, store=None, failpoint_fn=None):
         self.data_root = Path(data_root)
         self.sandbox_root = Path(sandbox_root)
         self.store = store
+        self.failpoint_fn = failpoint_fn
         self._intent_path = self.data_root / _INTENT_FILE
         self._seq = 0
+
+    def _hit(self, stage):
+        if self.failpoint_fn is not None:
+            self.failpoint_fn(stage)
 
     def begin(self, state):
         """Prepare atomic snapshots on BOTH filesystem/sandbox (`cp-N`) and SQLite (`dbcp-N`)."""
@@ -52,9 +57,12 @@ class TransactionCoordinator:
 
         with _root_env(self.data_root, self.sandbox_root):
             cp_id = checkpoint.save(state)
+            self._hit("after_cp_save")
             checkpoint.protect(cp_id)
+            self._hit("after_cp_protect")
 
         dbcp_id = self.store.snapshot() if self.store is not None else None
+        self._hit("after_db_snapshot")
         intent = {
             "txn_id": txn_id,
             "phase": "prepared",
@@ -63,6 +71,7 @@ class TransactionCoordinator:
             "pre_digest": state_digest(state),
         }
         atomic_write_text(self._intent_path, json.dumps(intent, sort_keys=True, allow_nan=False))
+        self._hit("after_intent_prepared")
         return intent
 
     def commit(self, intent, post_state, state_writer=None):
@@ -71,13 +80,16 @@ class TransactionCoordinator:
             raise ValueError("invalid transaction intent")
         if state_writer is not None:
             state_writer(post_state)
+        self._hit("after_state_write")
         committed = dict(intent)
         committed["phase"] = "committed"
         committed["post_digest"] = state_digest(post_state)
         atomic_write_text(self._intent_path, json.dumps(committed, sort_keys=True, allow_nan=False))
+        self._hit("after_intent_committed")
         with _root_env(self.data_root, self.sandbox_root):
             if checkpoint.protected() == intent["cp_id"]:
                 checkpoint.unprotect(intent["cp_id"])
+        self._hit("after_unprotect")
         self._intent_path.unlink(missing_ok=True)
         fsync_directory(self.data_root)
         return committed

@@ -517,16 +517,18 @@ def _revert_root(root, files, skip_checkpoints, checkpoint_id):
     mkdir_durable(root)
 
     changed_directories = set()
-    for relative, path in [entry for entry in _walk_root(root, skip_checkpoints)]:
+    for relative, path_str, _ in _scandir_files(root, skip_checkpoints):
         if relative not in files:
-            path.unlink()
-            changed_directories.add(path.parent)
+            p = Path(path_str)
+            p.unlink()
+            changed_directories.add(p.parent)
     for directory in sorted(changed_directories, key=os.fspath):
         _fsync_dir(directory)
 
     for name, blob in sorted(files.items()):
         target = root / name
-        mkdir_durable(target.parent)
+        if not target.parent.is_dir():
+            mkdir_durable(target.parent)
         if blob.get("append_only") is True:
             if not target.is_file():
                 if blob["size"]:
@@ -546,15 +548,19 @@ def _revert_root(root, files, skip_checkpoints, checkpoint_id):
                 os.fsync(handle.fileno())
             continue
         data = _read_blob(checkpoint_id, name, blob)
+        if target.is_file() and not target.is_symlink() and target.stat().st_size == len(data):
+            if target.read_bytes() == data:
+                continue
         _atomic_write_bytes(target, data)
 
-    for path in sorted(root.rglob("*"), reverse=True):
-        relative = path.relative_to(root)
-        if path.is_dir() and not any(path.iterdir()):
-            if skip_checkpoints and relative.parts[0] == _CHECKPOINT_DIR:
-                continue
-            path.rmdir()
-            _fsync_dir(path.parent)
+    if changed_directories:
+        for path in sorted(root.rglob("*"), reverse=True):
+            relative = path.relative_to(root)
+            if path.is_dir() and not any(path.iterdir()):
+                if skip_checkpoints and relative.parts[0] == _CHECKPOINT_DIR:
+                    continue
+                path.rmdir()
+                _fsync_dir(path.parent)
 
 
 # --- writes -----------------------------------------------------------------

@@ -3,7 +3,7 @@
 **Purpose:** Coordinate atomic two-phase transactions across `State`, SQLite WAL `CognitiveStore`, and `hands/checkpoint` filesystem snapshots to prevent two-root split-brain corruption.
 
 **Signature:**
-- `TransactionCoordinator(data_root, sandbox_root, store=None)` with `begin(state)`, `commit(intent, post_state, state_writer=None)`, `abort(intent)`, `recover(state_writer=None)`
+- `TransactionCoordinator(data_root, sandbox_root, store=None, failpoint_fn=None)` with `begin(state)`, `commit(intent, post_state, state_writer=None)`, `abort(intent)`, `recover(state_writer=None)`
 
 **Inputs:** Durable root directories, optional `CognitiveStore`, `State` objects, and intent records.
 

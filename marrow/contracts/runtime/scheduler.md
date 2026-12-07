@@ -5,7 +5,7 @@
 **Signature:**
 - `SimulatedClock(start=0.0)`
 - `split_seed(parent_seed, *labels)`
-- `Scheduler(clock=None, rate_limit_per_sec=None, max_burst=None, age_boost_per_sec=0.0)`
+- `Scheduler(clock=None, rate_limit_per_sec=None, max_burst=None, age_boost_per_sec=0.0, max_pending=2048)` with `schedule(...)`, `run_due(...)`, `run_parallel_wave(max_workers=4)`, `run_all(...)`
 
 **Inputs:** Scheduled callables, delays, priorities, deadlines, intervals, DAG dependencies, retry bounds, and integer parent seeds.
 

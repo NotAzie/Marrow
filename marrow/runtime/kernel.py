@@ -1,15 +1,16 @@
-"""Unified isolated RuntimeKernel composing State, SQLite, 2PC, EventBus, Scheduler, Plugins, and Telemetry. Contract: contracts/runtime/kernel.md"""
+"""Unified isolated RuntimeKernel composing State, SQLite, 2PC, EventBus, Scheduler, Plugins, Telemetry, and `run_tick`. Contract: contracts/runtime/kernel.md"""
 
 import json
 from pathlib import Path
 
 from marrow.core.state import State
+from marrow.core.tick import run_tick
 from marrow.memory.sqlite_store import open_store
 from marrow.runtime.events import EventBus
 from marrow.runtime.plugins import PluginManager
 from marrow.runtime.scheduler import Scheduler, SimulatedClock, split_seed
 from marrow.runtime.telemetry import MetricsRegistry, StructuredLogger, Tracer
-from marrow.runtime.transactions import TransactionCoordinator
+from marrow.runtime.transactions import TransactionCoordinator, _root_env
 from marrow.runtime.versioning import STATE_SCHEMA_VERSION, migrate_state_payload, state_digest
 from marrow.storage import atomic_write_text, mkdir_durable
 
@@ -114,6 +115,14 @@ class RuntimeKernel:
                 span_id=span["span_id"],
             )
             return next_state
+
+    def run_legacy_tick(self, state):
+        """Execute core MARROW `run_tick(state)` inside this kernel's isolated roots, 2PC, events, and spans."""
+        def _exec_tick(cur_state, _ctx):
+            with _root_env(self.data_root, self.sandbox_root):
+                return run_tick(cur_state)
+
+        return self.step_transaction(state, _exec_tick, name="legacy_tick")
 
     def status(self):
         return {
