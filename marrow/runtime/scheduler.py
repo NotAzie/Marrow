@@ -131,6 +131,22 @@ class Scheduler:
             return True
         return False
 
+    def shed_lowest_priority(self, target_pending):
+        """Cancel lowest-priority leaf tasks (not depended on by other pending tasks) down to `target_pending`."""
+        target = max(0, int(target_pending))
+        depended_on = {dep for t in self._tasks.values() for dep in t["depends_on"]}
+        victims = sorted(
+            (t for t in self._tasks.values() if t["id"] not in depended_on),
+            key=lambda t: (-t["priority"], -t["run_at"], t["seq"]),
+        )
+        cancelled = 0
+        for t in victims:
+            if len(self._tasks) <= target:
+                break
+            if self.cancel(t["id"]):
+                cancelled += 1
+        return cancelled
+
     def _refill_tokens(self):
         if self.rate_limit_per_sec is None:
             return

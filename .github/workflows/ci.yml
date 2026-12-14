@@ -69,6 +69,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-cognitive.txt
 
+      - name: Run Cognitive Constitution blind regression suite (20/20 + ablation)
+        run: |
+          python -W error::ResourceWarning regression/run_regression.py
+
       - name: Run whole-organism entrypoint suite
         run: |
           python -W error::ResourceWarning -m unittest test_organism.py

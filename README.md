@@ -59,9 +59,22 @@ MARROW_DATA="$PWD/marrow/data" MARROW_SANDBOX="$PWD/marrow/workspace" \
 
 ```sh
 .venv/bin/python -m compileall -q marrow && git diff --check
+.venv/bin/python -W error::ResourceWarning regression/run_regression.py
 .venv/bin/python -W error::ResourceWarning -m unittest test_organism.py
 .venv/bin/python -W error::ResourceWarning -m unittest discover -s marrow/tests -p "test_*.py"
 ```
+
+---
+
+## Cognitive Constitution Progress (`10 / 42` `FUNCTIONAL`)
+
+Every capability is promoted from `ABSENT` to `FUNCTIONAL` **only** after `20/20` blind randomized runs with full state reset, verified component ablation (`ablate/`), and independent skeptical code review (`evidence/` & `failures/`). See [`scorecard.md`](scorecard.md).
+
+| Tier | Status | Verified Capabilities (`20/20` Blind + Ablated) |
+| --- | --- | --- |
+| **Tier 0 — Substrate** | **5 / 5 `FUNCTIONAL`** | [`persistent memory`](evidence/t0_persistent_memory.md), [`long-term identity`](evidence/t0_long_term_identity.md), [`self-maintenance`](evidence/t0_self_maintenance.md), [`autopoiesis`](evidence/t0_autopoiesis.md), [`environmental adaptation`](evidence/t0_environmental_adaptation.md) |
+| **Tier 1 — Epistemic Core** | **5 / 9 `FUNCTIONAL`** | [`symbol grounding`](evidence/t1_symbol_grounding.md), [`uncertainty estimation`](evidence/t1_uncertainty_estimation.md), [`confidence calibration`](evidence/t1_confidence_calibration.md), [`predictive calibration`](evidence/t1_predictive_calibration.md), [`epistemic self-awareness`](evidence/t1_epistemic_self_awareness.md) *(in progress: `metacognition`, `self-modeling`, `robustness vs self-delusion`, `reflection`)* |
+| **Tiers 2–5** | `ABSENT` / `UNKNOWN` | Gated strictly by dependency order in [`scorecard.md`](scorecard.md) |
 
 ---
 
@@ -78,6 +91,7 @@ Measured on Linux `6.18.66-1-lts` (`x86_64`, Python 3.14, Chromium `158.0.8127.1
 
 ## Documentation & Governance
 
+- **Cognitive Constitution Scorecard & Evidence:** [`scorecard.md`](scorecard.md), [`evidence/`](evidence/), [`ablate/`](ablate/), [`beliefs/`](beliefs/), [`failures/`](failures/)
 - **Architecture & Boundaries:** [`ARCHITECTURE.md`](ARCHITECTURE.md)
 - **Capability Scorecard:** [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md)
 - **Project Status & Experimental Logs:** [`marrow/STATUS.md`](marrow/STATUS.md) & [`marrow/DECISIONS.md`](marrow/DECISIONS.md)

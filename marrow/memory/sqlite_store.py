@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -107,6 +108,29 @@ CREATE TABLE IF NOT EXISTS trust_meta (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS memory_facts (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT UNIQUE NOT NULL,
+    tick INTEGER NOT NULL,
+    statement TEXT NOT NULL,
+    source TEXT NOT NULL,
+    confidence REAL NOT NULL,
+    metadata_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_facts_tick ON memory_facts(tick);
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_facts_fts USING fts5(
+    id UNINDEXED,
+    statement,
+    source,
+    tokenize='porter unicode61'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_facts_fts_vocab USING fts5vocab(memory_facts_fts, col);
+CREATE TRIGGER IF NOT EXISTS trg_memory_facts_after_delete
+AFTER DELETE ON memory_facts
+BEGIN
+    DELETE FROM memory_facts_fts WHERE id = OLD.id;
+END;
 """
 
 
@@ -192,6 +216,8 @@ class CognitiveStore:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp._q_tok USING fts5(body, tokenize='porter unicode61')")
+        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp._q_tok_v USING fts5vocab(temp, _q_tok, col)")
         return conn
 
     def __enter__(self):
@@ -412,9 +438,10 @@ class CognitiveStore:
     def search_beliefs(self, query_text, limit=20):
         """Search beliefs via FTS5 tokens."""
         tokens = _FTS_TOKEN.findall(str(query_text).lower())
-        if not tokens:
+        filtered = list(dict.fromkeys(tokens))[:48]
+        if not filtered:
             return []
-        fts_query = " OR ".join(tokens[:12])
+        fts_query = " OR ".join(f'"{t}"' for t in filtered)
         rows = self._conn.execute(
             """
             SELECT b.* FROM beliefs b
@@ -426,6 +453,261 @@ class CognitiveStore:
             (fts_query, int(limit)),
         ).fetchall()
         return [dict(row) for row in rows]
+
+    def record_fact(self, statement, tick=0, source="experience", confidence=1.0, metadata=None):
+        """Persist one tick-stamped declarative fact into SQLite and Porter-stemmed FTS5 index."""
+        return self.record_facts_batch([{
+            "statement": statement,
+            "tick": tick,
+            "source": source,
+            "confidence": confidence,
+            "metadata": metadata,
+        }])[0]
+
+    def record_facts_batch(self, records):
+        """Atomically persist multiple tick-stamped facts without ID collision across deletes."""
+        if not records:
+            return []
+        row_ids = []
+        with self._conn:
+            next_seq = int(self._conn.execute("SELECT COALESCE(MAX(seq), 0) FROM memory_facts").fetchone()[0]) + 1
+            fact_rows = []
+            fts_rows = []
+            for offset, rec in enumerate(records):
+                stmt = str(rec.get("statement") or "").strip()
+                if not stmt:
+                    raise ValueError("fact statement must be non-empty")
+                seq_num = next_seq + offset
+                fid = f"mfact-{seq_num}"
+                src = str(rec.get("source") or "experience").strip() or "experience"
+                tk = int(rec.get("tick", 0))
+                conf = float(rec.get("confidence", 1.0))
+                meta = json.dumps(rec.get("metadata") or {}, sort_keys=True, allow_nan=False)
+                fact_rows.append((seq_num, fid, tk, stmt, src, conf, meta))
+                fts_rows.append((fid, stmt, src))
+                row_ids.append(fid)
+            self._conn.executemany(
+                "INSERT INTO memory_facts(seq, id, tick, statement, source, confidence, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                fact_rows,
+            )
+            self._conn.executemany(
+                "INSERT INTO memory_facts_fts(id, statement, source) VALUES (?, ?, ?)",
+                fts_rows,
+            )
+        return row_ids
+
+    def delete_fact(self, fact_id):
+        """Delete one stored fact atomically from SQLite and FTS5 index."""
+        with self._conn:
+            cur = self._conn.execute("DELETE FROM memory_facts WHERE id = ?", (str(fact_id),))
+            self._conn.execute("DELETE FROM memory_facts_fts WHERE id = ?", (str(fact_id),))
+        return cur.rowcount > 0
+
+    def verify_and_repair_fts(self):
+        """Detect desynchronized or corrupted `memory_facts_fts` and `beliefs_fts` indexes and rebuild atomically."""
+        fact_cnt = int(self._conn.execute("SELECT COUNT(*) FROM memory_facts").fetchone()[0])
+        fts_cnt = int(self._conn.execute("SELECT COUNT(*) FROM memory_facts_fts").fetchone()[0])
+
+        def _fts_needs_repair(base_sql, fts_sql, fts_table, base_table):
+            try:
+                with self._conn:
+                    self._conn.execute(f"INSERT INTO {fts_table}({fts_table}) VALUES('integrity-check')")
+            except sqlite3.DatabaseError:
+                return True
+            cnt_base = int(self._conn.execute(f"SELECT COUNT(*) FROM {base_table}").fetchone()[0])
+            cnt_fts = int(self._conn.execute(f"SELECT COUNT(*) FROM {fts_table}").fetchone()[0])
+            if cnt_base != cnt_fts:
+                return True
+            diff_a = self._conn.execute(
+                f"SELECT 1 FROM ({base_sql} EXCEPT {fts_sql}) LIMIT 1"
+            ).fetchone()
+            if diff_a is not None:
+                return True
+            diff_b = self._conn.execute(
+                f"SELECT 1 FROM ({fts_sql} EXCEPT {base_sql}) LIMIT 1"
+            ).fetchone()
+            return diff_b is not None
+
+        repaired_facts = _fts_needs_repair(
+            "SELECT id, statement, source FROM memory_facts",
+            "SELECT id, statement, source FROM memory_facts_fts",
+            "memory_facts_fts",
+            "memory_facts",
+        )
+        if repaired_facts:
+            with self._conn:
+                self._conn.execute("DELETE FROM memory_facts_fts")
+                self._conn.execute(
+                    "INSERT INTO memory_facts_fts(id, statement, source) SELECT id, statement, source FROM memory_facts"
+                )
+
+        repaired_beliefs = _fts_needs_repair(
+            "SELECT id, proposition, source_id FROM beliefs",
+            "SELECT id, proposition, source_id FROM beliefs_fts",
+            "beliefs_fts",
+            "beliefs",
+        )
+        if repaired_beliefs:
+            with self._conn:
+                self._conn.execute("DELETE FROM beliefs_fts")
+                self._conn.execute(
+                    "INSERT INTO beliefs_fts(id, proposition, source_id) SELECT id, proposition, source_id FROM beliefs"
+                )
+
+        return {
+            "repaired": bool(repaired_facts or repaired_beliefs),
+            "repaired_facts": repaired_facts,
+            "repaired_beliefs": repaired_beliefs,
+            "facts": fact_cnt,
+            "fts_before": fts_cnt,
+        }
+
+    def _stem_query_terms(self, text):
+        """Tokenize & Porter-stem `text` via SQLite's exact FTS5 tokenizer."""
+        clean = " ".join(_FTS_TOKEN.findall(str(text).lower()))
+        if not clean:
+            return []
+        self._conn.execute("DELETE FROM temp._q_tok")
+        self._conn.execute("INSERT INTO temp._q_tok(body) VALUES (?)", (clean,))
+        rows = self._conn.execute("SELECT DISTINCT term FROM temp._q_tok_v WHERE col = 'body'").fetchall()
+        return [r[0] for r in rows if len(r[0]) >= 2]
+
+    def spontaneous_recall(self, observation_text, current_tick=None, limit=5, enabled=True):
+        """Context-triggered IDF-weighted FTS5 Porter retrieval immune to SQL LIMIT eviction, noise floods, and stale overrides."""
+        if not enabled:
+            return []
+        q_stems = self._stem_query_terms(observation_text)
+        if not q_stems:
+            return []
+        total_docs = int(self._conn.execute("SELECT COUNT(*) FROM memory_facts").fetchone()[0])
+        if total_docs <= 0:
+            return []
+
+        placeholders = ",".join("?" for _ in q_stems)
+        vocab_rows = self._conn.execute(
+            f"SELECT term, doc FROM memory_facts_fts_vocab WHERE col = 'statement' AND term IN ({placeholders})",
+            q_stems,
+        ).fetchall()
+        if not vocab_rows:
+            return []
+        term_idf = {
+            r[0]: math.log((total_docs + 1.0) / (float(r[1]) + 0.5))
+            for r in vocab_rows
+        }
+        sorted_terms = sorted(term_idf.items(), key=lambda kv: (-kv[1], kv[0]))
+
+        # Per-term retrieval on top sharp cues prevents multi-term distractors from filling SQL LIMIT cap.
+        cand_map = {}
+        per_term_cap = max(12, int(limit) * 3)
+        for term, _ in sorted_terms[:12]:
+            rows = self._conn.execute(
+                """
+                SELECT mf.*
+                FROM memory_facts mf
+                JOIN memory_facts_fts f ON mf.id = f.id
+                WHERE memory_facts_fts MATCH ?
+                ORDER BY mf.tick DESC, mf.confidence DESC
+                LIMIT ?
+                """,
+                (f'"{term}"', per_term_cap),
+            ).fetchall()
+            for r in rows:
+                cand_map[r["id"]] = r
+
+        broad_terms = [t for t, _ in sorted_terms[:48]]
+        if broad_terms:
+            fts_q = " OR ".join(f'"{t}"' for t in broad_terms)
+            rows = self._conn.execute(
+                """
+                SELECT mf.*
+                FROM memory_facts mf
+                JOIN memory_facts_fts f ON mf.id = f.id
+                WHERE memory_facts_fts MATCH ?
+                ORDER BY bm25(memory_facts_fts) ASC, mf.tick DESC
+                LIMIT ?
+                """,
+                (fts_q, max(64, int(limit) * 12)),
+            ).fetchall()
+            for r in rows:
+                cand_map[r["id"]] = r
+
+        # Compute raw specificity (`max_idf + 0.15 * sqrt(other_idfs)`), then supersede only within connected components
+        # sharing at least one rare cue (`df <= max(4, 0.2% of docs)`): e.g. verbose stale `mfact-1` and concise
+        # correction `mfact-2` both share `CUE77X`, putting `mfact-2` (latest tick) at cluster top while never merging
+        # unrelated recent distractors (such as `calibration`, df=5 < df=1).
+        rare_df_cap = max(4, int(0.002 * total_docs))
+        df_map = {rv[0]: float(rv[1]) for rv in vocab_rows}
+        cur_t = int(current_tick) if current_tick is not None else 0
+        raw_entries = []
+        for fid, r in cand_map.items():
+            doc_stems = set(self._stem_query_terms(r["statement"]))
+            matched_terms = [t for t in doc_stems if t in term_idf]
+            if not matched_terms:
+                continue
+            matched_idfs = sorted((term_idf[t] for t in matched_terms), reverse=True)
+            spec_score = matched_idfs[0] + 0.15 * math.sqrt(sum(matched_idfs[1:]))
+            rare_set = {t for t in matched_terms if df_map[t] <= rare_df_cap}
+            raw_entries.append((fid, r, spec_score, rare_set))
+
+        n_cand = len(raw_entries)
+        parent = list(range(n_cand))
+
+        def _find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        term_owner = {}
+        for idx, (_, _, _, rare_set) in enumerate(raw_entries):
+            for t in rare_set:
+                if t in term_owner:
+                    ra, rb = _find(idx), _find(term_owner[t])
+                    if ra != rb:
+                        parent[rb] = ra
+                else:
+                    term_owner[t] = idx
+
+        comp_stats = {}
+        for idx, (_, r, spec_score, rare_set) in enumerate(raw_entries):
+            if not rare_set:
+                continue
+            root = _find(idx)
+            tick_v = int(r["tick"])
+            prev = comp_stats.get(root)
+            if prev is None:
+                comp_stats[root] = [tick_v, spec_score]
+            else:
+                if tick_v > prev[0]:
+                    prev[0] = tick_v
+                if spec_score > prev[1]:
+                    prev[1] = spec_score
+
+        ranked = []
+        for idx, (fid, r, spec_score, rare_set) in enumerate(raw_entries):
+            cur_tick_val = int(r["tick"])
+            if rare_set:
+                latest_tick, cluster_top_score = comp_stats[_find(idx)]
+                effective_score = cluster_top_score if cur_tick_val == latest_tick else spec_score * 0.5
+            else:
+                effective_score = spec_score
+            ranked.append((
+                -round(effective_score, 9),
+                -cur_tick_val,
+                -float(r["confidence"]),
+                fid,
+                {
+                    "id": fid,
+                    "tick": cur_tick_val,
+                    "age_ticks": max(0, cur_t - cur_tick_val),
+                    "statement": r["statement"],
+                    "source": r["source"],
+                    "confidence": float(r["confidence"]),
+                    "specificity_score": round(effective_score, 6),
+                },
+            ))
+        ranked.sort(key=lambda item: item[:4])
+        return [item[4] for item in ranked[: int(limit)]]
 
     def upsert_source(self, source):
         """Insert or update a source reliability record."""
@@ -589,3 +871,26 @@ class CognitiveStore:
                 ),
             )
             return int(cur.lastrowid)
+
+    def load_commitments(self, session_id=None, limit=50):
+        """Return stored commitment records oldest-to-newest (optionally filtered by `session_id`)."""
+        if session_id is None:
+            rows = self._conn.execute(
+                "SELECT * FROM (SELECT * FROM commitments ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
+                (int(limit),),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM (SELECT * FROM commitments WHERE session_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
+                (str(session_id), int(limit)),
+            ).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "session_id": row["session_id"],
+                "tick": int(row["tick"]),
+                "digest": row["digest"],
+                "payload": json.loads(row["payload_json"]),
+            }
+            for row in rows
+        ]
