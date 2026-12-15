@@ -66,15 +66,15 @@ MARROW_DATA="$PWD/marrow/data" MARROW_SANDBOX="$PWD/marrow/workspace" \
 
 ---
 
-## Cognitive Constitution Progress (`10 / 42` `FUNCTIONAL`)
+## Cognitive Constitution Progress (`14 / 42` `FUNCTIONAL`)
 
 Every capability is promoted from `ABSENT` to `FUNCTIONAL` **only** after `20/20` blind randomized runs with full state reset, verified component ablation (`ablate/`), and independent skeptical code review (`evidence/` & `failures/`). See [`scorecard.md`](scorecard.md).
 
 | Tier | Status | Verified Capabilities (`20/20` Blind + Ablated) |
 | --- | --- | --- |
 | **Tier 0 — Substrate** | **5 / 5 `FUNCTIONAL`** | [`persistent memory`](evidence/t0_persistent_memory.md), [`long-term identity`](evidence/t0_long_term_identity.md), [`self-maintenance`](evidence/t0_self_maintenance.md), [`autopoiesis`](evidence/t0_autopoiesis.md), [`environmental adaptation`](evidence/t0_environmental_adaptation.md) |
-| **Tier 1 — Epistemic Core** | **5 / 9 `FUNCTIONAL`** | [`symbol grounding`](evidence/t1_symbol_grounding.md), [`uncertainty estimation`](evidence/t1_uncertainty_estimation.md), [`confidence calibration`](evidence/t1_confidence_calibration.md), [`predictive calibration`](evidence/t1_predictive_calibration.md), [`epistemic self-awareness`](evidence/t1_epistemic_self_awareness.md) *(in progress: `metacognition`, `self-modeling`, `robustness vs self-delusion`, `reflection`)* |
-| **Tiers 2–5** | `ABSENT` / `UNKNOWN` | Gated strictly by dependency order in [`scorecard.md`](scorecard.md) |
+| **Tier 1 — Epistemic Core** | **9 / 9 `FUNCTIONAL`** | [`symbol grounding`](evidence/t1_symbol_grounding.md), [`uncertainty estimation`](evidence/t1_uncertainty_estimation.md), [`confidence calibration`](evidence/t1_confidence_calibration.md), [`predictive calibration`](evidence/t1_predictive_calibration.md), [`epistemic self-awareness`](evidence/t1_epistemic_self_awareness.md), [`metacognition`](evidence/t1_metacognition.md), [`self-modeling`](evidence/t1_self_modeling.md), [`robustness vs self-delusion`](evidence/t1_robustness_vs_self_delusion.md), [`reflection`](evidence/t1_reflection.md) |
+| **Tiers 2–5** | `ABSENT` / `UNKNOWN` | Entering **Tier 2 (Generative Core)**; gated strictly by dependency order in [`scorecard.md`](scorecard.md) |
 
 ---
 

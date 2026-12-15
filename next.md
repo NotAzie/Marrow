@@ -1,4 +1,4 @@
 # NEXT
 
-1. Complete 10-cycle full regression verification (`regression/run_regression.py` + `marrow.tests.test_conformance` + `scorecard.md` audit).
-2. Begin Cycle 11 (`metacognition`): write `beliefs/t1_metacognition.md`, `regression/test_t1_metacognition.py`, implement `RuntimeKernel.predict_own_error()` / `metacognitive_gate()`, verify `20/20` + ablation + independent Reviewer.
+1. Begin Cycle 15 — Tier 2 `abductive reasoning`: write `beliefs/t2_abductive_reasoning.md` and `regression/test_t2_abductive_reasoning.py` (`3+` novel explanations synthesized from observations, not selected from a fixed menu).
+2. Implement abductive hypothesis synthesis in `RuntimeKernel` (backed by `grounded_symbols` + `UnifiedWorldModel`/causal graph), verify `20/20` blind + `20/20` ablation + Reviewer PASS, and continue up Tier 2.

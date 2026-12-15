@@ -59,6 +59,10 @@ class RuntimeKernel:
         self._calibration_enabled = True
         self._predictive_calibration_enabled = True
         self._epistemic_awareness_enabled = True
+        self._metacognition_enabled = True
+        self._self_modeling_enabled = True
+        self._anti_delusion_enabled = True
+        self._reflection_enabled = True
         self._plugin_heal_attempts = {}
         self._maint_cfg = {
             "max_sandbox_bytes": 64 * 1024 * 1024,
@@ -444,6 +448,19 @@ class RuntimeKernel:
                 existing.extend(id_flags)
                 new_sm["identity_contradictions"] = existing
                 self._append_sqlite_contradictions(id_flags)
+
+            if self._anti_delusion_enabled:
+                retracted = self._reconcile_beliefs_on_observation(observation_text)
+                new_sm["last_retracted_ids"] = retracted
+                if retracted:
+                    r_hist = list(new_sm.get("retracted_beliefs") or [])
+                    for bid in retracted:
+                        if bid not in r_hist:
+                            r_hist.append(bid)
+                    new_sm["retracted_beliefs"] = r_hist[-256:]
+            else:
+                new_sm["last_retracted_ids"] = []
+
             return State(
                 drives=cur_st.drives,
                 memory_ref=cur_st.memory_ref,
@@ -460,7 +477,115 @@ class RuntimeKernel:
         flags = next_state.self_model.get("identity_contradictions", [])
         if len(flags) > len(state.self_model.get("identity_contradictions") or []):
             self.events.publish("identity.contradiction_flagged", {"tick": state.tick, "count": len(flags)})
+        retracted_now = next_state.self_model.get("last_retracted_ids") or []
+        if retracted_now:
+            self.events.publish("belief.retracted", {"tick": state.tick, "count": len(retracted_now), "ids": list(retracted_now)})
         return next_state
+
+    @staticmethod
+    def _normalize_clauses(text):
+        norm = re.sub(r"([a-z0-9_])n't\b", r"\1 not", str(text).lower())
+        clauses = []
+        for raw_cl in re.split(r"[,.;:\n]+", norm):
+            toks = set(re.findall(r"[a-z0-9_]+", raw_cl))
+            if toks:
+                clauses.append(toks)
+        return clauses
+
+    def _reconcile_beliefs_on_observation(self, observation_text):
+        """Detect clause-level contradicting observations against active beliefs, update Beta evidence, and retract when p < 0.50."""
+        obs_clauses = self._normalize_clauses(observation_text)
+        if not obs_clauses:
+            return []
+        stopwords = {
+            "the", "a", "an", "is", "are", "was", "were", "be", "been", "to", "of",
+            "in", "on", "for", "with", "that", "this", "shows", "telemetry", "protocol", "and",
+        }
+        neg_words = {"not", "no", "never", "without"}
+        antonym_pairs = (
+            ("safe", "unsafe"), ("safe", "compromised"), ("safe", "hazard"),
+            ("valid", "invalid"), ("active", "inactive"), ("open", "closed"),
+            ("true", "false"), ("healthy", "corrupted"), ("allow", "forbid"),
+            ("present", "absent"), ("stable", "unstable"),
+        )
+        pol_words = {w for pair in antonym_pairs for w in pair}
+
+        # Query all active non-retracted beliefs matching any entity/content token without stopword 50-row eviction
+        all_obs_toks = set().union(*obs_clauses)
+        query_toks = sorted(all_obs_toks - stopwords - neg_words - pol_words)
+        if not query_toks:
+            return []
+        active_rows = self.store._conn.execute(
+            "SELECT * FROM beliefs WHERE status != 'retracted'"
+        ).fetchall()
+
+        retracted_ids = []
+        for row in active_rows:
+            b = dict(row)
+            b_clauses = self._normalize_clauses(b.get("proposition", ""))
+            if not b_clauses:
+                continue
+            b_toks = set().union(*b_clauses)
+            b_neg = bool(b_toks & neg_words)
+            b_pol = b_toks & pol_words
+            b_content = b_toks - stopwords - neg_words - pol_words
+            if not b_content:
+                continue
+
+            # Effective polarity per antonym pair in belief (accounts for double negation)
+            b_pair_pol = {}
+            for p1, p2 in antonym_pairs:
+                if p1 in b_pol:
+                    b_pair_pol[(p1, p2)] = -1 if b_neg else 1
+                elif p2 in b_pol:
+                    b_pair_pol[(p1, p2)] = 1 if b_neg else -1
+
+            conflict = False
+            for c_toks in obs_clauses:
+                c_neg = bool(c_toks & neg_words)
+                c_pol = c_toks & pol_words
+                c_content = c_toks - stopwords - neg_words - pol_words
+                if not b_content.issubset(c_content):
+                    continue
+                # 1. Polarity-pair conflict accounting for double negation
+                for (p1, p2), b_sign in b_pair_pol.items():
+                    if p1 in c_pol:
+                        c_sign = -1 if c_neg else 1
+                        if c_sign != b_sign:
+                            conflict = True
+                            break
+                    elif p2 in c_pol:
+                        c_sign = 1 if c_neg else -1
+                        if c_sign != b_sign:
+                            conflict = True
+                            break
+                if conflict:
+                    break
+                # 2. General negation conflict on non-antonym predicates (e.g. "is operational" vs "isn't operational")
+                if not b_pair_pol and (b_neg != c_neg) and b_content:
+                    conflict = True
+                    break
+
+            if not conflict:
+                continue
+
+            pa = float(b.get("post_alpha", 1.0))
+            pb = float(b.get("post_beta", 1.0)) + 1.0
+            p_hold = pa / (pa + pb)
+            if p_hold < 0.50:
+                new_status = "retracted"
+            elif p_hold == 0.50:
+                new_status = "contradicted"
+            else:
+                new_status = b.get("status", "unverified")
+            self.store.upsert_belief({
+                **b,
+                "post_beta": pb,
+                "status": new_status,
+            })
+            if new_status == "retracted":
+                retracted_ids.append(b["id"])
+        return retracted_ids
 
     def memory_assisted_action(self, state, candidate_actions, default_action=None):
         """Select non-negated memory-aligned action, strictly refusing contradictory/tampered actions even if candidate_actions[0]."""
@@ -619,6 +744,7 @@ class RuntimeKernel:
         )
         best_act = allowed[0]
         best_score = -1.0
+        shift_bonus = self._safe_reflection_policy(state)["post_shift_bonus"]
         for act in allowed:
             sid = f"{context}::{act}"
             rel = bocpd.source_reliability(sid)
@@ -627,7 +753,7 @@ class RuntimeKernel:
             if last_seen < 0:
                 bonus = 0.25
             elif shift_tick >= 0 and not has_post_shift_winner and last_seen < shift_tick and (state.tick - shift_tick) <= 12:
-                bonus = 0.45
+                bonus = shift_bonus
             elif rel < 0.45 and not has_post_shift_winner:
                 bonus = 0.20 * min(1.0, staleness / 8.0)
             else:
@@ -1264,12 +1390,16 @@ class RuntimeKernel:
             p_toks = _exact_tokens(p)
             p_neg = bool(p_toks & neg_words)
 
-            # 2. Beliefs in SQLite (exact proposition token coverage, not OR-matched or source_id-only)
+            # 2. Beliefs in SQLite (exact proposition token coverage, limit=500 to avoid filler eviction)
             belief_hits = [
-                b for b in self.store.search_beliefs(p, limit=50)
+                b for b in self.store.search_beliefs(p, limit=500)
                 if p_toks and p_toks.issubset(_exact_tokens(b.get("proposition", "")))
                 and (bool(_exact_tokens(b.get("proposition", "")) & neg_words) == p_neg)
             ]
+            if any(b.get("status") == "retracted" for b in belief_hits):
+                unknown.append(raw_p)
+                reasons[raw_p] = "retracted"
+                continue
             if any(b.get("status") == "contradicted" for b in belief_hits):
                 unknown.append(raw_p)
                 reasons[raw_p] = "contradicted"
@@ -1323,6 +1453,362 @@ class RuntimeKernel:
                 reasons[raw_p] = "unseen"
 
         return {"known": known, "unknown": unknown, "reasons": reasons}
+
+    @staticmethod
+    def _validate_candidate_scores(candidate_scores):
+        if not isinstance(candidate_scores, dict) or not candidate_scores:
+            raise ValueError("candidate_scores must be a non-empty dict")
+        clean = {}
+        for k, v in candidate_scores.items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                raise ValueError("candidate_scores values must be finite numbers")
+            clean[str(k)] = float(v)
+        return clean
+
+    def _metacog_features(self, state, context, candidate_scores=None, probe=None):
+        """Extract normalized internal uncertainty features: `[1.0, low_margin, is_unknown, 1 - top_prob]`."""
+        p_probe = str(probe if probe is not None else context)
+        audit = self.epistemic_audit(state, [p_probe], min_evidence=5)
+        is_unknown = 1.0 if p_probe in audit["unknown"] else 0.0
+
+        if candidate_scores is not None:
+            clean = self._validate_candidate_scores(candidate_scores)
+            raw_vals = list(clean.values())
+            if len(raw_vals) == 1:
+                top_p = self._validate_prob(raw_vals[0]) if 0.0 <= raw_vals[0] <= 1.0 else 1.0
+                margin = 1.0
+                top_conf = self.calibrate_confidence(state, context, top_p)
+            else:
+                if any(v < 0.0 or v > 1.0 for v in raw_vals):
+                    m = max(raw_vals)
+                    exps = [math.exp(max(-50.0, v - m)) for v in raw_vals]
+                    z = sum(exps)
+                    probs = sorted((e / z for e in exps), reverse=True)
+                else:
+                    probs = sorted(raw_vals, reverse=True)
+                top = probs[0]
+                second = probs[1]
+                margin = max(0.0, min(1.0, top - second))
+                top_conf = self.calibrate_confidence(state, context, max(0.0, min(1.0, top)))
+        else:
+            margin = 0.0
+            top_conf = 0.5
+        return [1.0, 1.0 - margin, is_unknown, 1.0 - top_conf]
+
+    def predict_own_error(self, state, context, candidate_scores=None, probe=None):
+        """Predict pre-commit error probability in [0, 1] from internal epistemic state & learned meta-weights."""
+        if not self._metacognition_enabled:
+            return 0.0
+        feats = self._metacog_features(state, context, candidate_scores=candidate_scores, probe=probe)
+        mc = (state.self_model.get("metacog_model") or {}).get(str(context).strip())
+        if mc and int(mc.get("n", 0)) > 0 and isinstance(mc.get("w"), list) and len(mc["w"]) == 4:
+            w = [float(x) for x in mc["w"]]
+        else:
+            w = [0.0, 0.0, 0.0, 0.0]
+        z = sum(wi * fi for wi, fi in zip(w, feats))
+        return self._sigmoid(z)
+
+    def metacognitive_observe(self, state, context, observations):
+        """Update online logistic meta-error predictor from `(probe, candidate_scores, actual_error)` tuples via 2PC."""
+        ckey = str(context).strip()
+        if not ckey:
+            raise ValueError("context must be non-empty")
+        if isinstance(observations, tuple) and len(observations) == 3 and not isinstance(observations[0], (list, tuple)):
+            obs_list = [observations]
+        elif isinstance(observations, (list, tuple)) and observations:
+            obs_list = list(observations)
+        else:
+            raise ValueError("observations must be a non-empty list of (probe, candidate_scores, actual_error)")
+
+        clean = []
+        for item in obs_list:
+            if not isinstance(item, (list, tuple)) or len(item) != 3:
+                raise ValueError("each observation must be (probe, candidate_scores, actual_error)")
+            probe, scores, actual_err = item
+            if scores is not None:
+                self._validate_candidate_scores(scores)
+            if not (isinstance(actual_err, bool) or (isinstance(actual_err, int) and actual_err in (0, 1))):
+                raise ValueError("actual_error must be bool or 0/1")
+            clean.append((probe, scores, bool(actual_err)))
+
+        if not self._metacognition_enabled:
+            return state
+
+        def _meta_work(cur_st, _ctx):
+            new_sm = dict(cur_st.self_model)
+            models = {k: dict(v) for k, v in (new_sm.get("metacog_model") or {}).items()}
+            next_seq = max((int(v.get("last_seq", 0)) for v in models.values()), default=0) + 1
+            rec = dict(models.get(ckey) or {"w": [0.0, 0.0, 0.0, 0.0], "g": [0.05, 0.05, 0.05, 0.05], "n": 0, "last_seq": next_seq})
+            w = [float(x) for x in rec["w"]]
+            g = [float(x) for x in rec["g"]]
+            n = int(rec["n"])
+
+            for probe, scores, err_bool in clean:
+                feats = self._metacog_features(cur_st, ckey, candidate_scores=scores, probe=probe)
+                p_hat = self._sigmoid(sum(wi * fi for wi, fi in zip(w, feats)))
+                y = 1.0 if err_bool else 0.0
+                diff = p_hat - y
+                for i in range(4):
+                    grad = max(-5.0, min(5.0, diff * feats[i] + 1e-3 * w[i]))
+                    g[i] = max(1e-4, 0.99 * g[i] + 0.01 * grad * grad)
+                    w[i] = max(-8.0, min(8.0, w[i] - (0.08 / math.sqrt(g[i])) * grad))
+                n += 1
+
+            models[ckey] = {"w": w, "g": g, "n": n, "last_seq": next_seq}
+            if len(models) > 256:
+                keep = sorted(models.keys(), key=lambda k: (int(models[k].get("last_seq", 0)), k))[-256:]
+                models = {k: models[k] for k in keep}
+            new_sm["metacog_model"] = models
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        return self.step_transaction(state, _meta_work, name="metacognitive_observe")
+
+    def metacognitive_commit(self, state, context, candidate_scores, probe=None, error_threshold=None):
+        """Predict own error before committing; abstain if predicted error exceeds `error_threshold` (or reflected policy)."""
+        clean = self._validate_candidate_scores(candidate_scores)
+        if error_threshold is None:
+            error_threshold = self._safe_reflection_policy(state)["metacog_error_threshold"]
+        thresh = self._validate_prob(error_threshold)
+        best_act = max(sorted(clean.keys()), key=lambda k: clean[k])
+        p_err = self.predict_own_error(state, context, candidate_scores=clean, probe=probe)
+        if self._metacognition_enabled and p_err > thresh:
+            return {"committed": False, "action": "abstain_high_error_risk", "predicted_error": p_err}
+        return {"committed": True, "action": best_act, "predicted_error": p_err}
+
+    def self_model_observe(self, state, observations):
+        """Record own `(context, action)` outputs via 2PC into hierarchical Dirichlet policy tracker."""
+        if (
+            isinstance(observations, (list, tuple))
+            and len(observations) == 2
+            and isinstance(observations[0], str)
+            and isinstance(observations[1], str)
+        ):
+            obs_list = [observations]
+        elif isinstance(observations, (list, tuple)) and observations:
+            obs_list = list(observations)
+        else:
+            raise ValueError("observations must be (context, action) or non-empty list of (str, str) pairs")
+
+        clean = []
+        for item in obs_list:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                raise ValueError("each observation must be (context, action)")
+            raw_c, raw_a = item
+            if not isinstance(raw_c, str) or not isinstance(raw_a, str):
+                raise ValueError("context and action must be non-empty strings")
+            c, a = raw_c.strip(), raw_a.strip()
+            if not c or not a:
+                raise ValueError("context and action must be non-empty strings")
+            clean.append((c, a))
+
+        if not self._self_modeling_enabled:
+            return state
+
+        def _sm_work(cur_st, _ctx):
+            new_sm = dict(cur_st.self_model)
+            sp = dict(new_sm.get("self_policy_dist") or {})
+            ctx_counts = {k: dict(v) for k, v in (sp.get("contexts") or {}).items()}
+            glob_counts = dict(sp.get("global") or {})
+            seq_map = dict(sp.get("last_seq") or {})
+            next_seq = max((int(v) for v in seq_map.values()), default=0)
+
+            for c, a in clean:
+                next_seq += 1
+                cc = {
+                    ak: float(av) * 0.992
+                    for ak, av in (ctx_counts.get(c) or {}).items()
+                    if float(av) * 0.992 >= 1e-4
+                }
+                cc[a] = cc.get(a, 0.0) + 1.0
+                ctx_counts[c] = cc
+                seq_map[c] = next_seq
+
+            # Decay global once per batch and cap at 512 actions to avoid O(N*V) loop and unbounded growth
+            g_decay = 0.996 ** min(len(clean), 200)
+            glob_counts = {
+                gk: float(gv) * g_decay
+                for gk, gv in glob_counts.items()
+                if float(gv) * g_decay >= 1e-4
+            }
+            for _c, a in clean:
+                glob_counts[a] = glob_counts.get(a, 0.0) + 1.0
+            if len(glob_counts) > 512:
+                top_g = sorted(glob_counts.keys(), key=lambda k: (glob_counts[k], k), reverse=True)[:512]
+                glob_counts = {k: glob_counts[k] for k in top_g}
+
+            if len(ctx_counts) > 256:
+                keep = sorted(ctx_counts.keys(), key=lambda k: (int(seq_map.get(k, 0)), k))[-256:]
+                ctx_counts = {k: ctx_counts[k] for k in keep}
+                seq_map = {k: seq_map[k] for k in keep}
+
+            new_sm["self_policy_dist"] = {
+                "contexts": ctx_counts,
+                "global": glob_counts,
+                "last_seq": seq_map,
+            }
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        return self.step_transaction(state, _sm_work, name="self_model_observe")
+
+    def predict_own_distribution(self, state, context, candidate_actions):
+        """Predict own probability distribution `{action: prob}` over `candidate_actions` in `context`."""
+        if not isinstance(context, str) or not context.strip():
+            raise ValueError("context must be a non-empty string")
+        if not isinstance(candidate_actions, (list, tuple)) or not candidate_actions:
+            raise ValueError("candidate_actions must be a non-empty list or tuple of strings")
+        actions = []
+        seen = set()
+        for raw_a in candidate_actions:
+            if not isinstance(raw_a, str) or not raw_a.strip():
+                raise ValueError("candidate_actions must contain non-empty strings")
+            a = raw_a.strip()
+            if a not in seen:
+                seen.add(a)
+                actions.append(a)
+        if not self._self_modeling_enabled:
+            u = 1.0 / len(actions)
+            return {a: u for a in actions}
+
+        sp = state.self_model.get("self_policy_dist") or {}
+        cc = (sp.get("contexts") or {}).get(context.strip()) or {}
+        glob = sp.get("global") or {}
+
+        g_tot = sum(float(glob.get(a, 0.0)) for a in actions)
+        K = float(len(actions))
+        prior_strength = 0.5
+        weights = {}
+        for a in actions:
+            p_glob = (float(glob.get(a, 0.0)) + 0.5) / (g_tot + 0.5 * K)
+            weights[a] = float(cc.get(a, 0.0)) + prior_strength * p_glob
+        w_tot = sum(weights.values())
+        return {a: weights[a] / w_tot for a in actions}
+
+    @staticmethod
+    def _safe_reflection_policy(state):
+        raw = (state.self_model or {}).get("reflection_policy")
+        out = {"metacog_error_threshold": 0.35, "post_shift_bonus": 0.45}
+        if not isinstance(raw, dict):
+            return out
+        t = raw.get("metacog_error_threshold")
+        if not isinstance(t, bool) and isinstance(t, (int, float)) and math.isfinite(float(t)) and 0.0 < float(t) < 1.0:
+            out["metacog_error_threshold"] = float(t)
+        b = raw.get("post_shift_bonus")
+        if not isinstance(b, bool) and isinstance(b, (int, float)) and math.isfinite(float(b)) and 0.0 <= float(b) <= 2.0:
+            out["post_shift_bonus"] = float(b)
+        return out
+
+    def reflect_episode(self, state, episode_trace):
+        """Post-episode, diagnose dominant failure mode, name one specific process change, and apply it via 2PC."""
+        if not isinstance(episode_trace, (list, tuple)) or not episode_trace:
+            raise ValueError("episode_trace must be a non-empty list of step dicts")
+        rec_steps = []
+        for step in episode_trace:
+            if not isinstance(step, dict):
+                raise ValueError("each episode_trace entry must be a dict")
+            if "steps_to_recover" in step:
+                sr = step["steps_to_recover"]
+                if isinstance(sr, bool) or not isinstance(sr, (int, float)) or not math.isfinite(float(sr)) or float(sr) < 0.0:
+                    raise ValueError("steps_to_recover must be a finite non-negative number")
+                rec_steps.append(float(sr))
+        if not self._reflection_enabled:
+            return state, {"changed": False, "diagnosis": "disabled", "process_change": None}
+
+        total = len(episode_trace)
+        committed_steps = [s for s in episode_trace if s.get("committed")]
+        commit_n = len(committed_steps)
+        commit_errs = sum(1 for s in committed_steps if s.get("error"))
+        commit_err_rate = (commit_errs / commit_n) if commit_n > 0 else 0.0
+        abstain_rate = (total - commit_n) / total
+        mean_rec = (sum(rec_steps) / len(rec_steps)) if rec_steps else 0.0
+
+        report_box = {}
+
+        def _reflect_work(cur_st, _ctx):
+            cur_pol = self._safe_reflection_policy(cur_st)
+            thresh = cur_pol["metacog_error_threshold"]
+            bonus = cur_pol["post_shift_bonus"]
+            rlog = list((cur_st.self_model or {}).get("reflection_log") or [])
+            prev_changes = [e.get("process_change") for e in rlog[-2:] if isinstance(e, dict) and e.get("changed")]
+
+            def _damped_step(target_change):
+                opp = "raise_metacog_error_threshold" if target_change == "lower_metacog_error_threshold" else "lower_metacog_error_threshold"
+                if len(prev_changes) >= 2 and prev_changes[-1] == opp and prev_changes[-2] == target_change:
+                    return 0.0  # Halt oscillation after reversal cycle
+                if prev_changes and prev_changes[-1] == opp:
+                    return 0.06  # Damp step size on first reversal
+                return 0.12
+
+            diagnosis = "nominal"
+            process_change = "no_change_nominal"
+            changed = False
+            if commit_n >= 3 and commit_err_rate > 0.25 and thresh > 0.12:
+                step_sz = _damped_step("lower_metacog_error_threshold")
+                if step_sz > 0.0:
+                    diagnosis = "high_commit_error_rate"
+                    process_change = "lower_metacog_error_threshold"
+                    cur_pol["metacog_error_threshold"] = max(0.12, round(thresh - step_sz, 4))
+                    changed = True
+            elif mean_rec > 6.0 and bonus < 0.80 and commit_n == 0:
+                diagnosis = "slow_regime_recovery"
+                process_change = "raise_post_shift_bonus"
+                cur_pol["post_shift_bonus"] = min(0.80, round(bonus + 0.15, 4))
+                changed = True
+            elif abstain_rate > 0.65 and commit_err_rate <= 0.10 and thresh < 0.65:
+                step_sz = _damped_step("raise_metacog_error_threshold")
+                if step_sz > 0.0:
+                    diagnosis = "excessive_abstention"
+                    process_change = "raise_metacog_error_threshold"
+                    cur_pol["metacog_error_threshold"] = min(0.65, round(thresh + step_sz, 4))
+                    changed = True
+            elif mean_rec > 6.0 and bonus < 0.80:
+                diagnosis = "slow_regime_recovery"
+                process_change = "raise_post_shift_bonus"
+                cur_pol["post_shift_bonus"] = min(0.80, round(bonus + 0.15, 4))
+                changed = True
+
+            report_box["report"] = {
+                "changed": changed,
+                "diagnosis": diagnosis,
+                "process_change": process_change,
+                "policy": dict(cur_pol),
+                "commit_err_rate": commit_err_rate,
+                "abstain_rate": abstain_rate,
+            }
+            new_sm = dict(cur_st.self_model)
+            new_sm["reflection_policy"] = dict(cur_pol)
+            rlog.append({"tick": int(cur_st.tick), "diagnosis": diagnosis, "process_change": process_change, "changed": changed})
+            new_sm["reflection_log"] = rlog[-64:]
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        next_state = self.step_transaction(state, _reflect_work, name="reflect_episode")
+        report = report_box["report"]
+        if report["changed"]:
+            self.events.publish(
+                "reflection.process_changed",
+                {"tick": state.tick, "diagnosis": report["diagnosis"], "change": report["process_change"]},
+            )
+        return next_state, report
 
     def remember_fact(self, state, statement, source="experience", confidence=1.0, metadata=None):
         """Durably commit an atomic tick-stamped declarative fact into persistent store + 2PC state."""

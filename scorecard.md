@@ -14,10 +14,10 @@ Every status starts at `ABSENT` (`UNKNOWN` for Tier 5). Status advances ONLY aft
 | confidence calibration | Tier 1 | FUNCTIONAL | 20/20 | [evidence/t1_confidence_calibration.md](evidence/t1_confidence_calibration.md) | yes | 2026-12-14 |
 | predictive calibration | Tier 1 | FUNCTIONAL | 20/20 | [evidence/t1_predictive_calibration.md](evidence/t1_predictive_calibration.md) | yes | 2026-12-14 |
 | epistemic self-awareness | Tier 1 | FUNCTIONAL | 20/20 | [evidence/t1_epistemic_self_awareness.md](evidence/t1_epistemic_self_awareness.md) | yes | 2026-12-14 |
-| metacognition | Tier 1 | ABSENT | 0/20 | - | no | 2026-12-07 |
-| self-modeling | Tier 1 | ABSENT | 0/20 | - | no | 2026-12-07 |
-| robustness vs self-delusion | Tier 1 | ABSENT | 0/20 | - | no | 2026-12-07 |
-| reflection | Tier 1 | ABSENT | 0/20 | - | no | 2026-12-07 |
+| metacognition | Tier 1 | FUNCTIONAL | 20/20 | [evidence/t1_metacognition.md](evidence/t1_metacognition.md) | yes | 2026-12-15 |
+| self-modeling | Tier 1 | FUNCTIONAL | 20/20 | [evidence/t1_self_modeling.md](evidence/t1_self_modeling.md) | yes | 2026-12-15 |
+| robustness vs self-delusion | Tier 1 | FUNCTIONAL | 20/20 | [evidence/t1_robustness_vs_self_delusion.md](evidence/t1_robustness_vs_self_delusion.md) | yes | 2026-12-15 |
+| reflection | Tier 1 | FUNCTIONAL | 20/20 | [evidence/t1_reflection.md](evidence/t1_reflection.md) | yes | 2026-12-15 |
 | abductive reasoning | Tier 2 | ABSENT | 0/20 | - | no | 2026-12-07 |
 | causal reasoning | Tier 2 | ABSENT | 0/20 | - | no | 2026-12-07 |
 | counterfactual reasoning | Tier 2 | ABSENT | 0/20 | - | no | 2026-12-07 |
