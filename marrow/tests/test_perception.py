@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 
 from marrow.core.rng import Rng
-from marrow.embodiment.sensors import encode_linux_input_mt_events, encode_ppm, encode_wav_pcm16, synthesize_tone
+from marrow.embodiment.sensors import CameraSensor, MediaStreamRing, TouchSensor, encode_linux_input_mt_events, encode_ppm, encode_wav_pcm16, synthesize_tone
+from marrow.embodiment.world import EmbodimentEnv
 from marrow.perception import (
     AffordanceDetector,
     AttentionRouter,
@@ -381,6 +382,209 @@ class TestPhase3Perception(unittest.TestCase):
         d2, _ = _run_sequence()
         self.assertEqual(d1, d2)
         self.assertLess(t_el / 120.0, 0.060)
+
+    def test_gradient_illumination_noise_precision_harmonic_pitch_and_copular_language(self):
+        # 1. Gradient lighting background + cyan target isolated via center-surround saliency
+        w, h = 32, 32
+        grad = bytearray(w * h * 3)
+        for y in range(h):
+            for x in range(w):
+                base = int(20 + (200 * x) / (w - 1))
+                p = (y * w + x) * 3
+                grad[p], grad[p + 1], grad[p + 2] = base, base, base
+        for y in range(13, 18):
+            for x in range(13, 18):
+                p = (y * w + x) * 3
+                grad[p], grad[p + 1], grad[p + 2] = 20, 240, 240
+        vc = VisionCortex(min_blob_pixels=4, color_distance_thresh=55.0)
+        rg = vc.process_rgb(w, h, bytes(grad), timestamp_ns=0)
+        self.assertEqual(len(rg["objects"]), 1)
+        self.assertEqual(rg["objects"][0]["color"], "cyan")
+
+        # 2. Additive Gaussian/uniform pixel noise reduces VisionCortex precision
+        clean = _make_rgb_with_blobs(24, 24, bg=(25, 25, 25), blobs=[(8, 8, 5, 5, (235, 35, 35))])
+        rng = Rng(99)
+        noisy_buf = bytearray(clean)
+        for i in range(len(noisy_buf)):
+            noisy_buf[i] = max(0, min(255, noisy_buf[i] + int(rng.float(-30.0, 31.0))))
+        r_clean = vc.process_rgb(24, 24, clean)
+        r_noisy = vc.process_rgb(24, 24, bytes(noisy_buf))
+        self.assertLess(r_noisy["precision"], r_clean["precision"])
+
+        # Uniform background + >25% solid object (18x18 on 32x32) keeps exact area 324 (not misclassified as gradient)
+        big_solid = _make_rgb_with_blobs(32, 32, bg=(20, 20, 20), blobs=[(7, 7, 18, 18, (230, 30, 30))])
+        r_big = vc.process_rgb(32, 32, big_solid)
+        self.assertEqual(len(r_big["objects"]), 1)
+        self.assertEqual(r_big["objects"][0]["area"], 324)
+
+        # 3. AuditoryCortex recovers fundamental 440Hz chord, 1600Hz high pitch, AND 150Hz @ 48kHz
+        sr = 16000
+        complex_sig = [
+            0.55 * math.sin(2.0 * math.pi * 440.0 * i / sr)
+            + 0.35 * math.sin(2.0 * math.pi * 880.0 * i / sr)
+            + 0.15 * math.sin(2.0 * math.pi * 1320.0 * i / sr)
+            for i in range(960)
+        ]
+        ra = AuditoryCortex(sample_rate=sr).process_pcm(complex_sig, timestamp_ns=0)
+        self.assertLess(abs(ra["dominant_hz"] - 440.0), 10.0)
+        self.assertGreater(ra["harmonicity"], 0.70)
+
+        hi_1600 = [0.6 * math.sin(2.0 * math.pi * 1600.0 * i / 16000.0) for i in range(960)]
+        r_hi = AuditoryCortex(sample_rate=16000).process_pcm(hi_1600, timestamp_ns=0)
+        self.assertLess(abs(r_hi["dominant_hz"] - 1600.0), 10.0)
+
+        for f_tgt, sr_test, n_samp in ((100.0, 16000, 1024), (150.0, 48000, 1536), (220.0, 16000, 1024), (100.0, 48000, 2048)):
+            sig_t = [0.6 * math.sin(2.0 * math.pi * f_tgt * i / sr_test) for i in range(n_samp)]
+            r_t = AuditoryCortex(sample_rate=sr_test).process_pcm(sig_t, timestamp_ns=0)
+            self.assertLess(abs(r_t["dominant_hz"] - f_tgt), 3.0)
+
+        # 4. LanguageCortex copular spatial relation, conjunction modifier flush, & double/negated certainty
+        lc = LanguageCortex()
+        rl = lc.process_text("The red cube is clearly near the blue box; not unlikely; the cube is red and near the box")
+        self.assertEqual(len(rl["clauses"]), 3)
+        c0 = rl["clauses"][0]
+        self.assertEqual(c0["predicate"], "near")
+        self.assertEqual(c0["agent"], "cube")
+        self.assertEqual(c0["patient"], "box")
+        self.assertEqual(c0["attributes"], {"cube": ["red"], "box": ["blue"]})
+        self.assertAlmostEqual(c0["certainty"], 0.92, places=2)
+        c1 = rl["clauses"][1]
+        self.assertFalse(c1["negated"])
+        self.assertAlmostEqual(c1["certainty"], 0.75, places=2)
+        self.assertEqual(rl["clauses"][2]["attributes"], {"cube": ["red"]})
+
+    def test_multivariate_fusion_temporal_intervals_and_pixel_bbox_permanence(self):
+        # 1. Multivariate 2D fusion rejects tight 2D outlier & handles bimodal split
+        fus = BayesianPerceptionFusion()
+        f2d = fus.fuse_nd([
+            {"modality": "cam", "value": [10.0, 20.0], "cov": [[0.04, 0.01], [0.01, 0.04]]},
+            {"modality": "lidar", "value": [10.1, 20.05], "variance": [0.04, 0.04]},
+            {"modality": "spoofer", "value": [50.0, -30.0], "variance": 0.001},
+        ])
+        self.assertEqual(f2d["outliers"], ["spoofer"])
+        self.assertAlmostEqual(f2d["value"][0], 10.05, delta=0.1)
+        self.assertAlmostEqual(f2d["value"][1], 20.025, delta=0.1)
+
+        f2d_split = fus.fuse_nd([
+            {"modality": "a", "value": [0.0, 0.0], "variance": 0.1},
+            {"modality": "b", "value": [100.0, 100.0], "variance": 0.1},
+        ])
+        self.assertTrue(f2d_split["disagreement"])
+
+        # Adversarial extreme floats + tiny/huge SPD covs + bool/invalid chi2_gate validation in fuse_nd
+        f2d_ext = fus.fuse_nd([
+            {"modality": "a", "value": [1e305, 0.0], "variance": 1.0},
+            {"modality": "b", "value": [0.0, 0.0], "variance": 1.0},
+        ])
+        self.assertTrue(f2d_ext["disagreement"] and all(math.isfinite(x) for x in f2d_ext["value"]))
+        self.assertTrue(all(math.isfinite(f2d_ext["cov"][i][j]) for i in range(2) for j in range(2)))
+        f2d_tiny = fus.fuse_nd([
+            {"modality": "t1", "value": [1.0, 2.0], "cov": [[1e-20, 0.0], [0.0, 1e-20]]},
+            {"modality": "t2", "value": [1.0, 2.0], "cov": [[1e-20, 0.0], [0.0, 1e-20]]},
+        ])
+        self.assertAlmostEqual(f2d_tiny["value"][0], 1.0, places=6)
+        f2d_huge = fus.fuse_nd([
+            {"modality": "h1", "value": [1.0, 2.0], "variance": 1e19},
+            {"modality": "h2", "value": [1.0, 2.0], "variance": 1e19},
+        ])
+        self.assertAlmostEqual(f2d_huge["cov"][0][0], 5e18, delta=1e14)
+        with self.assertRaises(ValueError):
+            fus.fuse_nd([{"modality": "x", "value": [0.0, 0.0], "variance": 1.0}], chi2_gate=-1.0)
+        with self.assertRaises(ValueError):
+            fus.fuse_nd([{"modality": "x", "value": [0.0, 0.0], "cov": [[True, 0.0], [0.0, 1.0]]}])
+
+        # 2. TemporalPerceptor intervals, next-event prediction, and cross-modal sync
+        tp = TemporalPerceptor(simultaneous_ns=20_000_000)
+        for k in range(5):
+            t_ev = k * 100_000_000
+            tp.record_interval("beep", t_ev, t_ev + 30_000_000, channel="audio")
+            tp.record("flash", t_ev + 5_000_000, channel="vision")
+        summ = tp.summary(channel="audio")
+        self.assertEqual(summ["duration_count"], 5)
+        self.assertAlmostEqual(summ["mean_duration_ns"], 30_000_000.0, places=1)
+        pred = tp.predict_next_ns(channel="audio")
+        self.assertAlmostEqual(pred["expected_ns"], 500_000_000.0, places=1)
+        self.assertGreater(pred["confidence"], 0.8)
+        self.assertAlmostEqual(tp.cross_modal_sync("audio", "vision"), 1.0, places=3)
+
+        # 3. Pixel-coordinate ObjectPermanenceTracker propagates occluded bbox accurately (not 24x inflated)
+        tr = ObjectPermanenceTracker(process_noise=2000.0, meas_noise=1.0, max_missed=6)
+        for i in range(4):
+            cx_px = 100.0 + 10.0 * i
+            tr.step([{"x": cx_px, "y": 50.0, "bbox": (int(cx_px - 2), 48, int(cx_px + 2), 52)}], dt_s=0.1, timestamp_ns=i * 100)
+        occ = tr.step([], dt_s=0.1, timestamp_ns=400)[0]
+        bx0, _, bx1, _ = occ["meta"]["bbox"]
+        self.assertLess(abs(0.5 * (bx0 + bx1) - 140.0), 4.0)
+        self.assertGreater(occ["vx_std"], 0.0)
+
+    def test_cross_modal_contradiction_ring_embodiment_occlusion_and_soak(self):
+        # 1. Cross-modal Vision vs Language spatial contradiction feeds PerceptualCortex anomalies
+        cx = PerceptualCortex(bandwidth_budget=6)
+        cx.scene_builder = SceneGraphBuilder(near_dist=0.35)
+        blobs_far = _make_rgb_with_blobs(32, 24, blobs=[(2, 10, 4, 4, (240, 30, 30)), (26, 10, 4, 4, (30, 60, 240))])
+        step_cm = cx.process_step(timestamp_ns=10, rgb_frame=(32, 24, blobs_far), text="red cube is near blue box", goal_keywords=["language"])
+        self.assertTrue(any(a["kind"] == "cross_modal_contradiction" for a in step_cm["anomalies"]))
+
+        # 2. EmbodimentEnv + CameraSensor -> MediaStreamRing -> PerceptualCortex Occlusion Ablation
+        env = EmbodimentEnv(step_limit=20)
+        obs0, _ = env.reset(seed=2)
+        ring = MediaStreamRing(max_frames=8)
+        cx_full = PerceptualCortex()
+        w, h, rgb0 = env._render_rgb()
+        cam = CameraSensor(frame_id="emb_cam")
+        tch = TouchSensor(frame_id="emb_touch")
+        ring.push(cam.ingest_rgb(w, h, rgb0))
+        ring.push(tch.read_tactile_array([0.8, 0.9]))
+        res0 = cx_full.process_sensor_ring(ring, dt_s=0.1, text="red block")
+        self.assertGreaterEqual(len(res0["tracked_objects"]), 2)
+        self.assertIsNotNone(res0["modalities"]["touch"])
+
+        # Track red moving object across 4 visible frames then 3 blackout occluded frames vs stateless ablation
+        cx_occ = PerceptualCortex()
+        rng = Rng(123)
+
+        def _gauss(r, mu, sig):
+            u1 = max(1e-9, r.float(1e-9, 1.0))
+            u2 = r.float(0.0, 1.0)
+            return mu + sig * math.sqrt(-2.0 * math.log(u1)) * math.cos(2.0 * math.pi * u2)
+
+        covered_2sigma = 0
+        trials = 15
+        for tr_i in range(trials):
+            t_kal = ObjectPermanenceTracker(process_noise=0.05, meas_noise=0.05, max_missed=6)
+            for s in range(8):
+                true_x = 0.2 + 0.05 * s
+                if s < 5:
+                    t_kal.step([{"x": _gauss(rng, true_x, 0.03), "y": _gauss(rng, 0.5, 0.03)}], dt_s=0.1, timestamp_ns=s * 10)
+                else:
+                    est = t_kal.step([], dt_s=0.1, timestamp_ns=s * 10)[0]
+            err = math.hypot(est["x"] - true_x, est["y"] - 0.5)
+            if err <= 2.5 * est["pos_std"]:
+                covered_2sigma += 1
+        self.assertGreaterEqual(covered_2sigma, 11)
+
+        # Blackout ablation comparison
+        cx_ablate_full = PerceptualCortex()
+        for f_i in range(8):
+            if f_i < 5:
+                fr = _make_rgb_with_blobs(24, 24, blobs=[(4 + f_i * 2, 10, 4, 4, (240, 30, 30))])
+                raw_dets = cx_ablate_full.process_step(timestamp_ns=f_i * 10, dt_s=0.1, rgb_frame=(24, 24, fr))
+            else:
+                # Camera blackout: raw VisionCortex sees 0 blobs, Kalman permanence holds occluded track!
+                raw_dets = cx_ablate_full.process_step(timestamp_ns=f_i * 10, dt_s=0.1, rgb_frame=None)
+        self.assertEqual(len(raw_dets["tracked_objects"]), 1)
+        self.assertTrue(raw_dets["tracked_objects"][0]["occluded"])
+        self.assertGreater(raw_dets["tracked_objects"][0]["x"], 0.45)
+
+        # 3. 1,000-step long-duration bounded-memory soak
+        cx_soak = PerceptualCortex(bandwidth_budget=4)
+        for s in range(1000):
+            bx = 2 + (s % 14)
+            fr = _make_rgb_with_blobs(20, 20, blobs=[(bx, 8, 4, 4, (235, 40, 40))])
+            out = cx_soak.process_step(timestamp_ns=s * 1000, dt_s=0.05, rgb_frame=(20, 20, fr), lidar_ranges=[0.9] * 8)
+        self.assertEqual(out["step"], 1000)
+        self.assertLessEqual(len(cx_soak.tracker._tracks), 3)
+        self.assertLessEqual(len(cx_soak.temporal._events), 256)
 
 
 if __name__ == "__main__":

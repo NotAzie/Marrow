@@ -63,6 +63,51 @@ class PerceptualCortex:
             cx.load_state(data)
         return cx
 
+    def process_sensor_ring(self, ring, dt_s=0.1, text=None, goal_keywords=(), effector_pos=(0.5, 0.5)):
+        """Drain latest multimodal `SensorFrame` packets from an embodiment `MediaStreamRing` and run `process_step`."""
+        frames = ring.drain() if hasattr(ring, "drain") else list(ring or [])
+        rgb_frame = None
+        audio_pcm = None
+        lidar_ranges = None
+        touch_frames = None
+        ts = 0
+        for fr in frames:
+            mod = str(getattr(fr, "modality", "")).lower()
+            t_ns = int(getattr(fr, "timestamp_ns", 0))
+            if t_ns >= ts:
+                ts = t_ns
+            data = getattr(fr, "data", None)
+            meta = dict(getattr(fr, "metadata", None) or {})
+            if mod in ("camera", "vision", "rgb") and isinstance(data, dict) and "rgb" in data:
+                rgb_frame = (int(data["width"]), int(data["height"]), data["rgb"])
+            elif mod in ("camera", "vision", "rgb") and data is not None and "width" in meta and "height" in meta:
+                rgb_frame = (int(meta["width"]), int(meta["height"]), data)
+            elif mod in ("audio", "hearing", "mic", "microphone") and data is not None:
+                audio_pcm = data
+            elif mod in ("lidar", "range") and data is not None:
+                lidar_ranges = data
+            elif mod in ("touch", "tactile") and data is not None:
+                if meta and "in_contact" in meta:
+                    if meta.get("in_contact"):
+                        touch_frames = [{"ts_ns": t_ns, "contacts": {0: {"id": 1, "x": 100, "y": 100}}}]
+                    else:
+                        touch_frames = [{"ts_ns": t_ns, "contacts": {}}]
+                elif isinstance(data, dict):
+                    if data.get("contact") or data.get("in_contact"):
+                        touch_frames = [{"ts_ns": t_ns, "contacts": {0: {"id": 1, "x": 100, "y": 100}}}]
+                    else:
+                        touch_frames = [{"ts_ns": t_ns, "contacts": {}}]
+                elif isinstance(data, (bytes, bytearray)) or (isinstance(data, list) and (not data or isinstance(data[0], dict))):
+                    touch_frames = data
+                elif isinstance(data, list) and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in data):
+                    in_c = (max(data) > 0.05) if data else False
+                    touch_frames = [{"ts_ns": t_ns, "contacts": {0: {"id": 1, "x": 100, "y": 100}} if in_c else {}}]
+        return self.process_step(
+            timestamp_ns=ts, dt_s=dt_s, rgb_frame=rgb_frame, audio_pcm=audio_pcm,
+            lidar_ranges=lidar_ranges, touch_frames=touch_frames, text=text,
+            goal_keywords=goal_keywords, effector_pos=effector_pos,
+        )
+
     def process_step(
         self,
         timestamp_ns=0,
@@ -76,6 +121,7 @@ class PerceptualCortex:
         paired_modalities=None,
         goal_keywords=(),
         effector_pos=(0.5, 0.5),
+        named_spatial_measurements=None,
     ):
         """Process one multimodal sensory step into unified tracked objects, scene graph, affordances, fusion, events, and anomalies."""
         if int(timestamp_ns) < 0:
@@ -151,6 +197,9 @@ class PerceptualCortex:
         fused = None
         if named_measurements:
             fused = self.fusion.fuse(named_measurements)
+        fused_spatial = None
+        if named_spatial_measurements:
+            fused_spatial = self.fusion.fuse_nd(named_spatial_measurements)
 
         if audio_pcm is not None:
             audio_res = self.audio.process_pcm(audio_pcm, timestamp_ns=ts)
@@ -186,9 +235,16 @@ class PerceptualCortex:
             self.temporal.record(ev["kind"], ts, channel=ev["channel"])
 
         anomalies = self.anomalies.update(scalars, paired_modalities=paired_modalities, timestamp_ns=ts)
-        anom_entities = [a["channel"] for a in anomalies]
-
         scene_graph = self.scene_builder.build(tracked_objects, language_frames=lang_frames)
+        for contr in scene_graph.get("cross_modal_contradictions", []):
+            anomalies.append({
+                "kind": "cross_modal_contradiction",
+                "channel": "language",
+                "reason": contr["reason"],
+                "clause": contr.get("clause", ""),
+                "timestamp_ns": ts,
+            })
+        anom_entities = [a["channel"] for a in anomalies]
         affs = self.affordances.detect(tracked_objects, effector_pos=effector_pos, lidar_min_dist=lidar_min_dist)
         attn = self.attention.select(all_percepts, goal_keywords=goal_keywords, anomalous_entities=anom_entities)
 
@@ -201,6 +257,7 @@ class PerceptualCortex:
             "affordances": affs,
             "attention": attn,
             "fused": fused,
+            "fused_spatial": fused_spatial,
             "anomalies": anomalies,
             "events": detected_events,
             "temporal": self.temporal.summary(),

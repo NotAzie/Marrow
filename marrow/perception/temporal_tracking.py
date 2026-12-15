@@ -194,11 +194,23 @@ class ObjectPermanenceTracker:
             tr["hits"] += 1
             tr["existence_prob"] = min(0.995, tr["existence_prob"] + 0.18 * (1.0 - tr["existence_prob"]))
             tr["last_seen_ns"] = int(timestamp_ns)
-            for meta_k in ("area", "area_ratio", "hsv", "rgb", "bbox", "saliency", "label"):
+            for meta_k in ("area", "area_ratio", "hsv", "rgb", "color", "bbox", "frame_size", "saliency", "label"):
                 if meta_k in det:
                     tr["meta"][meta_k] = det[meta_k]
+            if "bbox" in tr["meta"]:
+                bx0, by0, bx1, by1 = tr["meta"]["bbox"]
+                if "frame_size" in tr["meta"]:
+                    fw, fh = tr["meta"]["frame_size"]
+                    tr["meta"]["_bbox_scale"] = [float(max(1, int(fw) - 1)), float(max(1, int(fh) - 1))]
+                elif abs(det["x"] - 0.5 * (bx0 + bx1)) <= 1.5 and max(abs(det["x"]), abs(det["y"])) > 1.5:
+                    tr["meta"]["_bbox_scale"] = [1.0, 1.0]
+                elif 0.02 <= det["x"] <= 0.98 and 0.02 <= det["y"] <= 0.98:
+                    tr["meta"]["_bbox_scale"] = [
+                        max(1.0, (0.5 * (bx0 + bx1)) / max(1e-6, float(det["x"]))),
+                        max(1.0, (0.5 * (by0 + by1)) / max(1e-6, float(det["y"]))),
+                    ]
 
-        # 3. Occlusion handling (propagate bbox shift if present, fast-expire 1-hit ghosts after 2 misses)
+        # 3. Occlusion handling (propagate bbox shift accurately in pixel/normalized scale; fast-expire 1-hit ghosts)
         expired = []
         for tid, tr in self._tracks.items():
             if tid in matched_tracks:
@@ -209,10 +221,9 @@ class ObjectPermanenceTracker:
             if "bbox" in tr["meta"] and tid in prev_xy:
                 ox, oy = prev_xy[tid]
                 bx0, by0, bx1, by1 = tr["meta"]["bbox"]
-                w_approx = max(4, int(bx1 - bx0 + 1))
-                # Shift pixel bbox proportionally if track moves in normalized units
-                dx_px = int(round((tr["x"][0] - ox) * max(w_approx * 4, 24)))
-                dy_px = int(round((tr["x"][1] - oy) * max(w_approx * 4, 24)))
+                sx_sc, sy_sc = tr["meta"].get("_bbox_scale", [1.0, 1.0] if max(abs(ox), abs(oy)) > 1.5 else [max(4.0, (bx1 - bx0 + 1) * 4.0), max(4.0, (by1 - by0 + 1) * 4.0)])
+                dx_px = int(round((tr["x"][0] - ox) * sx_sc))
+                dy_px = int(round((tr["x"][1] - oy) * sy_sc))
                 tr["meta"]["bbox"] = (bx0 + dx_px, by0 + dy_px, bx1 + dx_px, by1 + dy_px)
             limit = 2 if tr["hits"] == 1 else self.max_missed
             if tr["missed"] > limit:
@@ -227,21 +238,30 @@ class ObjectPermanenceTracker:
             tid = f"obj_{self._next_id}"
             self._next_id += 1
             init_var = max(0.05, r_var)
+            init_vel_var = max(0.5, 10.0 * max(self.process_noise, init_var))
+            init_meta = {k: det[k] for k in ("area", "area_ratio", "hsv", "rgb", "color", "bbox", "frame_size", "saliency", "label") if k in det}
+            if "bbox" in init_meta:
+                bx0, by0, bx1, by1 = init_meta["bbox"]
+                if "frame_size" in init_meta:
+                    fw, fh = init_meta["frame_size"]
+                    init_meta["_bbox_scale"] = [float(max(1, int(fw) - 1)), float(max(1, int(fh) - 1))]
+                elif abs(det["x"] - 0.5 * (bx0 + bx1)) <= 1.5 and max(abs(det["x"]), abs(det["y"])) > 1.5:
+                    init_meta["_bbox_scale"] = [1.0, 1.0]
             self._tracks[tid] = {
                 "track_id": tid,
                 "x": [float(det["x"]), float(det["y"]), 0.0, 0.0],
                 "P": [
                     [init_var, 0.0, 0.0, 0.0],
                     [0.0, init_var, 0.0, 0.0],
-                    [0.0, 0.0, 0.5, 0.0],
-                    [0.0, 0.0, 0.0, 0.5],
+                    [0.0, 0.0, init_vel_var, 0.0],
+                    [0.0, 0.0, 0.0, init_vel_var],
                 ],
                 "missed": 0,
                 "occluded": False,
                 "hits": 1,
                 "existence_prob": 0.72,
                 "last_seen_ns": int(timestamp_ns),
-                "meta": {k: det[k] for k in ("area", "area_ratio", "hsv", "rgb", "bbox", "saliency", "label") if k in det},
+                "meta": init_meta,
             }
 
         return self.active_objects()
@@ -260,6 +280,8 @@ class ObjectPermanenceTracker:
                 "vy": tr["x"][3],
                 "pos_var": pos_var,
                 "pos_std": math.sqrt(max(1e-12, pos_var)),
+                "vx_std": math.sqrt(max(1e-12, tr["P"][2][2])),
+                "vy_std": math.sqrt(max(1e-12, tr["P"][3][3])),
                 "existence_prob": tr["existence_prob"],
                 "occluded": tr["occluded"],
                 "missed_frames": tr["missed"],
@@ -353,7 +375,7 @@ class EventDetector:
 
 
 class TemporalPerceptor:
-    """Tracks event timelines, inter-event intervals (IOI), periodicity/tempo, and temporal ordering."""
+    """Tracks event timelines, durations, inter-event intervals (IOI), periodicity/tempo, cross-modal synchrony, and prediction."""
 
     def __init__(self, simultaneous_ns=20_000_000, max_events=256):
         if int(simultaneous_ns) < 0 or int(max_events) < 4:
@@ -363,20 +385,34 @@ class TemporalPerceptor:
         self._events = deque(maxlen=self.max_events)
 
     def export_state(self):
-        return list(self._events)
+        return [dict(e) for e in self._events]
 
     def load_state(self, data):
         if isinstance(data, list):
-            self._events = deque(data[-self.max_events :], maxlen=self.max_events)
+            self._events = deque([dict(e) for e in data[-self.max_events :]], maxlen=self.max_events)
 
-    def record(self, event_type, timestamp_ns, channel="global"):
-        """Record a discrete perceptual event timestamp."""
+    def record(self, event_type, timestamp_ns, channel="global", duration_ns=None):
+        """Record a discrete perceptual event timestamp and optional duration."""
         if not isinstance(event_type, str) or not event_type.strip():
             raise ValueError("event_type must be non-empty string")
         ts = int(timestamp_ns)
         if ts < 0:
             raise ValueError("timestamp_ns must be non-negative")
-        self._events.append({"event_type": event_type.strip(), "timestamp_ns": ts, "channel": str(channel)})
+        rec = {"event_type": event_type.strip(), "timestamp_ns": ts, "channel": str(channel)}
+        if duration_ns is not None:
+            dur = int(duration_ns)
+            if dur < 0:
+                raise ValueError("duration_ns must be non-negative")
+            rec["duration_ns"] = dur
+        self._events.append(rec)
+
+    def record_interval(self, event_type, start_ns, end_ns, channel="global"):
+        """Record an onset-to-offset perceptual event interval."""
+        s = int(start_ns)
+        e = int(end_ns)
+        if s < 0 or e < s:
+            raise ValueError("require 0 <= start_ns <= end_ns")
+        self.record(event_type, s, channel=channel, duration_ns=e - s)
 
     def relation(self, t_a_ns, t_b_ns):
         """Classify temporal order of A relative to B: `'before'`, `'after'`, or `'simultaneous'`."""
@@ -385,10 +421,35 @@ class TemporalPerceptor:
             return "simultaneous"
         return "before" if dt < 0 else "after"
 
-    def summary(self, channel=None):
-        """Return event count, duration span, inter-event intervals, dominant period, and regularity."""
+    def cross_modal_sync(self, channel_a, channel_b):
+        """Compute fraction `[0, 1]` of events in `channel_a` synchronized within `simultaneous_ns` of `channel_b`."""
+        ts_a = [e["timestamp_ns"] for e in self._events if e["channel"] == str(channel_a)]
+        ts_b = [e["timestamp_ns"] for e in self._events if e["channel"] == str(channel_b)]
+        if not ts_a or not ts_b:
+            return 0.0
+        hits = sum(1 for ta in ts_a if any(abs(ta - tb) <= self.simultaneous_ns for tb in ts_b))
+        return hits / float(len(ts_a))
+
+    def predict_next_ns(self, channel=None):
+        """Predict next expected event timestamp `(expected_ns, std_ns, confidence)` from observed IOIs."""
+        s = self.summary(channel=channel)
         evts = [e for e in self._events if channel is None or e["channel"] == str(channel)]
         evts.sort(key=lambda e: e["timestamp_ns"])
+        iois = s["iois_ns"]
+        if not evts or not iois:
+            return {"expected_ns": None, "std_ns": 0.0, "confidence": 0.0}
+        mean_ioi = s["mean_period_ns"]
+        var_ioi = sum((d - mean_ioi) ** 2 for d in iois) / max(1, len(iois))
+        std_ioi = math.sqrt(var_ioi)
+        conf = max(0.0, min(0.99, s["regularity"] * min(1.0, len(iois) / 4.0)))
+        return {"expected_ns": float(evts[-1]["timestamp_ns"]) + mean_ioi, "std_ns": std_ioi, "confidence": conf}
+
+    def summary(self, channel=None):
+        """Return event count, duration span, durations, inter-event intervals, dominant period, and regularity."""
+        evts = [e for e in self._events if channel is None or e["channel"] == str(channel)]
+        evts.sort(key=lambda e: e["timestamp_ns"])
+        durs = [e["duration_ns"] for e in evts if "duration_ns" in e]
+        mean_dur = sum(durs) / len(durs) if durs else 0.0
         if len(evts) < 2:
             return {
                 "count": len(evts),
@@ -396,6 +457,8 @@ class TemporalPerceptor:
                 "iois_ns": [],
                 "mean_period_ns": 0.0,
                 "regularity": 0.0,
+                "mean_duration_ns": mean_dur,
+                "duration_count": len(durs),
             }
         ts = [e["timestamp_ns"] for e in evts]
         iois = [ts[i] - ts[i - 1] for i in range(1, len(ts)) if ts[i] >= ts[i - 1]]
@@ -409,4 +472,6 @@ class TemporalPerceptor:
             "iois_ns": iois,
             "mean_period_ns": mean_ioi,
             "regularity": regularity,
+            "mean_duration_ns": mean_dur,
+            "duration_count": len(durs),
         }
