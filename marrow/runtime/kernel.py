@@ -12,6 +12,7 @@ from marrow.core.tick import run_tick
 from marrow.epistemic.beliefs_v2 import BOCPDTrustEngine
 from marrow.hands import checkpoint
 from marrow.memory.sqlite_store import open_store
+from marrow.perception.cortex import PerceptualCortex
 from marrow.runtime.events import EventBus
 from marrow.runtime.isolation import SandboxQuota
 from marrow.runtime.plugins import PluginManager
@@ -63,6 +64,7 @@ class RuntimeKernel:
         self._self_modeling_enabled = True
         self._anti_delusion_enabled = True
         self._reflection_enabled = True
+        self.cortex = PerceptualCortex()
         self._plugin_heal_attempts = {}
         self._maint_cfg = {
             "max_sandbox_bytes": 64 * 1024 * 1024,
@@ -162,7 +164,10 @@ class RuntimeKernel:
         self.self_heal()
         if self._state_path.is_file():
             payload = json.loads(self._state_path.read_text(encoding="utf-8"))
-            return migrate_state_payload(payload)
+            loaded = migrate_state_payload(payload)
+            if isinstance(loaded.self_model.get("cortex_state"), dict):
+                self.cortex.load_state(loaded.self_model["cortex_state"])
+            return loaded
         drives = dict(default_drives or {"curiosity": 0.6, "safety": 0.9, "energy": 0.4})
         state = State(drives=drives, memory_ref=f"mem:{self.seed}", self_model={}, goal_queue=[], tick=0, seed=self.seed)
         self._write_state(state)
@@ -413,54 +418,57 @@ class RuntimeKernel:
             "statement": f"Stable traits: {trait_str}" if trait_str else "No identity established.",
         }
 
+    def _apply_text_perception(self, cur_st, new_sm, observation_text, limit=5):
+        """Run spontaneous recall, identity checks, and anti-delusion belief reconciliation into `new_sm`."""
+        recs = self.store.spontaneous_recall(
+            observation_text,
+            current_tick=cur_st.tick,
+            limit=limit,
+            enabled=self._spontaneous_recall_enabled,
+        )
+        new_sm["spontaneous_recollections"] = recs
+        new_sm["last_observation"] = str(observation_text)
+
+        auth_dig, committed_traits, committed_cons = self._authoritative_identity()
+        check_traits = committed_traits if (self._identity_guard_enabled and auth_dig is not None) else (new_sm.get("identity_traits") or {})
+        check_cons = committed_cons if (self._identity_guard_enabled and auth_dig is not None) else (new_sm.get("identity_constraints") or {})
+        id_flags = self._detect_identity_contradictions(check_traits, observation_text, tick=cur_st.tick, constraints=check_cons)
+        if self._identity_guard_enabled and auth_dig is not None:
+            cur_dig = self._identity_digest(new_sm.get("identity_traits") or {}, new_sm.get("identity_constraints") or {})
+            if cur_dig != auth_dig:
+                id_flags.append({
+                    "kind": "commitment_tamper",
+                    "trait": "identity_digest",
+                    "expected": auth_dig,
+                    "observed": cur_dig,
+                    "tick": int(cur_st.tick),
+                })
+        if id_flags:
+            existing = list(new_sm.get("identity_contradictions") or [])
+            existing.extend(id_flags)
+            new_sm["identity_contradictions"] = existing
+            self._append_sqlite_contradictions(id_flags)
+
+        if self._anti_delusion_enabled:
+            retracted = self._reconcile_beliefs_on_observation(observation_text)
+            new_sm["last_retracted_ids"] = retracted
+            if retracted:
+                r_hist = list(new_sm.get("retracted_beliefs") or [])
+                for bid in retracted:
+                    if bid not in r_hist:
+                        r_hist.append(bid)
+                new_sm["retracted_beliefs"] = r_hist[-256:]
+        else:
+            new_sm["last_retracted_ids"] = []
+
     def perceive(self, state, observation_text, limit=5):
         """Observe ambient context via 2PC transaction, self-heal broken indexes/plugins, and enforce identity checks."""
         repairs = self.self_heal()
         if any(r.get("component") == "state_json" for r in repairs) and self._state_path.is_file():
             state = migrate_state_payload(json.loads(self._state_path.read_text(encoding="utf-8")))
         def _perceive_work(cur_st, _ctx):
-            recs = self.store.spontaneous_recall(
-                observation_text,
-                current_tick=cur_st.tick,
-                limit=limit,
-                enabled=self._spontaneous_recall_enabled,
-            )
             new_sm = dict(cur_st.self_model)
-            new_sm["spontaneous_recollections"] = recs
-            new_sm["last_observation"] = str(observation_text)
-
-            auth_dig, committed_traits, committed_cons = self._authoritative_identity()
-            check_traits = committed_traits if (self._identity_guard_enabled and auth_dig is not None) else (new_sm.get("identity_traits") or {})
-            check_cons = committed_cons if (self._identity_guard_enabled and auth_dig is not None) else (new_sm.get("identity_constraints") or {})
-            id_flags = self._detect_identity_contradictions(check_traits, observation_text, tick=cur_st.tick, constraints=check_cons)
-            if self._identity_guard_enabled and auth_dig is not None:
-                cur_dig = self._identity_digest(new_sm.get("identity_traits") or {}, new_sm.get("identity_constraints") or {})
-                if cur_dig != auth_dig:
-                    id_flags.append({
-                        "kind": "commitment_tamper",
-                        "trait": "identity_digest",
-                        "expected": auth_dig,
-                        "observed": cur_dig,
-                        "tick": int(cur_st.tick),
-                    })
-            if id_flags:
-                existing = list(new_sm.get("identity_contradictions") or [])
-                existing.extend(id_flags)
-                new_sm["identity_contradictions"] = existing
-                self._append_sqlite_contradictions(id_flags)
-
-            if self._anti_delusion_enabled:
-                retracted = self._reconcile_beliefs_on_observation(observation_text)
-                new_sm["last_retracted_ids"] = retracted
-                if retracted:
-                    r_hist = list(new_sm.get("retracted_beliefs") or [])
-                    for bid in retracted:
-                        if bid not in r_hist:
-                            r_hist.append(bid)
-                    new_sm["retracted_beliefs"] = r_hist[-256:]
-            else:
-                new_sm["last_retracted_ids"] = []
-
+            self._apply_text_perception(cur_st, new_sm, observation_text, limit=limit)
             return State(
                 drives=cur_st.drives,
                 memory_ref=cur_st.memory_ref,
@@ -1809,6 +1817,85 @@ class RuntimeKernel:
                 {"tick": state.tick, "diagnosis": report["diagnosis"], "change": report["process_change"]},
             )
         return next_state, report
+
+    def perceive_multimodal(
+        self,
+        state,
+        timestamp_ns=0,
+        dt_s=0.1,
+        rgb_frame=None,
+        audio_pcm=None,
+        lidar_ranges=None,
+        touch_frames=None,
+        text=None,
+        named_measurements=None,
+        paired_modalities=None,
+        goal_keywords=(),
+        effector_pos=(0.5, 0.5),
+    ):
+        """Process multimodal reality inputs atomically inside a single 2PC transaction, persisting `cortex_state`."""
+        result_box = {}
+
+        def _mm_work(cur_st, _ctx):
+            # Hydrate an isolated PerceptualCortex from committed state so 2PC abort never mutates self.cortex
+            cx = PerceptualCortex.from_state(
+                cur_st.self_model.get("cortex_state"),
+                bandwidth_budget=self.cortex.attention.bandwidth_budget,
+                reach_radius=self.cortex.affordances.reach_radius,
+                safe_clearance=self.cortex.affordances.safe_clearance,
+            )
+            cx._prev_rgb = self.cortex._prev_rgb
+            scene = cx.process_step(
+                timestamp_ns=timestamp_ns,
+                dt_s=dt_s,
+                rgb_frame=rgb_frame,
+                audio_pcm=audio_pcm,
+                lidar_ranges=lidar_ranges,
+                touch_frames=touch_frames,
+                text=text,
+                named_measurements=named_measurements,
+                paired_modalities=paired_modalities,
+                goal_keywords=goal_keywords,
+                effector_pos=effector_pos,
+            )
+            new_sm = dict(cur_st.self_model)
+            if text is not None:
+                self._apply_text_perception(cur_st, new_sm, text)
+            new_sm["cortex_state"] = cx.export_state()
+            new_sm["perception_summary"] = {
+                "step": scene["step"],
+                "tracked_count": len(scene["tracked_objects"]),
+                "occluded_count": scene["scene_graph"]["occluded_count"],
+                "anomaly_count": len(scene["anomalies"]),
+                "event_count": len(scene["events"]),
+                "fused": scene["fused"],
+            }
+            result_box["cx"] = cx
+            result_box["scene"] = scene
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        next_state = self.step_transaction(state, _mm_work, name="perceive_multimodal")
+        self.cortex = result_box["cx"]
+        scene = result_box["scene"]
+        if text is not None:
+            if next_state.self_model.get("spontaneous_recollections"):
+                self.events.publish("memory.recalled", {"tick": state.tick, "count": len(next_state.self_model["spontaneous_recollections"]), "top_id": next_state.self_model["spontaneous_recollections"][0]["id"]})
+            if len(next_state.self_model.get("identity_contradictions") or []) > len(state.self_model.get("identity_contradictions") or []):
+                self.events.publish("identity.contradiction_flagged", {"tick": state.tick, "count": len(next_state.self_model["identity_contradictions"])})
+            if next_state.self_model.get("last_retracted_ids"):
+                self.events.publish("belief.retracted", {"tick": state.tick, "count": len(next_state.self_model["last_retracted_ids"]), "ids": list(next_state.self_model["last_retracted_ids"])})
+        if scene["anomalies"]:
+            self.events.publish("perception.anomaly", {"tick": state.tick, "anomalies": scene["anomalies"]})
+        if scene["events"]:
+            self.events.publish("perception.events", {"tick": state.tick, "count": len(scene["events"])})
+        return next_state, scene
 
     def remember_fact(self, state, statement, source="experience", confidence=1.0, metadata=None):
         """Durably commit an atomic tick-stamped declarative fact into persistent store + 2PC state."""

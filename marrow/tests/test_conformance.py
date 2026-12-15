@@ -98,6 +98,10 @@ MODULES = (
     "embodiment/world.py",
     "embodiment/tools.py",
     "embodiment/bench.py",
+    "perception/modalities.py",
+    "perception/temporal_tracking.py",
+    "perception/scene.py",
+    "perception/cortex.py",
     "config.py",
     "storage.py",
     "main.py",
@@ -404,6 +408,27 @@ SIGNATURES = {
     "embodiment/bench.py": {
         "run_benchmarks": (),
         "main": ("argv",),
+    },
+    "perception/modalities.py": {
+        "Percept": ("modality", "timestamp_ns", "entity_id", "pos", "value", "precision", "saliency", "confidence", "features", "provenance"),
+        "VisionCortex": ("min_blob_pixels", "color_distance_thresh"),
+        "AuditoryCortex": ("sample_rate", "n_bands", "onset_flux_thresh"),
+        "LanguageCortex": (),
+    },
+    "perception/temporal_tracking.py": {
+        "ObjectPermanenceTracker": ("process_noise", "meas_noise", "gate_chi2", "existence_decay", "max_missed"),
+        "EventDetector": ("cusum_thresh", "drift", "z_onset_thresh"),
+        "TemporalPerceptor": ("simultaneous_ns", "max_events"),
+    },
+    "perception/scene.py": {
+        "SceneGraphBuilder": ("near_dist",),
+        "AffordanceDetector": ("reach_radius", "safe_clearance"),
+        "AttentionRouter": ("bandwidth_budget", "sal_weight", "goal_weight", "anom_weight"),
+        "BayesianPerceptionFusion": ("chi2_gate",),
+        "PerceptualAnomalyDetector": ("z_thresh", "freeze_window", "cross_modal_z"),
+    },
+    "perception/cortex.py": {
+        "PerceptualCortex": ("bandwidth_budget", "reach_radius", "safe_clearance"),
     },
     "config.py": {"settings": ("env",)},
     "storage.py": {
