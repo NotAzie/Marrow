@@ -3,7 +3,7 @@
 **Purpose:** Compose isolated runtime state, cognitive SQLite store, internal 2PC transactions, durable canonical action journal/executor, event bus, scheduler, plugin manager, and telemetry.
 
 **Signature:**
-- `RuntimeKernel(data_root, sandbox_root, seed=7, use_sim_clock=True, allowed_permissions=("telemetry.read", "event.emit", "task.schedule"))` with `step_transaction(...)` and `run_legacy_tick(state)`
+- `RuntimeKernel(data_root, sandbox_root, seed=7, use_sim_clock=True, allowed_permissions=("telemetry.read", "event.emit", "task.schedule"), reconciliation_authorizer=None)` with `step_transaction(...)` and `run_legacy_tick(state)`
 
 **Inputs:** Isolated `data_root`, `sandbox_root`, integer seed, virtual-clock switch, and allowed plugin permissions.
 

@@ -4,7 +4,7 @@
 lifecycle for planner-proposed actions executed by registered adapters.
 
 **Signature:**
-- `ActionExecutor(store)` with `register(adapter)`, `execute(action_id,
+- `ActionExecutor(store, reconciliation_authorizer=None)` with `register(adapter)`, `execute(action_id,
   adapter_id, payload, idempotency_key=None)`, `reconcile(action_id)`,
   `record_reconciliation(action_id, resolution, reconciler, evidence, result=None)`,
   `recover_incomplete()`, `pending_reconciliation()`, `begin_episode(...)`,
@@ -12,6 +12,9 @@ lifecycle for planner-proposed actions executed by registered adapters.
   `abandon_episode(...)`
 - `ActionAdapter` implements `dispatch(ActionRequest)` and, when available,
   `reconcile(ActionRequest) -> ActionReconciliation`
+- `ReconciliationAuthorizer` implements
+  `authorize_action_reconciliation(...)` and
+  `authorize_episode_abandonment(...)`; absence of an authorizer denies both.
 - `EnvironmentActionAdapter(environment)` adapts consequential environment
   `reset`, `step_result`, or Gymnasium `step` responses.
 
@@ -41,7 +44,9 @@ A scope cannot complete while one of its actions is prepared or unresolved.
 collisions, illegal transitions, unverified adapter guarantees, unresolved
 prior actions, and unsupported reconciliation fail explicitly. Adapters
 without a reconciliation implementation leave unknown effects blocked for an
-operator or external reconciliation workflow.
+operator or external reconciliation workflow. Manual action reconciliation
+and episode abandonment fail closed unless a trusted authorizer explicitly
+approves the operation; MARROW does not ship an identity-provider adapter.
 
 **Limitations:** The action journal is a separate durable SQLite database
 outside checkpoint-restored roots so internal rollback cannot erase evidence
@@ -50,8 +55,9 @@ participate in one atomic transaction; exactly-once execution is not promised.
 Episode scopes make interrupted runs visible and prevent silent replacement,
 but do not resume environment state. Scope completion and learned episode
 commits use separate databases and are not atomic; a crash between them leaves
-an open scope requiring operator resolution. Reconciler identity and evidence
-are recorded but not authenticated or authorization-checked. A reset is
+an open scope requiring operator resolution. The caller-supplied authorizer
+must validate reconciler identity and evidence; the journal only records the
+decision and supplied evidence. A reset is
 reconciled only through an environment `reconcile_reset(seed, options,
 action_id)` hook; a step uses `reconcile_action(action, action_id)`. Current
 environment and embodiment adapters do not all implement reconciliation; such

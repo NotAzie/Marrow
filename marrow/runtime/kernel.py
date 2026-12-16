@@ -37,6 +37,7 @@ class RuntimeKernel:
         seed=7,
         use_sim_clock=True,
         allowed_permissions=("telemetry.read", "event.emit", "task.schedule"),
+        reconciliation_authorizer=None,
     ):
         self.data_root = Path(data_root)
         self.sandbox_root = Path(sandbox_root)
@@ -53,7 +54,10 @@ class RuntimeKernel:
         self.plugins = PluginManager(allowed_permissions=allowed_permissions)
         self.store = open_store(self.data_root / "marrow.db")
         self.action_store = open_store(action_journal_path(self.data_root))
-        self.actions = ActionExecutor(self.action_store)
+        self.actions = ActionExecutor(
+            self.action_store,
+            reconciliation_authorizer=reconciliation_authorizer,
+        )
         self._recovered_actions = self.actions.recover_incomplete()
         self.coordinator = TransactionCoordinator(self.data_root, self.sandbox_root, store=self.store)
         self._state_path = self.data_root / "state.json"

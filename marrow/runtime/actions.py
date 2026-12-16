@@ -85,6 +85,16 @@ class ActionAdapter(Protocol):
     def reconcile(self, request: ActionRequest) -> ActionReconciliation: ...
 
 
+class ReconciliationAuthorizer(Protocol):
+    def authorize_action_reconciliation(
+        self, *, action_id, adapter_id, resolution, reconciler, evidence, result
+    ) -> bool: ...
+
+    def authorize_episode_abandonment(
+        self, *, scope_id, adapter_id, reconciler, evidence
+    ) -> bool: ...
+
+
 class EnvironmentActionAdapter:
     """Adapt environment stepping to the shared durable action interface."""
 
@@ -270,8 +280,13 @@ def decode_environment_result(value):
 class ActionExecutor:
     """The durable boundary through which adapters dispatch consequential actions."""
 
-    def __init__(self, store):
+    def __init__(
+        self,
+        store,
+        reconciliation_authorizer: ReconciliationAuthorizer | None = None,
+    ):
         self.store = store
+        self.reconciliation_authorizer = reconciliation_authorizer
         self._adapters = {}
 
     def register(self, adapter):
@@ -431,11 +446,27 @@ class ActionExecutor:
             raise ValueError("reconciler must be a non-empty identifier")
         if not isinstance(evidence, dict) or not evidence:
             raise ValueError("episode abandonment requires non-empty evidence")
+        scope = self.store.get_episode_scope(scope_id)
+        if scope is None:
+            raise KeyError(f"unknown episode scope {scope_id!r}")
+        if scope["status"] != "OPEN":
+            raise RuntimeError(
+                f"episode scope {scope_id!r} cannot be abandoned from {scope['status']!r}"
+            )
         resolution_json = json.dumps(
             {"reconciler": reconciler, "evidence": evidence},
             sort_keys=True,
             separators=(",", ":"),
             allow_nan=False,
+        )
+        self._authorize_manual(
+            "authorize_episode_abandonment",
+            scope_id=scope_id,
+            adapter_id=scope["adapter_id"],
+            reconciler=reconciler,
+            evidence=json.loads(json.dumps(
+                evidence, sort_keys=True, separators=(",", ":"), allow_nan=False
+            )),
         )
         return self.store.abandon_episode_scope(scope_id, resolution_json)
 
@@ -487,7 +518,7 @@ class ActionExecutor:
     def record_reconciliation(
         self, action_id, resolution, *, reconciler, evidence, result=None
     ):
-        """Record an externally verified/operator reconciliation with an audit trail."""
+        """Record manual reconciliation only after the configured authority approves it."""
         intent = self.store.get_action_intent(action_id)
         if intent is None:
             raise KeyError(f"unknown action_id {action_id!r}")
@@ -508,19 +539,33 @@ class ActionExecutor:
         target = _RECONCILIATION_TARGETS.get(resolution)
         if target is None:
             raise ValueError(f"invalid reconciliation resolution {resolution!r}")
+        evidence_json = json.dumps(
+            evidence, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
+        result_evidence_json = json.dumps(
+            result, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
         resolution_json = json.dumps(
             {
                 "reconciler": reconciler,
-                "evidence": evidence,
-                "result": result,
+                "evidence": json.loads(evidence_json),
+                "result": json.loads(result_evidence_json),
             },
             sort_keys=True,
             separators=(",", ":"),
             allow_nan=False,
         )
         result_json = (
-            json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
-            if resolution == "applied" else None
+            result_evidence_json if resolution == "applied" else None
+        )
+        self._authorize_manual(
+            "authorize_action_reconciliation",
+            action_id=action_id,
+            adapter_id=intent["adapter_id"],
+            resolution=resolution,
+            reconciler=reconciler,
+            evidence=json.loads(evidence_json),
+            result=json.loads(result_evidence_json),
         )
         updated = self.store.transition_action_intent(
             action_id,
@@ -530,6 +575,19 @@ class ActionExecutor:
             resolution_json=resolution_json,
         )
         return self._receipt(updated)
+
+    def _authorize_manual(self, method_name, **details):
+        if self.reconciliation_authorizer is None:
+            raise PermissionError(
+                "manual reconciliation is disabled without a trusted authorizer"
+            )
+        authorize = getattr(self.reconciliation_authorizer, method_name, None)
+        if not callable(authorize):
+            raise TypeError(
+                f"reconciliation authorizer must implement {method_name}(...)"
+            )
+        if authorize(**details) is not True:
+            raise PermissionError("reconciliation authorizer denied the operation")
 
     def recover_incomplete(self):
         """Conservatively classify persisted dispatches without acknowledgements."""

@@ -39,6 +39,20 @@ class _Adapter:
         )
 
 
+class _TestReconciliationAuthorizer:
+    def __init__(self, allowed):
+        self.allowed = allowed
+        self.calls = []
+
+    def authorize_action_reconciliation(self, **details):
+        self.calls.append(("action", details))
+        return self.allowed
+
+    def authorize_episode_abandonment(self, **details):
+        self.calls.append(("episode", details))
+        return self.allowed
+
+
 class TestActionExecutor(unittest.TestCase):
     def test_existing_version_one_database_migrates_to_action_schema(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -177,13 +191,38 @@ class TestActionExecutor(unittest.TestCase):
                 executor.record_reconciliation(
                     "a-manual", "not_applied", reconciler="", evidence={"check": "x"}
                 )
-            result = executor.record_reconciliation(
+            with self.assertRaisesRegex(PermissionError, "trusted authorizer"):
+                executor.record_reconciliation(
+                    "a-manual",
+                    "not_applied",
+                    reconciler="operator-1",
+                    evidence={"device_query": "confirmed no command"},
+                )
+
+            authorizer = _TestReconciliationAuthorizer(allowed=False)
+            denied_executor = ActionExecutor(
+                store, reconciliation_authorizer=authorizer
+            )
+            denied_executor.register(adapter)
+            with self.assertRaisesRegex(PermissionError, "denied"):
+                denied_executor.record_reconciliation(
+                    "a-manual",
+                    "not_applied",
+                    reconciler="operator-1",
+                    evidence={"device_query": "confirmed no command"},
+                )
+            self.assertEqual(store.get_action_intent("a-manual")["status"], "UNKNOWN")
+            authorizer.allowed = True
+            result = denied_executor.record_reconciliation(
                 "a-manual",
                 "not_applied",
                 reconciler="operator-1",
                 evidence={"device_query": "confirmed no command"},
             )
             self.assertEqual(result.status, "RECONCILED_NOT_APPLIED")
+            authorization_details = authorizer.calls[-1][1]
+            self.assertEqual(authorization_details["adapter_id"], adapter.adapter_id)
+            self.assertNotIn("payload_json", authorization_details)
 
     def test_environment_acknowledgement_is_not_replayed_without_resynchronization(self):
         from marrow.envs.base import Observation, StepResult
@@ -391,14 +430,46 @@ class TestActionExecutor(unittest.TestCase):
                 executor.begin_episode("episode-next", adapter.adapter_id)
             with self.assertRaisesRegex(ValueError, "evidence"):
                 executor.abandon_episode("episode-open", reconciler="operator", evidence={})
+            with self.assertRaisesRegex(PermissionError, "trusted authorizer"):
+                executor.abandon_episode(
+                    "episode-open",
+                    reconciler="operator-1",
+                    evidence={"environment_reset": "manually confirmed"},
+                )
+            self.assertEqual(
+                store.get_episode_scope("episode-open")["status"],
+                "OPEN",
+            )
 
-            abandoned = executor.abandon_episode(
+            denied_authorizer = _TestReconciliationAuthorizer(allowed=False)
+            denied_executor = ActionExecutor(
+                store, reconciliation_authorizer=denied_authorizer
+            )
+            denied_executor.register(adapter)
+            with self.assertRaisesRegex(PermissionError, "denied"):
+                denied_executor.abandon_episode(
+                    "episode-open",
+                    reconciler="operator-1",
+                    evidence={"environment_reset": "manually confirmed"},
+                )
+            self.assertEqual(
+                store.get_episode_scope("episode-open")["status"],
+                "OPEN",
+            )
+
+            authorizer = _TestReconciliationAuthorizer(allowed=True)
+            trusted_executor = ActionExecutor(
+                store, reconciliation_authorizer=authorizer
+            )
+            trusted_executor.register(adapter)
+            abandoned = trusted_executor.abandon_episode(
                 "episode-open",
                 reconciler="operator-1",
                 evidence={"environment_reset": "manually confirmed"},
             )
             self.assertEqual(abandoned["status"], "ABANDONED")
-            self.assertEqual(executor.pending_episode_scopes(), [])
+            self.assertEqual(trusted_executor.pending_episode_scopes(), [])
+            self.assertEqual(authorizer.calls[0][0], "episode")
             self.assertEqual(
                 executor.begin_episode("episode-next", adapter.adapter_id)["status"],
                 "OPEN",

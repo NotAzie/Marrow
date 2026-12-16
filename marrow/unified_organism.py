@@ -61,7 +61,16 @@ def _extract_feature_vec(scene, rep_info, obs_dim, latent_dim):
 class UnifiedOrganism:
     """Authoritative closed-loop architecture integrating Perception, Representation, Memory, Learning, Safety, and Kernel 2PC."""
 
-    def __init__(self, data_root=None, sandbox_root=None, seed=17, obs_dim=16, latent_dim=6, n_actions=8):
+    def __init__(
+        self,
+        data_root=None,
+        sandbox_root=None,
+        seed=17,
+        obs_dim=16,
+        latent_dim=6,
+        n_actions=8,
+        reconciliation_authorizer=None,
+    ):
         if isinstance(obs_dim, bool) or not isinstance(obs_dim, int) or obs_dim < 4:
             raise ValueError("obs_dim must be int >= 4")
         if isinstance(latent_dim, bool) or not isinstance(latent_dim, int) or latent_dim < 1:
@@ -76,7 +85,12 @@ class UnifiedOrganism:
         sbx = Path(sandbox_root) if sandbox_root is not None else (base / "sandbox")
         base.mkdir(parents=True, exist_ok=True)
         sbx.mkdir(parents=True, exist_ok=True)
-        self.kernel = RuntimeKernel(data_root=base, sandbox_root=sbx, seed=self.seed)
+        self.kernel = RuntimeKernel(
+            data_root=base,
+            sandbox_root=sbx,
+            seed=self.seed,
+            reconciliation_authorizer=reconciliation_authorizer,
+        )
         self.kernel.rep = RepresentationCortex(latent_dim=self.latent_dim, vsa_dim=256, seed=self.seed)
         self.kernel.mem = MemoryCortex(working_capacity=6, vsa_dim=64, seed=self.seed)
         self.kernel.learner = LearningCortex(obs_dim=self.obs_dim, latent_dim=self.latent_dim, n_actions=self.n_actions, n_clusters=4, seed=self.seed)

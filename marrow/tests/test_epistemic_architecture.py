@@ -298,13 +298,29 @@ class TestEpistemicPrimitives(unittest.TestCase):
 
 class TestOrganismEndToEndAndSelfImprovement(unittest.TestCase):
     def test_repeated_held_out_episode_uses_distinct_completed_action_scopes(self):
+        class Authorizer:
+            def authorize_action_reconciliation(self, **_details):
+                return True
+
+            def authorize_episode_abandonment(self, **_details):
+                return True
+
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "held-out.db"
             env = CausalLabEnv(step_limit=2)
             scope_ids = []
             try:
                 for _ in range(2):
-                    with CognitiveOrganism(db_path=db_path, seed=17) as organism:
+                    authorizer = Authorizer()
+                    with CognitiveOrganism(
+                        db_path=db_path,
+                        seed=17,
+                        reconciliation_authorizer=authorizer,
+                    ) as organism:
+                        self.assertIs(
+                            organism.actions.reconciliation_authorizer,
+                            authorizer,
+                        )
                         result = organism.run_episode(
                             env,
                             variation=0,

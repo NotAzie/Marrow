@@ -3,7 +3,7 @@
 **Purpose:** Provide the single canonical closed-loop `UnifiedOrganism` pipeline coupling Phase 3 `PerceptualCortex`, Phase 4 `RepresentationCortex`, Phase 5 `MemoryCortex`, Phase 6 `LearningCortex`, safety memory-veto constraints, and Phase 1 `RuntimeKernel` 2PC atomic persistence.
 
 **Signature:**
-- `UnifiedOrganism(data_root=None, sandbox_root=None, seed=17, obs_dim=16, latent_dim=6, n_actions=8)`
+- `UnifiedOrganism(data_root=None, sandbox_root=None, seed=17, obs_dim=16, latent_dim=6, n_actions=8, reconciliation_authorizer=None)`
 
 **Inputs:** Candidate actions, multimodal/text environment observations, previous transition rewards/done markers, and `ConsequentialEnv` / Gymnasium episodes.
 

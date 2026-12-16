@@ -232,8 +232,21 @@ class TestTransactionsCrashRecoveryIsolationAndKernel(unittest.TestCase):
             def dispatch(self, _request):
                 raise TimeoutError("acknowledgement lost")
 
+        class Authorizer:
+            def authorize_action_reconciliation(self, **_details):
+                return True
+
+            def authorize_episode_abandonment(self, **_details):
+                return True
+
         with tempfile.TemporaryDirectory() as td:
-            with RuntimeKernel(Path(td) / "data", Path(td) / "sandbox") as kernel:
+            authorizer = Authorizer()
+            with RuntimeKernel(
+                Path(td) / "data",
+                Path(td) / "sandbox",
+                reconciliation_authorizer=authorizer,
+            ) as kernel:
+                self.assertIs(kernel.actions.reconciliation_authorizer, authorizer)
                 adapter = Adapter()
                 kernel.actions.register(adapter)
                 kernel.actions.begin_episode("scope-status", adapter.adapter_id)

@@ -1733,8 +1733,10 @@ diagnostics expose unresolved action and open-scope identifiers without exposing
 request payloads.
 Adapter declarations of idempotency or compensation require persisted JSON
 evidence. Reconciliation can be adapter-driven or explicitly recorded with
-reconciler identity and evidence. Environment adapters refuse to replay a
-previously acknowledged result until the environment has been resynchronized.
+reconciler identity and evidence; manual reconciliation and scope abandonment
+are denied unless a trusted authorizer is injected. Environment adapters refuse
+to replay a previously acknowledged result until the environment has been
+resynchronized.
 
 The kernel tick, `hands.exec`, mutating `EmbodimentToolBus` tools, and
 planner-selected environment steps in `CognitiveOrganism` and `UnifiedOrganism`
@@ -1779,8 +1781,9 @@ completing.
 or prove physical power-loss behavior. Existing environment and embodiment
 adapters do not yet all provide authoritative reconciliation hooks; an
 unresolved effect can therefore remain safely blocked pending operator or
-adapter evidence. Reconciliation and scope-abandonment identity/evidence are
-currently self-reported audit fields, not authenticated authorization.
+adapter evidence. A caller must supply a trusted reconciliation-authorizer;
+the system does not ship an identity-provider implementation or policy.
+Authorization decisions and evidence are persisted for audit.
 `CognitiveOrganism` and `UnifiedOrganism` now journal reset
 requests and results through the same executor as steps; acknowledged reset
 replays require environment resynchronization, while unknown reset outcomes

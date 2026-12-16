@@ -71,6 +71,7 @@ class CognitiveOrganism:
         use_mdl=True,
         planner_mode="epcp",
         use_bayesian_trust=True,
+        reconciliation_authorizer=None,
     ):
         if planner_mode not in ("epcp", "thompson", "unified"):
             raise ValueError("planner_mode must be 'epcp', 'thompson', or 'unified'")
@@ -85,7 +86,10 @@ class CognitiveOrganism:
                 f"{self.store.db_path.stem}.actions.db"
             )
         )
-        self.actions = ActionExecutor(self.action_store)
+        self.actions = ActionExecutor(
+            self.action_store,
+            reconciliation_authorizer=reconciliation_authorizer,
+        )
         self.actions.recover_incomplete()
 
         self.world_model = UnifiedWorldModel(mdl_kappa=mdl_kappa, min_interventions=3)
