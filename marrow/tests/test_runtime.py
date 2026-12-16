@@ -172,6 +172,23 @@ class TestEventBusAndTelemetry(unittest.TestCase):
         self.assertEqual(spans["child"]["parent_span_id"], spans["b"]["span_id"])
         self.assertEqual(len({span["span_id"] for span in spans.values()}), 3)
 
+    def test_tracer_span_attribute_snapshots_are_detached(self):
+        tracer = Tracer()
+        attributes = {"nested": {"values": [1, 2]}}
+
+        with tracer.start_span("snapshot", attributes=attributes) as span:
+            pass
+
+        attributes["nested"]["values"].append(3)
+        span["attributes"]["nested"]["values"].append(4)
+        snapshot = tracer.spans()[0]
+        snapshot["attributes"]["nested"]["values"].append(5)
+
+        self.assertEqual(
+            tracer.spans()[0]["attributes"],
+            {"nested": {"values": [1, 2]}},
+        )
+
     def test_subscriber_payload_mutation_cannot_change_published_event(self):
         with tempfile.TemporaryDirectory() as td:
             log_path = Path(td) / "events.jsonl"

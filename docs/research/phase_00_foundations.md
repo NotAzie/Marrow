@@ -1131,6 +1131,11 @@ Finally, mutating the nested `fields` dict in a returned logger record changed
 the logger's in-memory ring while leaving its persisted record untouched.
 `log` and `tail` now return detached deep copies, with a regression covering
 mutations through both paths and from the original input object.
+The same probe found retained trace attributes were aliased to both the
+context-manager record and the returned `spans()` shallow copies. Tracer now
+copies nested attributes on input and retention and returns detached snapshots;
+the regression verifies that input, live-span, and snapshot mutations do not
+rewrite retained evidence.
 The actual `os._exit` test establishes recovery after process termination when
 the OS remains running; it does not establish survival across kernel crash or
 power loss.

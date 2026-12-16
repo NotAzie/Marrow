@@ -270,7 +270,7 @@ class Tracer:
             "duration_s": None,
             "status": "ok",
             "error": None,
-            "attributes": dict(attributes or {}),
+            "attributes": copy.deepcopy(dict(attributes or {})),
         }
         token = self._stack.set(stack + (rec,))
         try:
@@ -284,7 +284,7 @@ class Tracer:
             rec["end"] = self._now()
             rec["duration_s"] = max(0.0, rec["end"] - rec["start"])
             with self._lock:
-                self._spans.append(rec)
+                self._spans.append(copy.deepcopy(rec))
             if self.metrics is not None:
                 self.metrics.observe(f"span.{rec['name']}.seconds", rec["duration_s"])
                 if rec["status"] == "error":
@@ -293,4 +293,4 @@ class Tracer:
     def spans(self, limit=200):
         """Return completed trace spans oldest-to-newest within `limit`."""
         with self._lock:
-            return [dict(s) for s in list(self._spans)[-limit:]]
+            return copy.deepcopy(list(self._spans)[-limit:])
