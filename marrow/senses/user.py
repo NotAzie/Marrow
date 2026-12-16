@@ -4,7 +4,12 @@ import json
 import os
 from pathlib import Path
 
-from marrow.storage import advisory_file_lock, atomic_write_text, fsync_directory, mkdir_durable
+from marrow.storage import (
+    advisory_file_lock,
+    atomic_write_text,
+    fsync_directory,
+    mkdir_durable,
+)
 
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
@@ -12,18 +17,20 @@ DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 def pending():
     """Unread human messages, oldest first, marking them read before returning."""
     path = _path("inbox.json")
-    if not path.is_file():
-        return []
+    lock_path = path.parent / "checkpoints" / ".user-channel.lock"
+    with advisory_file_lock(lock_path):
+        if not path.is_file():
+            return []
 
-    messages = _load(path)
-    unread = [message for message in messages if not message["read"]]
-    if not unread:
-        return []
+        messages = _load(path)
+        unread = [message for message in messages if not message["read"]]
+        if not unread:
+            return []
 
-    for message in messages:
-        message["read"] = True
-    atomic_write_text(path, json.dumps(messages, sort_keys=True, allow_nan=False))
-    return [{"id": message["id"], "text": message["text"]} for message in unread]
+        for message in messages:
+            message["read"] = True
+        atomic_write_text(path, json.dumps(messages, sort_keys=True, allow_nan=False))
+        return [{"id": message["id"], "text": message["text"]} for message in unread]
 
 
 def reply(text):

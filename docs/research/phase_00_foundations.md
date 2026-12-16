@@ -1048,6 +1048,11 @@ episodic and narrative logs and the journal's check-then-append tick invariant;
 concurrent tests preserve 64 entries and admit exactly one same-tick journal
 write. These locks coordinate local processes only and do not coordinate with
 external hosts.
+Concurrent inbox consumers were also found to return the same unread message
+before marking it read. The human channel now shares the lock across inbox
+consume and outbox append; a deterministic two-thread interleaving verifies a
+message is returned once. External producers still need an independent
+coordination protocol when replacing/appending inbox data.
 The CRC-framed runtime event log now sequences simultaneous process publishers
 under the same local advisory-lock primitive, verifying the previous durable
 frame before assigning the next sequence. Eight concurrent processes produced

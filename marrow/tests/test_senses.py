@@ -3,6 +3,8 @@
 import json
 import subprocess
 import sys
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -349,6 +351,58 @@ class TestUser(unittest.TestCase):
             ]))
             self.assertEqual([message["id"] for message in pending()], ["msg-2", "msg-1"])
             self.assertEqual(pending(), [])
+
+    def test_concurrent_pending_calls_consume_each_message_once(self):
+        from marrow.senses import user
+
+        with support.isolated_store() as root:
+            (root / "inbox.json").write_text(json.dumps([
+                {"id": "message-1", "text": "hello", "read": False},
+            ]), encoding="utf-8")
+            original_load = user._load
+            first_loaded = threading.Event()
+            release_first = threading.Event()
+            second_started = threading.Event()
+            calls = 0
+            calls_lock = threading.Lock()
+
+            def delayed_load(path):
+                nonlocal calls
+                messages = original_load(path)
+                with calls_lock:
+                    calls += 1
+                    is_first = calls == 1
+                if is_first:
+                    first_loaded.set()
+                    if not release_first.wait(5):
+                        raise TimeoutError("test did not release first inbox reader")
+                return messages
+
+            results = {}
+            with mock.patch.object(user, "_load", side_effect=delayed_load):
+                first = threading.Thread(target=lambda: results.setdefault("first", user.pending()))
+                first.start()
+                self.assertTrue(first_loaded.wait(5))
+
+                def read_second():
+                    second_started.set()
+                    results["second"] = user.pending()
+
+                second = threading.Thread(target=read_second)
+                second.start()
+                self.assertTrue(second_started.wait(5))
+                time.sleep(0.05)
+                release_first.set()
+                first.join(5)
+                second.join(5)
+
+            self.assertFalse(first.is_alive())
+            self.assertFalse(second.is_alive())
+            self.assertEqual(
+                [message["id"] for result in results.values() for message in result],
+                ["message-1"],
+            )
+            self.assertEqual(user.pending(), [])
 
     def test_reply_is_durable_and_gets_a_distinct_id(self):
         from marrow.senses.user import reply
