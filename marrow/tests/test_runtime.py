@@ -16,6 +16,7 @@ from marrow.hands import checkpoint
 from marrow.main import main as marrow_main
 from marrow.memory.sqlite_store import DB_SCHEMA_VERSION, open_store
 from marrow.runtime.bench import run_benchmarks
+from marrow.runtime.actions import ActionOutcomeUnknown
 from marrow.runtime.diagnostics import (
     bisect_checkpoints,
     diff_checkpoints,
@@ -223,6 +224,45 @@ class TestSchedulerPluginsAndDeterminism(unittest.TestCase):
 
 
 class TestTransactionsCrashRecoveryIsolationAndKernel(unittest.TestCase):
+    def test_kernel_status_exposes_unresolved_action_and_open_episode_scope(self):
+        class Adapter:
+            adapter_id = "status-test"
+            effect_guarantee = "irreversible"
+
+            def dispatch(self, _request):
+                raise TimeoutError("acknowledgement lost")
+
+        with tempfile.TemporaryDirectory() as td:
+            with RuntimeKernel(Path(td) / "data", Path(td) / "sandbox") as kernel:
+                adapter = Adapter()
+                kernel.actions.register(adapter)
+                kernel.actions.begin_episode("scope-status", adapter.adapter_id)
+                with self.assertRaises(ActionOutcomeUnknown):
+                    kernel.actions.execute(
+                        "action-status",
+                        adapter.adapter_id,
+                        {"operation": "test", "episode_scope_id": "scope-status"},
+                    )
+
+                status = kernel.status()
+                self.assertEqual(status["unknown_actions"], 1)
+                unresolved = status["action_lifecycle"]["unresolved_actions"]
+                self.assertEqual(len(unresolved), 1)
+                self.assertEqual(
+                    {key: value for key, value in unresolved[0].items() if key != "updated_at"},
+                    {
+                        "action_id": "action-status",
+                        "adapter_id": "status-test",
+                        "status": "UNKNOWN",
+                        "attempts": 1,
+                    },
+                )
+                self.assertNotIn("payload_json", unresolved[0])
+                self.assertEqual(
+                    status["action_lifecycle"]["open_episode_scopes"][0]["scope_id"],
+                    "scope-status",
+                )
+
     def test_sqlite_schema_version_integrity_and_checkpoint_wal_exclusion(self):
         with tempfile.TemporaryDirectory() as td:
             d_root = Path(td) / "data"

@@ -326,6 +326,10 @@ class TestOrganismEndToEndAndSelfImprovement(unittest.TestCase):
                         self.assertTrue(
                             all(row["status"] == "ACKNOWLEDGED" for row in scoped_actions)
                         )
+                        self.assertEqual(
+                            organism.diagnostics()["action_lifecycle"],
+                            {"unresolved_actions": [], "open_episode_scopes": []},
+                        )
                         scope_ids.append(scope_id)
             finally:
                 env.close()

@@ -7,7 +7,7 @@
 
 **Inputs:** `ConsequentialEnv` instance, integer `variation >= 0`, regime label, and configuration hyperparameters.
 
-**Outputs:** Episode result summary (`episode_id`, `episode_scope_id`, `external_score`, `solved`, `destroyed`, `steps`, `actions`, `preq_brier`, `abstained`) and consolidated diagnostics.
+**Outputs:** Episode result summary (`episode_id`, `episode_scope_id`, `external_score`, `solved`, `destroyed`, `steps`, `actions`, `preq_brier`, `abstained`) and consolidated diagnostics including minimal unresolved-action and open-scope metadata.
 
 **Failure modes:** Invalid `planner_mode` (must be `"epcp"`, `"thompson"`, or `"unified"`), negative hyperparameters, or stepping unclosed/invalid environments raise `ValueError`.
 

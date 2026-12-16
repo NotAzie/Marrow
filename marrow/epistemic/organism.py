@@ -950,6 +950,7 @@ class CognitiveOrganism:
             "skills": list(self._skills),
             "causal_edges": [data for _, _, data in self.causal.graph.edges(data=True)],
             "counterfactual_ready": bool(self.causal._learned_hazard_rules),
+            "action_lifecycle": self.actions.lifecycle_status(),
         }
 
     @staticmethod

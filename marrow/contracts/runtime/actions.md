@@ -8,7 +8,7 @@ lifecycle for planner-proposed actions executed by registered adapters.
   adapter_id, payload, idempotency_key=None)`, `reconcile(action_id)`,
   `record_reconciliation(action_id, resolution, reconciler, evidence, result=None)`,
   `recover_incomplete()`, `pending_reconciliation()`, `begin_episode(...)`,
-  `complete_episode(...)`, `pending_episode_scopes()`, and
+  `complete_episode(...)`, `pending_episode_scopes()`, `lifecycle_status()`, and
   `abandon_episode(...)`
 - `ActionAdapter` implements `dispatch(ActionRequest)` and, when available,
   `reconcile(ActionRequest) -> ActionReconciliation`

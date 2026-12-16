@@ -7,8 +7,8 @@
 
 **Inputs:** Isolated `data_root`, `sandbox_root`, integer seed, virtual-clock switch, and allowed plugin permissions.
 
-**Outputs:** Context-managed kernel executing transactional steps, emitting correlated events/spans, and reporting health/schema status.
+**Outputs:** Context-managed kernel executing transactional steps, emitting correlated events/spans, and reporting health/schema plus minimal unresolved-action and open-episode-scope status.
 
 **Failure modes:** Failed `work_fn` or persistence errors abort cleanly via `TransactionCoordinator`, rolling back SQLite + Sandbox + State before re-raising.
 
-**Invariant:** Two `RuntimeKernel` instances in distinct directories share zero mutable state and recover interrupted internal transactions before loading state. The action journal is stored outside checkpoint-restored roots. Dispatched actions without durable acknowledgement become `UNKNOWN` at recovery and block subsequent dispatch until reconciled.
+**Invariant:** Two `RuntimeKernel` instances in distinct directories share zero mutable state and recover interrupted internal transactions before loading state. The action journal is stored outside checkpoint-restored roots. Dispatched actions without durable acknowledgement become `UNKNOWN` at recovery and block subsequent dispatch until reconciled. `status()` lists unresolved action IDs/adapters/statuses and open episode-scope IDs without exposing request payloads.

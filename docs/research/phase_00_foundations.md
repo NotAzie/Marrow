@@ -1728,6 +1728,9 @@ dispatch. Episode scopes bind reset and step intents to a unique run; only one
 scope can be open per journal, unrelated action dispatch is blocked while one is
 open, and a scope cannot complete with prepared or unresolved actions. Closing
 an interrupted scope requires explicit reconciler identity and evidence.
+`ActionExecutor.lifecycle_status()`, `RuntimeKernel.status()`, and organism
+diagnostics expose unresolved action and open-scope identifiers without exposing
+request payloads.
 Adapter declarations of idempotency or compensation require persisted JSON
 evidence. Reconciliation can be adapter-driven or explicitly recorded with
 reconciler identity and evidence. Environment adapters refuse to replay a

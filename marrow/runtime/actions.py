@@ -412,6 +412,20 @@ class ActionExecutor:
     def pending_episode_scopes(self):
         return self.store.list_episode_scopes(statuses=("OPEN",))
 
+    def lifecycle_status(self):
+        action_fields = ("action_id", "adapter_id", "status", "attempts", "updated_at")
+        scope_fields = ("scope_id", "adapter_id", "status", "created_at", "updated_at")
+        return {
+            "unresolved_actions": [
+                {key: action[key] for key in action_fields}
+                for action in self.pending_reconciliation()
+            ],
+            "open_episode_scopes": [
+                {key: scope[key] for key in scope_fields}
+                for scope in self.pending_episode_scopes()
+            ],
+        }
+
     def abandon_episode(self, scope_id, *, reconciler, evidence):
         if not isinstance(reconciler, str) or not reconciler.strip():
             raise ValueError("reconciler must be a non-empty identifier")

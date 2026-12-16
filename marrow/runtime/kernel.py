@@ -2470,13 +2470,15 @@ class RuntimeKernel:
         return self.step_transaction(state, _exec_tick, name="legacy_tick")
 
     def status(self):
+        action_lifecycle = self.actions.lifecycle_status()
         return {
             "seed": self.seed,
             "data_root": str(self.data_root),
             "sandbox_root": str(self.sandbox_root),
             "db_schema_version": self.store.schema_version(),
             "db_integrity": self.store.integrity_check()["ok"],
-            "unknown_actions": len(self.actions.pending_reconciliation()),
+            "unknown_actions": len(action_lifecycle["unresolved_actions"]),
+            "action_lifecycle": action_lifecycle,
             "scheduler": self.scheduler.status(),
             "plugins": self.plugins.status(),
             "dead_letters": len(self.events.dead_letters()),
