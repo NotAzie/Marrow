@@ -243,7 +243,7 @@ class UnifiedOrganism:
                         + 0.4 * probs[_action_slot(c, self.n_actions)]
                         + mem_bonus.get(c, 0.0)
                         + 0.25 / math.sqrt(1.0 + float(visits.get(str(c), 0))),
-                        c,
+                        -candidate_actions.index(c),
                     ),
                 )
             else:

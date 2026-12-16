@@ -1458,3 +1458,71 @@ end-to-end tests establish each runtime's local behavior, not comparative
 superiority or cross-runtime capability equivalence. Retaining both as
 independent production runtimes is therefore not yet justified, and deleting
 either before a matched evaluation would be equally unsupported.
+
+**Exploratory paired-seed evidence:** on seeds 31–40, the initial
+`unified-cortex` policy scored `20.0` and solved `6/10` `CausalLab` episodes
+with `0/10` destroyed; in `CatalystLab` it scored `-60.0`, solved `2/10`, and
+destroyed `8/10`. The latter exposed a systematic tie-break defect: the
+learning branch preferred the lexicographically greatest action when policy
+scores tied, while the non-learning branch preserved candidate order. Since
+the arena orders `scan` before hazardous `temper`, this arbitrary tie-break
+could select `temper` before information gathering.
+
+The tie-break now preserves environment candidate order. The reproducible
+comparison in `marrow/research/runtime_convergence_study.py` reran all three
+modes on the same seeds and environments. Post-change, `unified-cortex`
+scored `20.0`, solved `6/10`, and destroyed `0/10` in `CausalLab`; in
+`CatalystLab` it scored `40.0`, solved `7/10`, and destroyed `0/10`. Mean steps
+were `6.0` and `7.0`, respectively. On the same runs, EPCP scored `100.0`
+and solved `10/10` in `CausalLab`, while it scored `-20.0` and solved `4/10`
+in `CatalystLab`; the Unified active-inference planner scored `0.0` and
+solved `5/10` in each. Zero observed destruction in ten trials still has a
+95% Wilson upper bound of `0.278`; these results do not establish safe
+behavior or broad runtime superiority.
+
+Reproduce the ten-seed exploratory comparison with:
+`python -m marrow.research.runtime_convergence_study --seed-start 31 --replications 10`.
+
+**100-seed stress and action-order control:** the runner was extended to
+reverse every legal-action list at each observation. Each condition below
+uses a fresh organism per episode, one episode per seed, and a 20-step cap.
+These are stress results, not preregistered confirmatory tests.
+
+| Environment / seeds | Action order | Mode | Mean score | Solved | Destroyed |
+|---|---|---|---:|---:|---:|
+| CausalLab / 200–299 | Normal | EPCP | 96 | 98/100 | 0/100 |
+| CausalLab / 200–299 | Normal | Unified active inference | -44 | 28/100 | 20/100 |
+| CausalLab / 200–299 | Normal | Unified cortex | -4 | 48/100 | 0/100 |
+| CatalystLab / 100–199 | Normal | EPCP | -28 | 36/100 | 18/100 |
+| CatalystLab / 100–199 | Normal | Unified active inference | -24 | 38/100 | 11/100 |
+| CatalystLab / 100–199 | Normal | Unified cortex | 2 | 51/100 | 0/100 |
+| CausalLab / 200–299 | Reversed | EPCP | 96 | 98/100 | 0/100 |
+| CausalLab / 200–299 | Reversed | Unified active inference | -22 | 39/100 | 21/100 |
+| CausalLab / 200–299 | Reversed | Unified cortex | -4 | 48/100 | 0/100 |
+| CatalystLab / 100–199 | Reversed | EPCP | -24 | 38/100 | 26/100 |
+| CatalystLab / 100–199 | Reversed | Unified active inference | -12 | 44/100 | 9/100 |
+| CatalystLab / 100–199 | Reversed | Unified cortex | 2 | 51/100 | 0/100 |
+
+For `0/100` destruction, the 95% Wilson upper bound is `0.037`, not zero.
+Across this limited matrix, EPCP is much stronger on CausalLab, while
+unified-cortex scores best on CatalystLab and has no observed destruction;
+the Unified active-inference mode has `9–21/100` destruction in all four
+conditions. Reversing action order changes outcomes for the two
+`CognitiveOrganism` planners, but aggregate solved/destruction counts for
+unified-cortex remain equal in this seed matrix. These observations neither
+certify safety nor identify which cortical component caused the difference.
+
+Reproduce the 100-seed normal-order runs with:
+`python -m marrow.research.runtime_convergence_study --seed-start 200 --replications 100 --environments causal_lab`
+and
+`python -m marrow.research.runtime_convergence_study --seed-start 100 --replications 100 --environments catalyst_lab`.
+Add `--reverse-actions` to reproduce the adversarial-order runs.
+
+**Interpretation and next experiment:** the candidate-order tie-break removes
+the observed lexical bias, but it does not supply a formal or learned hazard
+guarantee. Results support complementary planner and perception capabilities,
+not independent production loops or a single universally superior mode.
+Continue with preregistered held-out/shifted regimes, additional arenas,
+multi-episode learning, cold-restart continuity, resource measurement, and
+formal safety checks; then evaluate one shared action interface and durable
+state/recovery boundary against these baselines.

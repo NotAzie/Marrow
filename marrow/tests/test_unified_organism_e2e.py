@@ -99,6 +99,23 @@ class _MultiArmEnv:
 
 
 class TestUnifiedOrganismE2E(unittest.TestCase):
+    def test_learning_policy_uses_candidate_order_to_break_score_ties(self):
+        with support.temp_dir() as root:
+            with UnifiedOrganism(
+                data_root=root / "data",
+                sandbox_root=root / "sandbox",
+                seed=29,
+            ) as organism, patch("marrow.unified_organism._action_slot", return_value=0):
+                _, info = organism.step(
+                    organism.load_or_init_state(),
+                    candidate_actions=["aaa", "zzz"],
+                    text_obs="neutral observation",
+                    use_memory=False,
+                    use_learning=True,
+                )
+
+        self.assertEqual(info["action"], "aaa")
+
     def test_closed_loop_step_and_cold_restart_persistence(self):
         with support.temp_dir() as root:
             data_root = root / "data"
