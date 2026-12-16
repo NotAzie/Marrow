@@ -1751,6 +1751,8 @@ unverified adapter guarantees, environment result replay protection, and action
 journal survival across kernel rollback. Reset outcomes are journaled and
 replay-protected; lost reset acknowledgements require adapter reconciliation,
 and malformed step results remain `UNKNOWN` rather than looking acknowledged.
+The Gymnasium five-element step result is also verified to round-trip through
+the durable receipt unchanged.
 Existing version-1 and version-3 action databases are verified to migrate to
 schema v4. Environment results with partial observation objects are normalized
 using conservative defaults instead of failing after a successful external

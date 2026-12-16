@@ -342,6 +342,28 @@ class TestActionExecutor(unittest.TestCase):
                 executor.execute("reset-1", adapter.adapter_id, request)
             self.assertEqual(environment.resets, 1)
 
+    def test_gymnasium_step_result_round_trips_through_the_action_journal(self):
+        class Environment:
+            env_id = "gymnasium-test"
+
+            def step(self, action):
+                return {"action": action}, 0.25, False, True, {"reason": "limit"}
+
+        with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
+            executor = ActionExecutor(store)
+            adapter = EnvironmentActionAdapter(Environment())
+            executor.register(adapter)
+            receipt = executor.execute(
+                "gymnasium-step",
+                adapter.adapter_id,
+                {"action": "move"},
+            )
+
+        self.assertEqual(
+            decode_environment_result(receipt.result),
+            ({"action": "move"}, 0.25, False, True, {"reason": "limit"}),
+        )
+
     def test_malformed_step_result_is_never_recorded_as_acknowledged(self):
         from types import SimpleNamespace
 
