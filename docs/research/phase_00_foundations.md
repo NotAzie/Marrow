@@ -1788,6 +1788,10 @@ A forced concurrent same-action claim race also verifies the SQLite compare-and-
 transition boundary: one caller dispatches, while the losing caller receives
 `ActionInProgress` (or the committed receipt if it observes completion) rather
 than a generic state-transition error or duplicate external dispatch.
+An independent two-action interleaving verifies the global dispatch gate: the
+second intent remains `PREPARED` while the first action is in flight, then is
+retryable and acknowledged after the first completes; it is never dispatched
+concurrently or mislabeled as an unknown external effect.
 
 The kernel tick, `hands.exec`, mutating `EmbodimentToolBus` tools, and
 planner-selected environment steps in `CognitiveOrganism` and `UnifiedOrganism`

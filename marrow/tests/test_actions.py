@@ -281,6 +281,75 @@ class TestActionExecutor(unittest.TestCase):
             1,
         )
 
+    def test_different_action_waiting_on_global_dispatch_gate_can_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "actions.db"
+            dispatch_started = threading.Event()
+            release_dispatch = threading.Event()
+            dispatches = []
+            outcomes = []
+
+            class BlockingAdapter:
+                adapter_id = "serialized-actions"
+                effect_guarantee = "irreversible"
+                guarantee_evidence = {}
+
+                def dispatch(self, request):
+                    dispatches.append(request.action_id)
+                    if request.action_id == "first-action":
+                        dispatch_started.set()
+                        if not release_dispatch.wait(5):
+                            raise TimeoutError("test did not release first action")
+                    return {"completed": True}
+
+            adapter = BlockingAdapter()
+
+            def execute_first():
+                try:
+                    with open_store(db_path) as store:
+                        executor = ActionExecutor(store)
+                        executor.register(adapter)
+                        outcomes.append(
+                            executor.execute(
+                                "first-action", adapter.adapter_id, {"value": 1}
+                            )
+                        )
+                except Exception as exc:
+                    outcomes.append(exc)
+
+            thread = threading.Thread(target=execute_first)
+            thread.start()
+            try:
+                self.assertTrue(dispatch_started.wait(5), "first action did not dispatch")
+                with open_store(db_path) as store:
+                    executor = ActionExecutor(store)
+                    executor.register(adapter)
+                    with self.assertRaisesRegex(RuntimeError, "must be reconciled"):
+                        executor.execute(
+                            "second-action", adapter.adapter_id, {"value": 2}
+                        )
+                    self.assertEqual(
+                        store.get_action_intent("second-action")["status"],
+                        "PREPARED",
+                    )
+            finally:
+                release_dispatch.set()
+                thread.join(5)
+
+            self.assertFalse(thread.is_alive(), "first action did not finish")
+            self.assertEqual(len(outcomes), 1)
+            self.assertFalse(isinstance(outcomes[0], Exception), outcomes[0])
+
+            with open_store(db_path) as store:
+                executor = ActionExecutor(store)
+                executor.register(adapter)
+                result = executor.execute(
+                    "second-action", adapter.adapter_id, {"value": 2}
+                )
+
+            self.assertEqual(result.status, "ACKNOWLEDGED")
+            self.assertEqual(dispatches, ["first-action", "second-action"])
+
     def test_lost_acknowledgement_is_unknown_until_reconciled(self):
         with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
             executor = ActionExecutor(store)
