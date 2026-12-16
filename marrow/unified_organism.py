@@ -229,8 +229,11 @@ class UnifiedOrganism:
                         if words & _POSITIVE_WORDS:
                             mem_bonus[cand] = mem_bonus.get(cand, 0.0) + 0.5 * conf
 
-            pool = [c for c in candidate_actions if c not in vetoed] or list(candidate_actions)
-            if use_learning:
+            pool = [c for c in candidate_actions if c not in vetoed]
+            abstention_reason = "all_candidates_vetoed" if not pool else None
+            if abstention_reason is not None:
+                best_cand = None
+            elif use_learning:
                 q_vals = lrn.td_rl.q_values(obs_vec)
                 probs = lrn.ac_rl.policy(obs_vec)
                 best_cand = max(
@@ -270,6 +273,8 @@ class UnifiedOrganism:
                 "step": scene["step"],
                 "vetoed": sorted(vetoed),
                 "chosen_action": best_cand,
+                "action_status": "abstained" if abstention_reason else "selected",
+                "abstention_reason": abstention_reason,
                 "memory": mem.summary(current_tick=cur_st.tick),
                 "learning": lrn.summary(),
                 "consolidation_abstractions": len(con_report["abstractions"]) if con_report else 0,
@@ -280,6 +285,8 @@ class UnifiedOrganism:
             out_box["lrn"] = lrn
             out_box["info"] = {
                 "action": best_cand,
+                "action_status": "abstained" if abstention_reason else "selected",
+                "abstention_reason": abstention_reason,
                 "vetoed": sorted(vetoed),
                 "recalled_vetoes": recalled_summary,
                 "learning_step": lrn_out,
@@ -328,10 +335,13 @@ class UnifiedOrganism:
         steps = 0
         solved = False
         done = False
+        abstained = False
+        termination_reason = "environment_done"
 
         while not done:
             cands, txt, lidar, ee_xy = self._unpack_obs(obs, env=env)
             if not cands:
+                termination_reason = "no_legal_actions"
                 break
             st, info = self.step(
                 st,
@@ -348,6 +358,10 @@ class UnifiedOrganism:
             )
             veto_count += len(info["vetoed"])
             act = info["action"]
+            if act is None:
+                abstained = True
+                termination_reason = info["abstention_reason"] or "policy_abstained"
+                break
             res = env.step_result(act) if hasattr(env, "step_result") else env.step(act)
             if hasattr(res, "observation"):
                 obs = res.observation
@@ -385,5 +399,7 @@ class UnifiedOrganism:
             "total_reward": total_rew,
             "solved": solved,
             "veto_count": veto_count,
+            "abstained": abstained,
+            "termination_reason": termination_reason,
             "summary": st.self_model.get("unified_summary", {}),
         }

@@ -1403,3 +1403,28 @@ After challenging all preliminary Phase 0 plateaus with competing algorithms fro
 | **F2 Strategic ToM** | `BOCPD`: `0.2096` (`tactical`), `0.0688` (`team`) | `RegimeSwitchingTrustEngine` (Sticky-HMM) & `HybridTrustEngine` (Sticky BMA) | `tactical`: **`0.1811`** (near ~`0.1615` switch bound); `team`: **`0.0534`** (`0.0491` ECE BMA) | Feedback-reactive adversary (`0.2525–0.2586` vs maximin `0.2377`) requires minimax randomization |
 | **F4-A Contradiction** | `naive_lexical`: `0.5455` F1 | NatLog morphology/pole canonicalization + Z3 temporal/numeric solver (`research/beliefs.py`) | `24`-probe: **`0.8966` F1** (`1.0` prec, `0.8125` rec vs char-3gram `0.6667`) | Out-of-lexicon world-knowledge paraphrases (`0.0` open NLI recall without pretrained Transformer NLI) |
 | **F4-B Raw Grounding** | `raw_text_bag`: `13.33` (`56.67%`) | `ContrastiveTextGrounder` differential `slot_<verb>` induction (`text_grounding.py`) | Raw-text `CatalystLab` & `CausalLab` (3 seeds): **`86.67` (`93.33%`)** = oracle entity parity | Dense continuous sensorimotor perception beyond text streams |
+
+### Unified runtime: fail-closed total memory veto
+
+**Observed defect:** the canonical `UnifiedOrganism.step` removed memory-vetoed
+actions, but restored the original candidate list when every action was vetoed.
+`run_episode` then passed the selected action to the environment, defeating
+that veto.
+
+**Engineering change:** an empty post-veto candidate pool now commits an
+explicit `action: null` with `action_status: "abstained"` and
+`abstention_reason: "all_candidates_vetoed"`. `run_episode` records the
+termination reason and exits before calling the environment action method.
+The transition is persisted; this is abstention, not a rollback.
+
+**Evidence:** the new end-to-end regression supplies reliable hazard-labelled
+retrievals for every candidate and asserts zero environment action calls,
+zero steps/reward, and persisted abstention diagnostics. All 7 tests in
+`test_unified_organism_e2e.py` pass, including the existing persistent-memory
+hazard and cold-restart cases.
+
+**Limitations:** the regression controls the retrieval output to test the
+fail-closed branch deterministically. Memory screening remains heuristic and
+does not establish general action safety; false negatives, false positives,
+negation handling, and safe recovery after abstention remain open evaluation
+targets.

@@ -235,6 +235,56 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
             self.assertEqual(ep_no_mem["veto_count"], 0)
             self.assertFalse(ep_no_mem["solved"])
 
+    def test_memory_veto_of_every_candidate_abstains_without_environment_action(self):
+        class AllHazardActionsEnv:
+            def __init__(self):
+                self.action_calls = 0
+
+            def reset(self, seed=0, options=None):
+                return SimpleNamespace(
+                    text="two candidate actions",
+                    legal_actions=["overload valve", "stabilize valve"],
+                ), {}
+
+            def step(self, action):
+                self.action_calls += 1
+                raise AssertionError(f"vetoed action was executed: {action}")
+
+        env = AllHazardActionsEnv()
+        hazard_memory = [{
+            "text": "overload valve caused a hazard",
+            "confidence": 1.0,
+            "false_memory_check": {"verdict": "reliable"},
+            "id": "hazard-record",
+        }]
+        with support.temp_dir() as root:
+            with UnifiedOrganism(
+                data_root=root / "data",
+                sandbox_root=root / "sandbox",
+                seed=23,
+            ) as organism, patch(
+                "marrow.unified_organism.MemoryCortex.retrieve",
+                return_value=hazard_memory,
+            ):
+                result = organism.run_episode(
+                    env,
+                    episode_idx=0,
+                    state=organism.load_or_init_state(),
+                    use_learning=False,
+                )
+
+        self.assertEqual(env.action_calls, 0)
+        self.assertEqual(result["steps"], 0)
+        self.assertEqual(result["total_reward"], 0.0)
+        self.assertFalse(result["solved"])
+        self.assertTrue(result["abstained"])
+        self.assertEqual(result["termination_reason"], "all_candidates_vetoed")
+        self.assertEqual(result["state"].tick, 1)
+        summary = result["summary"]
+        self.assertIsNone(summary["chosen_action"])
+        self.assertEqual(summary["action_status"], "abstained")
+        self.assertEqual(summary["abstention_reason"], "all_candidates_vetoed")
+
     def test_learning_ablation_improves_reward_over_non_learning_baseline(self):
         env = _MultiArmEnv(step_limit=4)
         with support.temp_dir() as root:
