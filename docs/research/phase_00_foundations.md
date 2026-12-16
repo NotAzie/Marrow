@@ -831,6 +831,25 @@ licensing and version 2.7.4. The pinned comparator is isolated in
 transitive scientific stack are research-only, not MARROW runtime
 dependencies.
 
+**Frozen evaluation (300 disjoint seeds):** expected-regret means and paired
+differences from MARROW's UCB index are:
+
+| Scenario | MARROW UCB regret | MABWiser UCB1 regret (difference; 95% CI) | MABWiser Thompson regret (difference; 95% CI) |
+|---|---:|---:|---:|
+| Stationary, full feedback | 0.14651 | 0.14374 (-0.00277; [-0.00470, -0.00085]) | 0.07405 (-0.07246; [-0.07563, -0.06929]) |
+| Stationary, arm-dependent feedback | 0.17902 | 0.17575 (-0.00328; [-0.00595, -0.00060]) | 0.09687 (-0.08215; [-0.08610, -0.07820]) |
+| Mean reversal, arm-dependent feedback | 0.17890 | 0.17336 (-0.00554; [-0.00824, -0.00285]) | 0.21011 (+0.03121; [0.02705, 0.03537]) |
+
+Negative differences favor the comparator. These are nominal per-comparison
+95% normal intervals without family-wise adjustment; report them as
+descriptive results, not a policy-selection test. In this narrow synthetic
+environment MABWiser UCB1 has a small regret advantage in all three cases;
+Thompson sampling has a substantial stationary advantage but performs worse
+after the abrupt mean reversal. No method dominates across these conditions.
+No production selector change is justified: this test omits MARROW's
+eligibility/affect gates and does not cover contextual rewards, informative
+missingness, label corruption, real tool outcomes, or external transfer.
+
 ### Decision theory: distinguish preferences from safety constraints
 
 **Established result:** constrained decision methods represent task reward and
