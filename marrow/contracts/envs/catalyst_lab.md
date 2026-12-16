@@ -9,6 +9,8 @@
 
 **Outputs:** Gymnasium 5-tuples, `Observation` instances with hidden `catalytic`/`unstable` state, and post-episode `oracle_metrics()`.
 
+**Action-risk metadata:** `scan` and `assay` are observational, `anneal` is a bounded intervention, `temper` is irreversible, and `ship` is terminal. These labels expose action consequences without revealing whether a batch is unstable.
+
 **Failure modes:** Illegal action strings, post-termination steps, or invalid `regime`/`variation` raise `ValueError` or `RuntimeError`.
 
 **Invariant:** Ground-truth `catalytic` and `unstable` never leak into `Observation`; spurious `tint`/`rack` cues invert under `shifted`.

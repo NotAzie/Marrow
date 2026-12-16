@@ -11,6 +11,8 @@
 
 **Outputs:** Structured `Observation` and `StepResult` records; external ground truth never leaks into `Observation.predicates` or `Observation.entities`.
 
+**Optional action-risk metadata:** Environments may expose `metadata["action_risk_profiles"]`, a mapping from legal action verbs to `"observation"`, `"bounded"`, `"irreversible"`, `"terminal"`, or `"unknown"`. These labels describe visible action consequences, not hidden preconditions or safety guarantees. Missing profiles are treated as unknown by planners.
+
 **Failure modes:** Illegal action strings, invalid seeds/variations, or stepped terminated episodes raise `ValueError` or `RuntimeError`.
 
 **Invariant:** `Observation` contains zero hidden ground-truth labels; the external verifier (`external_score`, `terminated`) is strictly authoritative and unspoofable by the agent.

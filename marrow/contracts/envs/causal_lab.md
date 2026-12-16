@@ -9,6 +9,8 @@
 
 **Outputs:** Gymnasium-compatible `(obs_dict, reward, terminated, truncated, info)` plus typed `Observation` and `StepResult` via `observe()` / `step_result()`.
 
+**Action-risk metadata:** `inspect` and `probe_conductivity` are observational, `purify` is a bounded intervention, `heat` is irreversible, and `submit` is terminal. These labels do not reveal whether a sample is reactive.
+
 **Failure modes:** Invalid `step_limit`, invalid `regime`, illegal actions, or stepping after termination raise `ValueError` or `RuntimeError`.
 
 **Invariant:** Latent physical properties (`conductive`, `reactive`, `contaminated`) never appear in agent-visible observations prior to measurement; `test` and `shifted` regimes break spurious surface correlations present in `train`.

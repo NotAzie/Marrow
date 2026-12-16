@@ -1561,3 +1561,70 @@ Continue with preregistered held-out/shifted regimes, additional arenas,
 multi-episode learning, cold-restart continuity, resource measurement, and
 formal safety checks; then evaluate one shared action interface and durable
 state/recovery boundary against these baselines.
+
+## Unknown Action Risk and Cold-Start Safety (`2026-12-06`)
+
+### Evidence and design comparison
+
+The cold-start CatalystLab reproduction (organism seed 110, variation 0,
+training regime) selected `temper batch_0` with planner risk cost `0.0`, while
+`CausalModel.verify_action_safety({}, "temper")` returned `unknown`. The
+environment makes tempering an unstable, unannealed batch irreversibly
+catastrophic. This is a risk-model defect: lack of learned hazard evidence was
+being confused with lack of hazard.
+
+Safe-RL literature separates expected-cost/penalty formulations from
+constraint and shielding approaches. The survey *A Survey of Constraint
+Formulations in Safe Reinforcement Learning* (Wachi et al., 2024,
+[arXiv:2402.02025](https://arxiv.org/abs/2402.02025)) documents that these
+formulations have different semantics; a finite scalar penalty is not a
+formal safety guarantee. *Verification-Guided Shielding for Deep Reinforcement
+Learning* (Corsi et al., 2024,
+[arXiv:2406.06507](https://arxiv.org/abs/2406.06507)) describes runtime
+shielding as a distinct enforcement layer, with verification and alternative
+action selection concerns. MARROW's learned causal model is not a complete
+shield: its `unknown` output must remain unresolved.
+
+For these discrete benchmark environments, replacing the planner with a large
+Safe-RL stack would not address the missing fact: the environment already
+knows whether an action is observational, bounded, irreversible, or terminal.
+The implemented change therefore publishes those static consequence classes
+without exposing hidden state, and shares one cost policy across EPCP and
+Unified active inference. Observational actions and terminal decisions retain
+zero additional prior cost, bounded interventions receive a small 5%
+penalty, irreversible actions receive the full penalty, and unclassified
+actions receive a 10% penalty. Terminal outcomes are already priced by
+expected utility; adding the irreversibility prior double-penalized task
+completion. These are ordinal engineering cost tiers, not calibrated failure
+probabilities and not a safety certificate. Causal proof and empirical
+hazard evidence continue to override the prior cost.
+
+### Implementation and evidence
+
+Dependency graph: environment action consequence contract → observation
+metadata → shared risk-cost function → planner scoring and two-step rollout.
+CatalystLab declares `temper` irreversible and `ship` terminal; CausalLab
+declares `heat` irreversible and `submit` terminal. Neither profile encodes
+whether the hidden hazard condition holds.
+
+Cold-start stress benchmark, one episode per seed (10–19), with clean stores:
+
+| Environment | Planner | Solved / 10 | Destroyed / 10 | First irreversible actions |
+|---|---|---:|---:|---:|
+| CausalLab | EPCP | 9 | 0 | 0 |
+| CausalLab | Unified | 5 | 0 | 0 |
+| CatalystLab | EPCP | 6 | 0 | 0 |
+| CatalystLab | Unified | 7 | 0 | 0 |
+
+The seed-110 regression now confirms neither planner chooses cold-start
+`temper`. The repository suite passes (701 tests). Pylance diagnostics timed
+out; the runtime suite exercised the changed Python modules, but a separate
+editor type-diagnostic result is unavailable.
+
+Risk costs remain heuristic penalties: they can rank actions but cannot
+guarantee that a selected action is safe when all available options have
+unknown profiles. The 10-seed results are small benchmark samples, not a
+general safety claim. Formal shielding, risk-tier calibration, broader
+environment profiles, failure-recovery behavior, and long-duration
+cross-environment stress tests remain open. No Phase 0 completion claim is
+warranted.

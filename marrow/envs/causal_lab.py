@@ -254,7 +254,17 @@ class CausalLabEnv(ConsequentialEnv):
             entities=entities,
             predicates=tuple(predicates),
             legal_actions=self.legal_actions(),
-            metadata={"regime": self._regime, "target": self._target},
+            metadata={
+                "regime": self._regime,
+                "target": self._target,
+                "action_risk_profiles": {
+                    "inspect": "observation",
+                    "purify": "bounded",
+                    "probe_conductivity": "observation",
+                    "heat": "irreversible",
+                    "submit": "terminal",
+                },
+            },
         )
 
     @staticmethod

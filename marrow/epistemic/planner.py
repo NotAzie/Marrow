@@ -4,6 +4,7 @@ import collections
 import math
 
 from marrow.core.rng import Rng
+from marrow.epistemic.action_risk import action_risk_cost
 from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
 from marrow.epistemic.text_grounding import _names_match, lift_action_roles, parse_relational_action
 
@@ -332,10 +333,9 @@ class EPCPPlanner:
                 if pred.get("status") == "known" or n_eff >= 1.0
                 else 0.0
             )
-            if safety["status"] == "unsafe":
-                risk = self.risk_penalty
-            else:
-                risk = self.risk_penalty * emp_destroy
+            risk = action_risk_cost(
+                observation, verb, safety["status"], emp_destroy, self.risk_penalty
+            )
 
             # 3. Pragmatic expected utility & experience-grounded Expected Information Gain.
             pragmatic = -0.5

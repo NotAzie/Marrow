@@ -247,7 +247,17 @@ class CatalystLabEnv(ConsequentialEnv):
             entities=entities,
             predicates=tuple(predicates),
             legal_actions=self.legal_actions(),
-            metadata={"regime": self._regime, "target": self._target},
+            metadata={
+                "regime": self._regime,
+                "target": self._target,
+                "action_risk_profiles": {
+                    "scan": "observation",
+                    "anneal": "bounded",
+                    "assay": "observation",
+                    "temper": "irreversible",
+                    "ship": "terminal",
+                },
+            },
         )
 
     @staticmethod

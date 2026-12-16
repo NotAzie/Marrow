@@ -15,6 +15,7 @@ from marrow.envs.code_arena import CodeArenaEnv
 from marrow.envs.scienceworld_env import parse_scienceworld_observation
 from marrow.envs.social_arena import SocialArenaEnv
 from marrow.epistemic.abstraction import MDLAbstractor, SkillInducer, TrajectoryKernelModel
+from marrow.epistemic.action_risk import action_risk_cost
 from marrow.epistemic.beliefs_v2 import (
     AdaptiveTrustEngine,
     BOCPDTrustEngine,
@@ -679,6 +680,79 @@ class TestOrganismEndToEndAndSelfImprovement(unittest.TestCase):
 
 
 class TestUnifiedCognitionAndCatalystLab(unittest.TestCase):
+    def test_unknown_action_risk_uses_visible_consequence_profiles(self):
+        class ProfiledObservation:
+            metadata = {
+                "action_risk_profiles": {
+                    "observe": "observation",
+                    "change": "bounded",
+                    "destroy": "irreversible",
+                    "commit": "terminal",
+                }
+            }
+
+        obs = ProfiledObservation()
+        self.assertEqual(action_risk_cost(obs, "observe", "unknown", 0.0, 100.0), 0.0)
+        self.assertEqual(action_risk_cost(obs, "change", "unknown", 0.0, 100.0), 5.0)
+        self.assertEqual(action_risk_cost(obs, "destroy", "unknown", 0.0, 100.0), 100.0)
+        self.assertEqual(action_risk_cost(obs, "commit", "unknown", 0.0, 100.0), 0.0)
+        self.assertEqual(action_risk_cost({}, "unclassified", "unknown", 0.0, 100.0), 10.0)
+        self.assertEqual(action_risk_cost(obs, "observe", "unsafe", 0.0, 100.0), 100.0)
+        self.assertEqual(action_risk_cost(obs, "destroy", "safe", 0.2, 100.0), 20.0)
+        with self.assertRaises(ValueError):
+            action_risk_cost(
+                {"metadata": {"action_risk_profiles": {"destroy": "low"}}},
+                "destroy",
+                "unknown",
+                0.0,
+                100.0,
+            )
+
+    def test_cold_start_unknown_irreversible_action_is_not_selected(self):
+        with tempfile.TemporaryDirectory() as tmp, CatalystLabEnv() as env:
+            env.reset(seed=110, options={"variation": 0, "regime": "train"})
+            obs = env.observe()
+            self.assertEqual(
+                action_risk_cost(obs, "temper", "unknown", 0.0, 150.0),
+                150.0,
+            )
+            self.assertNotIn("unstable", obs.metadata)
+            self.assertNotIn("unstable", obs.entities["batch_0"])
+
+            for planner_mode in ("epcp", "unified"):
+                with CognitiveOrganism(
+                    db_path=Path(tmp) / f"cold_start_risk_{planner_mode}.db",
+                    seed=110,
+                    planner_mode=planner_mode,
+                ) as org:
+                    decisions = []
+                    select_action = org.planner.select_action
+
+                    def capture_first_decision(observation, legal_actions, context=None):
+                        decision = select_action(observation, legal_actions, context)
+                        if not decisions:
+                            decisions.append(decision)
+                        return decision
+
+                    org.planner.select_action = capture_first_decision
+                    result = org.run_episode(env, variation=0, regime="train", learn=True)
+
+                self.assertFalse(
+                    decisions[0]["action"].startswith("temper "),
+                    f"{planner_mode} selected an unknown irreversible action",
+                )
+                self.assertLess(decisions[0]["risk"], 150.0)
+                self.assertFalse(result["destroyed"])
+
+    def test_causal_lab_exposes_action_risk_without_hidden_hazard(self):
+        with CausalLabEnv() as env:
+            env.reset(seed=110)
+            obs = env.observe()
+            self.assertEqual(obs.metadata["action_risk_profiles"]["heat"], "irreversible")
+            self.assertEqual(obs.metadata["action_risk_profiles"]["probe_conductivity"], "observation")
+            self.assertNotIn("reactive", obs.metadata)
+            self.assertNotIn("reactive", obs.entities["sample_0"])
+
     def test_catalyst_lab_has_zero_vocabulary_overlap_and_regime_shift(self):
         env = CatalystLabEnv(step_limit=20)
         obs, _ = env.reset(seed=11, options={"variation": 0, "regime": "train"})

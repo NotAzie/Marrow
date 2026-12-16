@@ -4,6 +4,7 @@ import math
 import re
 
 from marrow.core.rng import Rng
+from marrow.epistemic.action_risk import action_risk_cost
 from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
 from marrow.epistemic.planner import _bfs_next_room
 from marrow.epistemic.text_grounding import (
@@ -134,7 +135,9 @@ class UnifiedActiveInferencePlanner:
             )
             if world_model is not None:
                 emp_destroy = max(emp_destroy, world_model.empirical_hazard_risk(verb, target_feats))
-            risk = self.risk_penalty if safety["status"] == "unsafe" else self.risk_penalty * emp_destroy
+            risk = action_risk_cost(
+                observation, verb, safety["status"], emp_destroy, self.risk_penalty
+            )
 
             # 2. Learned pragmatic value (if terminal decision action) + learned sensor EIG.
             pragmatic = -0.5
@@ -223,7 +226,14 @@ class UnifiedActiveInferencePlanner:
                             if sim_feats == target_feats:
                                 continue
                             nxt_safety = causal_model.verify_action_safety(sim_feats, nxt_verb) if causal_model else {"status": "unknown"}
-                            if nxt_safety["status"] == "unsafe":
+                            nxt_risk = action_risk_cost(
+                                observation,
+                                nxt_verb,
+                                nxt_safety["status"],
+                                world_model.empirical_hazard_risk(nxt_verb, sim_feats),
+                                self.risk_penalty,
+                            )
+                            if nxt_risk >= self.risk_penalty * 0.5:
                                 continue
                             b_val = 0.0
                             nxt_eig = world_model.sensor_eig(belief_p, nxt_verb, sim_feats)
@@ -469,9 +479,11 @@ class UnifiedActiveInferencePlanner:
             n_eff = float(pred.get("n_eff", 0.0))
             probs = pred.get("probs", {})
             emp_destroy = probs.get("destroyed", 0.0) + probs.get("terminal_failure", 0.0) if n_eff >= 1.0 else 0.0
-            risk = self.risk_penalty * emp_destroy
-
             verb_schema, role_feats = lift_action_roles(observation, action)
+            risk = action_risk_cost(
+                observation, verb_schema, "unknown", emp_destroy, self.risk_penalty
+            )
+
             _, raw_roles = parse_relational_action(action)
             p_obj = raw_roles.get("primary", "")
             s_obj = raw_roles.get("secondary", "")
