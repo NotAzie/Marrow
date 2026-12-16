@@ -11,6 +11,7 @@ from marrow.core.state import State
 from marrow.core.tick import run_tick
 from marrow.epistemic.beliefs_v2 import BOCPDTrustEngine
 from marrow.hands import checkpoint
+from marrow.memory.cortex import MemoryCortex
 from marrow.memory.sqlite_store import open_store
 from marrow.perception.cortex import PerceptualCortex
 from marrow.representation.cortex import RepresentationCortex
@@ -67,6 +68,7 @@ class RuntimeKernel:
         self._reflection_enabled = True
         self.cortex = PerceptualCortex()
         self.rep = RepresentationCortex(seed=self.seed)
+        self.mem = MemoryCortex(seed=self.seed)
         self._plugin_heal_attempts = {}
         self._maint_cfg = {
             "max_sandbox_bytes": 64 * 1024 * 1024,
@@ -187,6 +189,19 @@ class RuntimeKernel:
                     loaded.self_model.pop("representation_summary", None)
                     self._write_state(loaded)
                     self.events.publish("runtime.rep_healed", {"error": str(exc)})
+            if "memory_state" in loaded.self_model:
+                try:
+                    raw_mem = loaded.self_model["memory_state"]
+                    if not isinstance(raw_mem, dict):
+                        raise ValueError(f"memory_state must be dict, got {type(raw_mem).__name__}")
+                    self.mem.load_state(raw_mem)
+                except (ValueError, TypeError, KeyError) as exc:
+                    self.logger.log("WARN", "kernel", "Corrupt memory_state quarantined and reinitialized", fields={"error": str(exc)})
+                    self.mem = MemoryCortex(seed=self.seed)
+                    loaded.self_model["memory_state"] = self.mem.export_state()
+                    loaded.self_model.pop("memory_summary", None)
+                    self._write_state(loaded)
+                    self.events.publish("runtime.mem_healed", {"error": str(exc)})
             return loaded
         drives = dict(default_drives or {"curiosity": 0.6, "safety": 0.9, "energy": 0.4})
         state = State(drives=drives, memory_ref=f"mem:{self.seed}", self_model={}, goal_queue=[], tick=0, seed=self.seed)
@@ -1891,8 +1906,14 @@ class RuntimeKernel:
                 rep.load_state(cur_st.self_model["rep_state"])
             rep_info = rep.encode_scene(scene)
             scene["representation"] = rep_info
+            mem = self._clone_mem(cur_st)
+            mem_mod = "multimodal" if rgb_frame is not None or audio_pcm is not None or lidar_ranges is not None else "symbolic"
+            mem_payload = {"text": text} if text is not None else {"step": scene["step"], "tracked": len(scene["tracked_objects"])}
+            mem.perceive_sensory(mem_mod, mem_payload, tick=cur_st.tick, salience=0.8 if scene["anomalies"] else 0.5)
             new_sm["cortex_state"] = cx.export_state()
             new_sm["rep_state"] = rep.export_state()
+            new_sm["memory_state"] = mem.export_state()
+            new_sm["memory_summary"] = mem.summary(current_tick=cur_st.tick)
             new_sm["perception_summary"] = {
                 "step": scene["step"],
                 "tracked_count": len(scene["tracked_objects"]),
@@ -1911,6 +1932,7 @@ class RuntimeKernel:
             }
             result_box["cx"] = cx
             result_box["rep"] = rep
+            result_box["mem"] = mem
             result_box["scene"] = scene
             return State(
                 drives=cur_st.drives,
@@ -1924,6 +1946,7 @@ class RuntimeKernel:
         next_state = self.step_transaction(state, _mm_work, name="perceive_multimodal")
         self.cortex = result_box["cx"]
         self.rep = result_box["rep"]
+        self.mem = result_box["mem"]
         scene = result_box["scene"]
         if text is not None:
             if next_state.self_model.get("spontaneous_recollections"):
@@ -2013,6 +2036,147 @@ class RuntimeKernel:
         next_state = self.step_transaction(state, _rep_schema_work, name="register_schema_rep")
         self.rep = out_box["rep"]
         return next_state
+
+    def _clone_mem(self, state):
+        mem = MemoryCortex(
+            working_capacity=self.mem.working.capacity,
+            vsa_dim=self.mem.vsa_dim,
+            seed=self.mem.seed,
+            replay_alpha=self.mem.replay.alpha,
+            decay_rate=self.mem.forgetting.decay,
+            lability_window=self.mem.reconsolidation.lability_window,
+        )
+        if isinstance(state.self_model.get("memory_state"), dict):
+            mem.load_state(state.self_model["memory_state"])
+        return mem
+
+    def remember_episode_mem(
+        self,
+        state,
+        episode_id,
+        text,
+        source="experience",
+        prediction_error=0.0,
+        salience=0.5,
+        milestone=False,
+        epoch="default",
+        body=None,
+    ):
+        """Record a hash-protected episode inside `MemoryCortex` atomically via 2PC."""
+        out_box = {}
+
+        def _mem_ep_work(cur_st, _ctx):
+            mem = self._clone_mem(cur_st)
+            res = mem.record_episode(
+                episode_id=episode_id,
+                tick=cur_st.tick,
+                text=text,
+                body=body,
+                source=source,
+                prediction_error=prediction_error,
+                salience=salience,
+                milestone=milestone,
+                epoch=epoch,
+            )
+            new_sm = dict(cur_st.self_model)
+            new_sm["memory_state"] = mem.export_state()
+            new_sm["memory_summary"] = mem.summary(current_tick=cur_st.tick)
+            out_box["mem"] = mem
+            out_box["res"] = res
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        next_state = self.step_transaction(state, _mem_ep_work, name="remember_episode_mem")
+        self.mem = out_box["mem"]
+        return next_state, out_box["res"]
+
+    def retrieve_mem(self, state, query_text, top_k=5, open_lability=True):
+        """Hybrid retrieval over `MemoryCortex` with optional 2PC lability-window persistence."""
+        preview_mem = self._clone_mem(state)
+        preview_hits = preview_mem.retrieve(query_text, current_tick=state.tick, top_k=top_k, open_lability=False)
+        if not open_lability or not preview_hits:
+            return state, preview_hits
+        out_box = {}
+
+        def _mem_ret_work(cur_st, _ctx):
+            mem = self._clone_mem(cur_st)
+            hits = mem.retrieve(query_text, current_tick=cur_st.tick, top_k=top_k, open_lability=True)
+            new_sm = dict(cur_st.self_model)
+            new_sm["memory_state"] = mem.export_state()
+            new_sm["memory_summary"] = mem.summary(current_tick=cur_st.tick)
+            out_box["mem"] = mem
+            out_box["hits"] = hits
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        next_state = self.step_transaction(state, _mem_ret_work, name="retrieve_mem")
+        self.mem = out_box["mem"]
+        return next_state, out_box["hits"]
+
+    def consolidate_mem(self, state, batch_size=24, min_support=2):
+        """Run sleep replay consolidation & compression atomically via 2PC."""
+        out_box = {}
+
+        def _mem_con_work(cur_st, _ctx):
+            mem = self._clone_mem(cur_st)
+            rep = mem.consolidate_sleep(current_tick=cur_st.tick, batch_size=batch_size, min_support=min_support)
+            new_sm = dict(cur_st.self_model)
+            new_sm["memory_state"] = mem.export_state()
+            new_sm["memory_summary"] = mem.summary(current_tick=cur_st.tick)
+            out_box["mem"] = mem
+            out_box["report"] = rep
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        next_state = self.step_transaction(state, _mem_con_work, name="consolidate_mem")
+        self.mem = out_box["mem"]
+        self.events.publish("memory.consolidated", {"tick": state.tick, "abstractions": len(out_box["report"]["abstractions"])})
+        return next_state, out_box["report"]
+
+    def repair_mem(self, state, backup_records=None):
+        """Run digest, orphan-edge, duplicate, and SQLite FTS5 memory repair atomically via 2PC."""
+        out_box = {}
+
+        def _mem_rep_work(cur_st, _ctx):
+            mem = self._clone_mem(cur_st)
+            rep = mem.verify_and_repair(current_tick=cur_st.tick, fts_store=self.store, backup_records=backup_records)
+            new_sm = dict(cur_st.self_model)
+            new_sm["memory_state"] = mem.export_state()
+            new_sm["memory_summary"] = mem.summary(current_tick=cur_st.tick)
+            out_box["mem"] = mem
+            out_box["report"] = rep
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        next_state = self.step_transaction(state, _mem_rep_work, name="repair_mem")
+        self.mem = out_box["mem"]
+        if out_box["report"]["quarantined_ids"] or out_box["report"]["restored_ids"] or out_box["report"]["fts_repaired"]:
+            self.events.publish("memory.repaired", {"tick": state.tick, "quarantined": len(out_box["report"]["quarantined_ids"])})
+        return next_state, out_box["report"]
 
     def remember_fact(self, state, statement, source="experience", confidence=1.0, metadata=None):
         """Durably commit an atomic tick-stamped declarative fact into persistent store + 2PC state."""
