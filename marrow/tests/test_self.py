@@ -1,5 +1,8 @@
 """Contract tests for self/. One TestCase per module; contracts/self/."""
 
+import json
+import subprocess
+import sys
 import unittest
 
 from marrow.tests import support
@@ -760,6 +763,44 @@ class TestNarrative(unittest.TestCase):
             self.assertIn(first, [e.get("id") for e in narrative.read_recent()])
             self.assertTrue(narrative.read_recent()[-1]["text"].startswith("I "))
 
+    def test_concurrent_process_appends_preserve_entries_and_unique_ids(self):
+        script = (
+            "import sys\n"
+            "from marrow.self import narrative\n"
+            "worker = int(sys.argv[1])\n"
+            "for index in range(8):\n"
+            "    t = worker * 8 + index\n"
+            "    narrative.append({'t': t, 'kind': 'act', 'text': f'I observed {t}.'})\n"
+        )
+        with support.isolated_store() as root:
+            processes = [
+                subprocess.Popen(
+                    [sys.executable, "-c", script, str(worker)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for worker in range(8)
+            ]
+            results = [process.communicate(timeout=30) for process in processes]
+            failures = [
+                (process.returncode, stderr)
+                for process, (_, stderr) in zip(processes, results)
+                if process.returncode != 0
+            ]
+            records = [
+                json.loads(line)
+                for line in (root / "narrative.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+
+        self.assertEqual(failures, [])
+        self.assertEqual(len(records), 64)
+        self.assertEqual(len({record["id"] for record in records}), 64)
+        self.assertEqual(
+            {record["id"] for record in records},
+            {f"nar-{index}" for index in range(1, 65)},
+        )
+
     def test_empty_narrative_reads_as_no_entries(self):
         from marrow.self.narrative import read_recent
         with support.isolated_store():
@@ -823,6 +864,44 @@ class TestJournal(unittest.TestCase):
             write({"tick": 10, "summary": "first wake"})
             with self.assertRaises(ValueError):
                 write({"tick": 10, "summary": "duplicate wake"})
+
+    def test_concurrent_duplicate_wakes_only_commit_once(self):
+        script = (
+            "from marrow.self.journal import write\n"
+            "try:\n"
+            "    write({'tick': 10, 'summary': 'concurrent wake'})\n"
+            "except ValueError:\n"
+            "    print('refused')\n"
+            "else:\n"
+            "    print('written')\n"
+        )
+        with support.isolated_store() as root:
+            processes = [
+                subprocess.Popen(
+                    [sys.executable, "-c", script],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for _ in range(8)
+            ]
+            results = [process.communicate(timeout=30) for process in processes]
+            failures = [
+                (process.returncode, stderr)
+                for process, (_, stderr) in zip(processes, results)
+                if process.returncode != 0
+            ]
+            outcomes = [stdout.strip() for stdout, _ in results]
+            records = [
+                json.loads(line)
+                for line in (root / "journal.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+
+        self.assertEqual(failures, [])
+        self.assertEqual(outcomes.count("written"), 1)
+        self.assertEqual(outcomes.count("refused"), 7)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["id"], "jrn-10")
 
     def test_a_refused_duplicate_leaves_the_first_entry_alone(self):
         from marrow.self.journal import write

@@ -56,6 +56,44 @@ class TestEpisodic(unittest.TestCase):
             ids = [episodic.append(support.make_episode(t=t)) for t in range(3)]
             self.assertEqual(len(set(ids)), 3)
 
+    def test_concurrent_process_appends_preserve_entries_and_unique_ids(self):
+        script = (
+            "import sys\n"
+            "from marrow.memory import episodic\n"
+            "worker = int(sys.argv[1])\n"
+            "for index in range(8):\n"
+            "    t = worker * 8 + index\n"
+            "    episodic.append({'t': t, 'kind': 'act', 'body': {'worker': worker}})\n"
+        )
+        with support.isolated_store() as root:
+            processes = [
+                subprocess.Popen(
+                    [sys.executable, "-c", script, str(worker)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for worker in range(8)
+            ]
+            results = [process.communicate(timeout=30) for process in processes]
+            failures = [
+                (process.returncode, stderr)
+                for process, (_, stderr) in zip(processes, results)
+                if process.returncode != 0
+            ]
+            records = [
+                json.loads(line)
+                for line in (root / "episodic.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+
+        self.assertEqual(failures, [])
+        self.assertEqual(len(records), 64)
+        self.assertEqual(len({record["id"] for record in records}), 64)
+        self.assertEqual(
+            {record["id"] for record in records},
+            {f"ep-{index}" for index in range(1, 65)},
+        )
+
     def test_entries_without_a_tick_are_rejected(self):
         from marrow.memory import episodic
         with support.isolated_store():

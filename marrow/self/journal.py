@@ -5,7 +5,7 @@ import math
 import os
 from pathlib import Path
 
-from marrow.storage import fsync_directory, mkdir_durable
+from marrow.storage import advisory_file_lock, fsync_directory, mkdir_durable
 
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
@@ -17,21 +17,24 @@ def write(entry):
     _check_entry(entry)
     tick = entry["tick"]
     path = _store_path()
-
-    # Ticks increase strictly, so comparing only the final record proves both
-    # uniqueness and order without rescanning the organism's full history.
-    previous = _last_record(path)
-    if previous is not None and tick <= previous["entry"]["tick"]:
-        raise ValueError(f"wake cycle {tick} must follow tick {previous['entry']['tick']}")
-
     mkdir_durable(path.parent)
-    entry_id = f"jrn-{tick}"
-    record = {"id": entry_id, "entry": _copy(entry)}
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    fsync_directory(path.parent)
+    lock_path = path.parent / "checkpoints" / ".journal-store.lock"
+    with advisory_file_lock(lock_path):
+        # Ticks increase strictly, so comparing only the final record proves
+        # uniqueness and order without rescanning the organism's full history.
+        previous = _last_record(path)
+        if previous is not None and tick <= previous["entry"]["tick"]:
+            raise ValueError(
+                f"wake cycle {tick} must follow tick {previous['entry']['tick']}"
+            )
+
+        entry_id = f"jrn-{tick}"
+        record = {"id": entry_id, "entry": _copy(entry)}
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        fsync_directory(path.parent)
     return entry_id
 
 

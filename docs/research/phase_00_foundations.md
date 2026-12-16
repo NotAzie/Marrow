@@ -1043,8 +1043,11 @@ across POSIX processes; a bounded eight-process test preserved all 64 facts
 with unique monotonic IDs. A deterministic regression also showed and fixed
 fact-ID reuse after pruning. The shared advisory lock also serializes human
 outbox ID allocation and appends; an eight-process test reproduces and now
-prevents duplicate delivery IDs. This coordinates local processes only and
-does not coordinate with external hosts.
+prevents duplicate delivery IDs. The same lock now protects sequential IDs in
+episodic and narrative logs and the journal's check-then-append tick invariant;
+concurrent tests preserve 64 entries and admit exactly one same-tick journal
+write. These locks coordinate local processes only and do not coordinate with
+external hosts.
 The actual `os._exit` test establishes recovery after process termination when
 the OS remains running; it does not establish survival across kernel crash or
 power loss.

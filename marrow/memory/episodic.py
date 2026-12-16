@@ -5,7 +5,7 @@ import math
 import os
 from pathlib import Path
 
-from marrow.storage import fsync_directory, mkdir_durable
+from marrow.storage import advisory_file_lock, fsync_directory, mkdir_durable
 
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
@@ -17,15 +17,17 @@ def append(entry):
     _check_entry(entry)
     path = _store_path()
     mkdir_durable(path.parent)
-    previous = _tail_records(1)
-    number = int(previous[-1]["id"].split("-")[1]) + 1 if previous else 1
-    record_id = f"ep-{number}"
-    record = {"id": record_id, "entry": _copy(entry)}
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    fsync_directory(path.parent)
+    lock_path = path.parent / "checkpoints" / ".episodic-store.lock"
+    with advisory_file_lock(lock_path):
+        previous = _tail_records(1)
+        number = int(previous[-1]["id"].split("-")[1]) + 1 if previous else 1
+        record_id = f"ep-{number}"
+        record = {"id": record_id, "entry": _copy(entry)}
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        fsync_directory(path.parent)
     return record_id
 
 
