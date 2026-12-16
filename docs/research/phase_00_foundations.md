@@ -1044,6 +1044,21 @@ same-directory staging, permission handling, cleanup/error propagation, and
 failure behavior are already covered in the storage tests, while a second
 writer abstraction would add no transaction across the sandbox and checkpoint
 roots.
+An exploratory overwrite benchmark compared the helper with the former
+in-place write plus file and parent-directory sync sequence. Across five
+independent batches, median per-write times were:
+
+| Payload | Writes per batch | Staged atomic replace | In-place synced baseline |
+|---:|---:|---:|---:|
+| 1 KiB | 25 | 0.253 ms | 0.049 ms |
+| 1 MiB | 12 | 0.662 ms | 0.504 ms |
+
+This ran on Linux `/tmp` backed by `tmpfs`; it is a syscall-path comparison,
+not evidence of disk or power-loss durability, and is not representative of
+production storage latency. The added staging/replace cost is measurable,
+especially for tiny writes; it is accepted for the stronger old-or-new file
+visibility, with no claim that this benchmark proves the change improves
+organism-level outcomes.
 Directory-sync errors propagate into the checkpoint rollback path. This improves the write ordering
 and avoids reporting success after a failed sync call. Other independent
 JSON stores now use the same staged-write primitive: budget, queued tasks,
