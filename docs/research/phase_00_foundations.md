@@ -82,7 +82,7 @@ it.
 | Control theory | State estimation; feedback; controllability; robust/adaptive control; safety constraints | Tick scheduler, watchdog, action/execution loop | Partial: one scalar first-order setpoint update assessed and tested; system-level feedback stability and safety constraints remain unsurveyed |
 | Cybernetics | Feedback-loop analysis; homeostasis; adaptation; requisite variety; controller/environment coupling | Drive regulation and persistent policy loops | Partial: compared the implemented curiosity setpoint loop with homeostatic reinforcement learning; requisite variety, robustness, and controller/environment coupling remain unresearched |
 | Complexity theory | Time/space complexity; sample complexity; scaling; tractability; emergence versus finite-system behavior | Runtime budgets, benchmark interpretation, architecture limits | Not surveyed |
-| Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Partial: protected write-ahead recovery, staged sandbox overwrites, strict directory-sync paths, and selected local-writer serialization are implemented and tested; inode metadata preservation, power-loss consistency across independent stores, distributed writers, and full multi-root atomicity remain open |
+| Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Partial: protected write-ahead recovery, staged sandbox overwrites, strict directory-sync paths, selected local-writer serialization, and in-process metric synchronization are implemented and tested; inode metadata preservation, power-loss consistency across independent stores, distributed writers, and full multi-root atomicity remain open |
 | Computation theory | Computability; program semantics; resource-bounded computation; concurrency/distribution; verification limits | Executors, typed tasks, bounded planning | Not surveyed |
 | Causal inference | Causal graphs; identification; confounding; intervention design; counterfactual assumptions; sensitivity analysis | Hypothesis reports and environment experiments | Not surveyed |
 | Decision theory | Utility/risk; Bayesian decision rules; preferences; partial observability; sequential value of information | Goal ranking, drives, abstention | Partial: verified-reward UCB, drive-state/action-constraint separation, and the decision-scoped value-of-information boundary assessed; task-conditioned utility, calibrated risk, and runtime VOI remain unimplemented |
@@ -1113,6 +1113,14 @@ rotated files without cross-process coordination. Eight concurrent logger
 processes now retain unique ordered sequences through rotation. The telemetry
 sink flushes but does not fsync each record, so it remains diagnostic output,
 not a durable journal.
+The `MetricsRegistry` was also documented as thread-safe but its compound
+counter read-modify-write was unsynchronized. A 32-thread probe lost updates:
+16,255 were observed from 160,000 increments. A shared in-process lock now
+covers counter/gauge/histogram updates and snapshots; concurrent stress
+verifies all 32,000 increments and takes concurrent snapshots while 32
+per-worker gauge/histogram entries are created. This does not aggregate metrics
+across processes, and the added serialization has not been benchmarked under
+production load.
 The actual `os._exit` test establishes recovery after process termination when
 the OS remains running; it does not establish survival across kernel crash or
 power loss.

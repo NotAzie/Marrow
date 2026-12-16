@@ -170,27 +170,31 @@ class MetricsRegistry:
         self._counters = {}
         self._gauges = {}
         self._histograms = {}
+        self._lock = threading.RLock()
 
     def inc(self, name, value=1):
         """Increment integer/float counter."""
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
             raise ValueError("counter increment must be >= 0")
-        self._counters[name] = self._counters.get(name, 0.0) + float(value)
-        return self._counters[name]
+        with self._lock:
+            self._counters[name] = self._counters.get(name, 0.0) + float(value)
+            return self._counters[name]
 
     def set_gauge(self, name, value):
         """Set gauge value."""
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise ValueError("gauge value must be a finite number")
-        self._gauges[name] = float(value)
-        return self._gauges[name]
+        with self._lock:
+            self._gauges[name] = float(value)
+            return self._gauges[name]
 
     def observe(self, name, value):
         """Record a finite numeric measurement into histogram `name`."""
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise ValueError("histogram sample must be a finite number")
-        buf = self._histograms.setdefault(name, deque(maxlen=self._max_samples))
-        buf.append(float(value))
+        with self._lock:
+            buf = self._histograms.setdefault(name, deque(maxlen=self._max_samples))
+            buf.append(float(value))
 
     @staticmethod
     def _quantiles(values):
@@ -215,11 +219,15 @@ class MetricsRegistry:
 
     def snapshot(self):
         """Export counters, gauges, and computed histogram quantiles."""
-        return {
-            "counters": dict(sorted(self._counters.items())),
-            "gauges": dict(sorted(self._gauges.items())),
-            "histograms": {k: self._quantiles(v) for k, v in sorted(self._histograms.items())},
-        }
+        with self._lock:
+            return {
+                "counters": dict(sorted(self._counters.items())),
+                "gauges": dict(sorted(self._gauges.items())),
+                "histograms": {
+                    k: self._quantiles(v)
+                    for k, v in sorted(self._histograms.items())
+                },
+            }
 
 
 class Tracer:

@@ -13,6 +13,8 @@
 
 **Store:** A configured rotating JSONL sink serializes sequence allocation, rotation, and append under a local advisory lock. The next sequence is recovered from the current and retained rotated files, so multiple local processes share one monotonically increasing sequence. A corrupt or incomplete retained tail fails closed rather than continuing with ambiguous ordering. File writes are flushed but are not fsynced per record; this sink is diagnostic telemetry, not a durable event journal.
 
+**Concurrency:** `MetricsRegistry` serializes counter increments, gauge writes, histogram observations, and snapshots within one process. It does not coordinate metric state across processes; aggregate metrics require an external collector or explicit merge.
+
 **Failure modes:** Invalid severity levels or non-finite metric samples raise `ValueError`; incomplete/corrupt log tails and filesystem failures propagate.
 
 **Invariant:** Sensitive keys (`password`, `token`, `secret`, `api_key`, `authorization`) are redacted before storage; span IDs use deterministic hashing without nondeterministic RNG APIs; retained persisted records have ordered unique sequence numbers among local writers.

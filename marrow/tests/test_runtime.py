@@ -81,6 +81,42 @@ class TestVersioningAndState(unittest.TestCase):
 
 
 class TestEventBusAndTelemetry(unittest.TestCase):
+    def test_metrics_registry_preserves_concurrent_updates_and_snapshots(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        workers = 32
+        iterations = 1_000
+        registry = MetricsRegistry(max_hist_samples=16)
+        start = threading.Barrier(workers + 1)
+        original_switch_interval = sys.getswitchinterval()
+
+        def update_metrics(worker):
+            start.wait(timeout=5)
+            for value in range(iterations):
+                registry.inc("updates")
+                if value == 0:
+                    registry.set_gauge(f"worker.{worker}", value)
+                    registry.observe(f"latency.{worker}", value)
+                if value % 100 == 0:
+                    registry.snapshot()
+
+        try:
+            sys.setswitchinterval(1e-6)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(update_metrics, worker) for worker in range(workers)]
+                start.wait(timeout=5)
+                for future in futures:
+                    future.result()
+        finally:
+            sys.setswitchinterval(original_switch_interval)
+
+        snapshot = registry.snapshot()
+        self.assertEqual(snapshot["counters"]["updates"], workers * iterations)
+        self.assertEqual(len(snapshot["gauges"]), workers)
+        self.assertEqual(len(snapshot["histograms"]), workers)
+        self.assertTrue(all(item["count"] == 1 for item in snapshot["histograms"].values()))
+
     def test_subscriber_payload_mutation_cannot_change_published_event(self):
         with tempfile.TemporaryDirectory() as td:
             log_path = Path(td) / "events.jsonl"
