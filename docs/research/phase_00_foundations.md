@@ -75,7 +75,7 @@ it.
 | Mathematics | Numeric stability; linear algebra; discrete structures; calculus/gradients; graph and order structures; constrained representations | Confidence updates, dependency DAGs, world-model scoring | Partial: selected numeric validity and overflow boundaries are tested; linear algebra, calculus, and broader mathematical modeling remain unsurveyed |
 | Logic | Propositional/first-order representations; entailment; inconsistency; temporal/action logic; proof or model-checking boundaries | Goal predicates, typed contracts, invariants | Partial: typed task predicates are executable checks and belief contradiction is lexical; formal entailment and consistency reasoning are absent. A general solver is not justified by the current task interface. |
 | Probability | Predictive distributions; conditional dependence; priors/posteriors; calibration; unknown/OOD representation | Beliefs and empirical transition forecasts | Partial: calibration estimators and seeded RNG input contracts have bounded assessments; broader distributional and uncertainty work remains unresearched |
-| Statistics | Sampling/design; estimation; uncertainty intervals; multiple testing; robustness; sequential analysis; effect sizes | Belief resolution, held-out episodes, research evaluation | Partial: small-sample feature-selection optimism for observational information gain has an exact null counterexample; broader statistical theory and task-linked evaluation remain unsurveyed |
+| Statistics | Sampling/design; estimation; uncertainty intervals; multiple testing; robustness; sequential analysis; effect sizes | Belief resolution, held-out episodes, research evaluation | Partial: exact feature-selection counterexample and bounded max-statistic evaluation; synthetic stress shows row-permutation false-rejection inflation under one dependent null, while broader statistical theory and task-linked evaluation remain unsurveyed |
 | Optimization | Objective/constraint separation; convex and non-convex methods; combinatorial search; online optimization; stopping and resource costs | Goal/action selection and resource budgets | Not surveyed |
 | Dynamical systems | State-space models; stability; observability/identifiability; stochastic dynamics; delay and drift | Drives, lifecycle, world model, environment interaction | Partial: exact scalar curiosity-homeostasis dynamics implemented and partition-invariance tested; broad stability, stochastic, and identification work remains unsurveyed |
 | Information theory | Entropy; mutual information; coding/compression; information bottlenecks; rate/distortion tradeoffs | Research exploration, memory consolidation, experiment choice | Partial: discrete outcome entropy and empirical information gain surveyed; coding, compression, and rate-distortion remain unresearched |
@@ -677,9 +677,11 @@ in-sample descriptive ranking. Any further calibration study requires a new
 predeclared protocol; this result remains synthetic and does not address
 dependence, real histories, distribution shift, or causality.
 
-**Adversarial dependence stress protocol:** SciPy documents the `pairings`
-permutation as appropriate for association tests, but row-wise reassignment
-requires the paired observations to be exchangeable under the null. Winkler
+**Adversarial dependence stress protocol:** SciPy's
+[`permutation_test`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.permutation_test.html)
+documents the `pairings` permutation as appropriate for association tests,
+but row-wise reassignment requires the paired observations to be exchangeable
+under the null. Winkler
 et al. ([2014](https://doi.org/10.1016/j.neuroimage.2014.01.060)) explain
 that serial autocorrelation violates this assumption and discuss specialized
 permutation schemes for restricted designs; those methods are not a generic
@@ -702,6 +704,27 @@ documented exchangeability failure, but the pilot is not used as a validity
 claim. Reproduce this pilot and the disjoint confirmation with
 [`permutation_dependence_study.py`](../../marrow/research/permutation_dependence_study.py);
 the study deliberately changes no production inference or hypothesis ranking.
+
+**Frozen confirmation (1,000 disjoint seeds per condition):** with 999
+permutations per dataset, the IID control rejected 36/1,000 times (0.036; 95%
+Wilson CI [0.02612, 0.04944]); the independent Markov null rejected 428/1,000
+times (0.428; [0.39767, 0.45888]). The Markov lower bound is far above alpha,
+while the IID interval's upper bound is 0.00056 below alpha. Therefore the
+predeclared conjunction did **not** pass: the dependent criterion passed, but
+the IID interval did not contain 0.05. Do not waive that control after seeing
+the result. The large dependent-null rejection rate is adverse evidence for
+row-wise exchangeability in this particular synthetic regime, not an
+estimate of error in MARROW histories and not a validated correction.
+
+**Engineering decision:** no change to `hypothesize` or production statistics.
+That API emits descriptive in-sample rankings, not inferential p-values; the
+offline row-wise permutation test is not wired into runtime behavior. Keep the
+episode-dependence limitation explicit. A future corrective method would need
+a domain-specific dependence structure, independently generated confirmatory
+data, and comparison with appropriate restricted/block resampling or
+model-based baselines. Do not treat generic block permutation as valid without
+its own exchangeability/stationarity assumptions; no universal correction is
+established by this study.
 
 SciPy and NumPy are isolated in `requirements-statistics.txt` for this
 offline study only; neither becomes a MARROW runtime dependency. Even a
