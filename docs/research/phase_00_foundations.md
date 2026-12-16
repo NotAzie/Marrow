@@ -1059,6 +1059,10 @@ frame before assigning the next sequence. Eight concurrent processes produced
 64 valid, consecutive, non-duplicated records. A torn final frame is now
 explicitly rejected rather than silently extended into a malformed record;
 repair/recovery of that tail remains an operator/recovery concern.
+On this host, three-repeat median durable event publish cost was 0.667 ms for
+1 event, 0.449 ms/event over 100 events, and 0.222 ms/event over 1,000 events.
+These are local filesystem/lock/fsync measurements only; cached runs and the
+small sample do not establish production latency or power-loss durability.
 Structured telemetry had the same per-instance sequence race and additionally
 rotated files without cross-process coordination. Eight concurrent logger
 processes now retain unique ordered sequences through rotation. The telemetry
