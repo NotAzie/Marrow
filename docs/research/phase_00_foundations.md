@@ -780,6 +780,57 @@ Separate pilot and confirmatory seeds; freeze practical thresholds from pilot
 variance before confirmation. Current tests validate arithmetic and data
 alignment only, not policy superiority or transfer to open-ended tasks.
 
+**Bounded offline comparison protocol:** compare the exact
+`_verified_success_ucb` index (without MARROW's least-exposed eligibility,
+affect weighting, or action guards), MABWiser 2.7.4 UCB1 (`alpha=1`) and
+Thompson sampling (library default), and uniform random selection. Use six
+binary-reward arms over 300 decisions. Cases are stationary means from 0.15
+through 0.65 with full feedback, the same stationary means with arm-specific
+feedback probabilities `[0.35, 0.95, 0.55, 0.85, 0.45, 0.75]`, and the same
+coverage with the arm means reversed at decision 150. Feedback is missing at
+random conditional on arm and generated independently of reward; only
+observed rewards update any policy. Share each seed's pre-generated reward and
+feedback streams across policies. Use 100 pilot seeds from 0 and 300
+confirmatory seeds from 1,000,000; do not tune hyperparameters on either.
+Primary outcome is per-decision expected regret against the known best arm;
+report realized reward, measured feedback coverage, per-arm exposure, and
+paired regret differences with 95% normal intervals. This is an algorithm
+comparison only: because it omits production eligibility, affect, and guards,
+and does not test context, informative missingness, corrupted labels, or
+environment transfer, it cannot authorize a production policy change.
+
+**Comparator initialization audit:** the first exploratory implementation
+check was discarded after inspecting MABWiser 2.7.4's UCB source: unobserved
+arms retain zero expectation, and the exploration bonus is created only after
+that arm has a measured reward. Letting UCB1 start after a single arm reward
+made its behavior an initialization artifact rather than a fair comparison.
+The frozen protocol therefore gives every policy the same least-exposed
+round-robin warm start until every arm has one measured reward or the horizon
+ends; these warm-start actions count toward regret. This amendment was made
+before the confirmatory seed block and uses no pilot-derived hyperparameter.
+
+**Amended pilot (100 seeds; descriptive only):** paired expected-regret
+differences below are MABWiser minus MARROW, so negative values favor that
+comparator. Stationary/full-feedback regret was 0.14641 for MARROW UCB
+(95% normal CI [0.14312, 0.14970]), 0.14352 for MABWiser UCB1 (paired
+difference -0.00289, [-0.00621, 0.00042]), and 0.07314 for MABWiser
+Thompson sampling (-0.07327, [-0.07876, -0.06778]). Under
+stationary arm-dependent feedback, regret was 0.18222 for MARROW UCB,
+0.17586 for MABWiser UCB1 (difference -0.00636, [-0.01066, -0.00207]),
+and 0.10039 for Thompson sampling (-0.08183, [-0.08956, -0.07410]). After
+the mean reversal, regret was 0.18180 for MARROW UCB, 0.17581 for MABWiser
+UCB1 (-0.00599, [-0.01086, -0.00112]), and 0.20573 for Thompson sampling
+(+0.02392, [0.01642, 0.03143]). These estimates show that the candidate
+ranking depends on stationarity; they select no policy and will not tune the
+confirmatory run.
+
+MABWiser's official project documentation lists UCB1 and Thompson sampling
+alongside contextual policies and its simulator; PyPI reports Apache-2.0
+licensing and version 2.7.4. The pinned comparator is isolated in
+[`requirements-bandits.txt`](../../requirements-bandits.txt); it and its
+transitive scientific stack are research-only, not MARROW runtime
+dependencies.
+
 ### Decision theory: distinguish preferences from safety constraints
 
 **Established result:** constrained decision methods represent task reward and

@@ -10,6 +10,7 @@ HAS_STATISTICS = (
     importlib.util.find_spec("numpy") is not None
     and importlib.util.find_spec("scipy") is not None
 )
+HAS_BANDITS = importlib.util.find_spec("mabwiser") is not None
 
 
 @unittest.skipUnless(HAS_STATISTICS, "install requirements-statistics.txt for this study")
@@ -155,6 +156,52 @@ class TestPermutationDependenceStudy(unittest.TestCase):
 
     def test_unknown_phase_is_rejected(self):
         from marrow.research.permutation_dependence_study import run_study
+
+        with self.assertRaisesRegex(ValueError, "phase"):
+            run_study("unregistered")
+
+
+@unittest.skipUnless(HAS_BANDITS, "install requirements-bandits.txt for this study")
+class TestVerifiedUcbBanditStudy(unittest.TestCase):
+    def test_environment_is_reproducible_and_reverses_the_best_arm(self):
+        import numpy as np
+        from marrow.research.verified_ucb_bandit_study import (
+            _environment,
+        )
+
+        first = _environment(91, "reversal_arm_dependent_feedback")
+        second = _environment(91, "reversal_arm_dependent_feedback")
+        for actual, repeated in zip(first, second):
+            np.testing.assert_array_equal(actual, repeated)
+        self.assertNotEqual(
+            int(np.argmax(first[0][0])),
+            int(np.argmax(first[0][-1])),
+        )
+
+    def test_policies_are_reproducible_and_accept_unobserved_feedback(self):
+        import numpy as np
+        from marrow.research.verified_ucb_bandit_study import (
+            ARM_COUNT,
+            HORIZON,
+            POLICIES,
+            _environment,
+            _run_policy,
+        )
+
+        means, rewards, observed = _environment(92, "stationary_full_feedback")
+        missing = np.zeros((HORIZON, ARM_COUNT), dtype=bool)
+        for policy in POLICIES:
+            with self.subTest(policy=policy):
+                first = _run_policy(policy, means, rewards, observed, 123)
+                repeated = _run_policy(policy, means, rewards, observed, 123)
+                self.assertEqual(first, repeated)
+                self.assertTrue(all(fraction > 0 for fraction in first["pull_fractions"]))
+                unmeasured = _run_policy(policy, means, rewards, missing, 123)
+                self.assertEqual(unmeasured["feedback_coverage"], 0.0)
+                self.assertTrue(np.isfinite(unmeasured["expected_regret"]))
+
+    def test_unknown_study_phase_is_rejected(self):
+        from marrow.research.verified_ucb_bandit_study import run_study
 
         with self.assertRaisesRegex(ValueError, "phase"):
             run_study("unregistered")

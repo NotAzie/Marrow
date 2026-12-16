@@ -1,0 +1,2 @@
+-r requirements-statistics.txt
+mabwiser==2.7.4
