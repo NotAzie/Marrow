@@ -6,6 +6,7 @@ import os
 import threading
 import time
 import zlib
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,7 +75,8 @@ class EventBus:
         self._sub_seq = 0
         self._subscribers = []  # (priority, sub_id, pattern, handler)
         self._history = []
-        self._dead_letters = []
+        self._dead_letters = deque(maxlen=self.max_queue)
+        self._dead_letter_dropped = 0
         self._publish_lock = threading.RLock()
         self._dispatch_lock = threading.RLock()
         if self.log_path is not None and self.log_path.is_file():
@@ -138,6 +140,8 @@ class EventBus:
                         handler(ev)
                     except Exception as exc:
                         with self._publish_lock:
+                            if len(self._dead_letters) == self.max_queue:
+                                self._dead_letter_dropped += 1
                             self._dead_letters.append({
                                 "seq": ev.seq,
                                 "topic": ev.topic,
@@ -269,3 +273,8 @@ class EventBus:
         """Return subscriber dispatch failures captured without crashing the bus."""
         with self._publish_lock:
             return [dict(item) for item in self._dead_letters]
+
+    def dead_letter_dropped_count(self):
+        """Return the number of older dead-letter entries evicted from bounded memory."""
+        with self._publish_lock:
+            return self._dead_letter_dropped

@@ -171,6 +171,20 @@ class TestEventBusAndTelemetry(unittest.TestCase):
         self.assertEqual(published.seq, 1)
         self.assertEqual(dispatched, [1, 2])
 
+    def test_dead_letter_retention_is_bounded_and_reports_dropped_count(self):
+        bus = EventBus(max_queue=3)
+
+        def failing_handler(_event):
+            raise RuntimeError("handler failed")
+
+        bus.subscribe("failure.event", failing_handler)
+        for index in range(10):
+            bus.publish("failure.event", {"index": index})
+
+        records = bus.dead_letters()
+        self.assertEqual([record["seq"] for record in records], [8, 9, 10])
+        self.assertEqual(bus.dead_letter_dropped_count(), 7)
+
     def test_logger_record_copies_cannot_mutate_ring_buffer(self):
         logger = StructuredLogger()
         fields = {"nested": {"value": "original"}}

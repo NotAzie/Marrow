@@ -1113,6 +1113,12 @@ each `payload` access returns a fresh JSON-native copy. This preserves the
 existing dict/list interface without exposing mutable canonical state. A
 regression checks nested mutation across handlers, the returned event, history,
 and CRC-verified persistence.
+Repeated subscriber failures also accumulated without a memory bound despite
+the bus's bounded event history. Dead-letter retention now shares the
+`max_queue` cap; evicted entries increment a separately readable, in-memory
+dropped count. A ten-failure, three-entry regression verifies recent failure
+retention and exact loss accounting. This does not persist dead-letter details
+or the dropped counter across process restarts.
 On this host, three-repeat median durable event publish cost was 0.667 ms for
 1 event, 0.449 ms/event over 100 events, and 0.222 ms/event over 1,000 events.
 These are local filesystem/lock/fsync measurements only; cached runs and the
