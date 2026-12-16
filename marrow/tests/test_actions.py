@@ -1,5 +1,6 @@
 """Tests for the durable canonical action lifecycle."""
 
+import ast
 import hashlib
 import sqlite3
 import subprocess
@@ -54,6 +55,58 @@ class _TestReconciliationAuthorizer:
 
 
 class TestActionExecutor(unittest.TestCase):
+    def test_production_environment_reset_and_step_calls_use_the_canonical_adapter(self):
+        repository_root = Path(__file__).resolve().parents[2]
+        production_paths = (
+            "marrow/core/tick.py",
+            "marrow/hands/exec.py",
+            "marrow/embodiment/tools.py",
+            "marrow/epistemic/organism.py",
+            "marrow/unified_organism.py",
+            "marrow/runtime/kernel.py",
+        )
+        bypasses = []
+        for relative_path in production_paths:
+            path = repository_root / relative_path
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                    continue
+                if node.func.attr not in {"reset", "step"}:
+                    continue
+                receiver = node.func.value
+                if (
+                    isinstance(receiver, ast.Name)
+                    and receiver.id in {"env", "environment"}
+                ) or (
+                    isinstance(receiver, ast.Attribute)
+                    and receiver.attr in {"env", "environment", "_env", "_environment"}
+                ):
+                    bypasses.append(f"{relative_path}:{node.lineno}:{node.func.attr}")
+
+        self.assertEqual(bypasses, [])
+
+        adapter_path = repository_root / "marrow/runtime/actions.py"
+        adapter_tree = ast.parse(
+            adapter_path.read_text(encoding="utf-8"),
+            filename=str(adapter_path),
+        )
+        adapter_class = next(
+            node
+            for node in adapter_tree.body
+            if isinstance(node, ast.ClassDef) and node.name == "EnvironmentActionAdapter"
+        )
+        adapter_calls = [
+            node.func.attr
+            for node in ast.walk(adapter_class)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"reset", "step"}
+            and isinstance(node.func.value, ast.Attribute)
+            and node.func.value.attr == "environment"
+        ]
+        self.assertCountEqual(adapter_calls, ["reset", "step"])
+
     def test_existing_version_one_database_migrates_to_action_schema(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "legacy.db"

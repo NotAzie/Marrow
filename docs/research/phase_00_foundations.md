@@ -1731,6 +1731,9 @@ an interrupted scope requires explicit reconciler identity and evidence.
 `ActionExecutor.lifecycle_status()`, `RuntimeKernel.status()`, and organism
 diagnostics expose unresolved action and open-scope identifiers without exposing
 request payloads.
+An AST regression audit finds no direct environment `reset`/`step` calls in
+the production tick, hands, tool-bus, organism, and kernel orchestration
+modules; the adapter owns the two expected calls.
 Adapter declarations of idempotency or compensation require persisted JSON
 evidence. Reconciliation can be adapter-driven or explicitly recorded with
 reconciler identity and evidence; manual reconciliation and scope abandonment
@@ -1792,10 +1795,15 @@ episode resumption are still missing. A durable episode scope exposes an
 interrupted run and blocks unrelated dispatch, but is stored separately from
 the episode's learned state. A crash between those commits may leave an open
 scope that requires evidence-bearing abandonment, and it does not restore an
-external environment to a prior step. Some
-non-organism evaluation/research code calls environment APIs directly; these
-experimental paths are not yet unified with the production action journal. The
-workflow snapshot coordinator, adapter registration lifecycle,
+external environment to a prior step. Non-organism harnesses still call
+environment APIs directly, including `marrow/embodiment/bench.py`,
+`marrow/research/phase0_frontier_experiments.py`,
+`marrow/research/epcp_validation_study.py`,
+`marrow/research/unified_cognition_experiment.py`, and
+`marrow/research/runtime_convergence_study.py`; these are explicitly outside
+the production-path AST guard and remain to be migrated or documented as
+non-consequential simulation-only use. The workflow snapshot coordinator,
+adapter registration lifecycle,
 action-journal retention, single-owner recovery assumption, physical failure
 testing, broader stress benchmarks, and migration of all direct calls remain
 open. No exactly-once or whole-repository single-pipeline claim is justified
