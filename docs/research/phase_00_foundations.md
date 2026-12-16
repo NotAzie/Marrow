@@ -1428,3 +1428,33 @@ fail-closed branch deterministically. Memory screening remains heuristic and
 does not establish general action safety; false negatives, false positives,
 negation handling, and safe recovery after abstention remain open evaluation
 targets.
+
+### Runtime convergence: competing entrypoints and evidence gate
+
+**Observed architecture:** `--epcp` and `--unified` construct
+`CognitiveOrganism` with different planners (`EPCPPlanner` and
+`UnifiedActiveInferencePlanner`) over its SQLite-backed cognitive state.
+`--unified-cortex` constructs a separate `UnifiedOrganism` that advances
+`RuntimeKernel`-managed `State` and cortical state. The latter does not
+delegate planning or persistence to `CognitiveOrganism`; these are distinct
+closed-loop runtimes, not selectable policies inside one runtime.
+
+**Integration change:** the three CLI modes are now mutually exclusive, so a
+command cannot silently select one runtime by dispatch order when several
+modes are requested. The parser conflict matrix is covered by the unified
+organism end-to-end suite. This narrows an ambiguity but does not consolidate
+the runtimes.
+
+**Decision gate:** before removing or promoting a runtime, compare matched
+seeds on shared environments and measure external score, solved/destroyed
+outcomes, abstention, resource use, and cold-restart continuity. A convergence
+design must additionally demonstrate one authoritative episode/action
+interface and one durable state/recovery boundary without losing the measured
+causal, epistemic, perceptual, or safety behavior that justifies each
+subsystem.
+
+**Status:** open engineering and evaluation work. The currently available
+end-to-end tests establish each runtime's local behavior, not comparative
+superiority or cross-runtime capability equivalence. Retaining both as
+independent production runtimes is therefore not yet justified, and deleting
+either before a matched evaluation would be equally unsupported.

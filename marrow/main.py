@@ -187,12 +187,22 @@ def _parser():
                         help="keep waking until interrupted (combine with --ticks to cap cycles)")
     parser.add_argument("--interval", type=float, default=1.0,
                         help="seconds between continuous transitions (default 1)")
-    parser.add_argument("--epcp", action="store_true",
-                        help="run CognitiveOrganism in a consequential arena instead of legacy filesystem ticks")
-    parser.add_argument("--unified", action="store_true",
-                        help="run domain-general UnifiedWorldModel + BOCPD CognitiveOrganism in a consequential arena")
-    parser.add_argument("--unified-cortex", action="store_true",
-                        help="run closed-loop Phase 3-6 UnifiedOrganism across a consequential arena")
+    organism_modes = parser.add_mutually_exclusive_group()
+    organism_modes.add_argument(
+        "--epcp",
+        action="store_true",
+        help="run CognitiveOrganism with the EPCP planner in a consequential arena",
+    )
+    organism_modes.add_argument(
+        "--unified",
+        action="store_true",
+        help="run CognitiveOrganism with the UnifiedActiveInferencePlanner in a consequential arena",
+    )
+    organism_modes.add_argument(
+        "--unified-cortex",
+        action="store_true",
+        help="run the Phase 3-6 UnifiedOrganism across a consequential arena",
+    )
     parser.add_argument("--env", choices=("causal_lab", "catalyst_lab", "code_arena", "social_arena", "scienceworld", "embodiment_world"),
                         default="causal_lab", help="consequential arena for --epcp/--unified/--unified-cortex (default: causal_lab)")
     parser.add_argument("--episodes", type=int, default=5,

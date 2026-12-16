@@ -2,7 +2,7 @@ import io
 import json
 import os
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -373,6 +373,22 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
             self.assertGreater(payload["ticks"], 0)
             self.assertIn("memory", payload)
             self.assertIn("learning", payload)
+
+    def test_main_rejects_multiple_organism_modes(self):
+        from marrow.main import main
+
+        mode_combinations = (
+            ["--epcp", "--unified"],
+            ["--epcp", "--unified-cortex"],
+            ["--unified", "--unified-cortex"],
+        )
+        for modes in mode_combinations:
+            with self.subTest(modes=modes):
+                stderr = io.StringIO()
+                with redirect_stderr(stderr), self.assertRaises(SystemExit) as exc:
+                    main(modes)
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn("not allowed with argument", stderr.getvalue())
 
 
 if __name__ == "__main__":
