@@ -12,7 +12,7 @@
 
 **Store:** When `log_path` is set, sequence allocation, append, and log reads are serialized by a local advisory lock at `<log_path>.lock`; each publisher derives its next sequence from the last CRC-verified durable frame while holding that lock. An incomplete or corrupt final frame makes `publish` fail closed with `RuntimeError` rather than appending to a torn record or reusing an uncertain sequence. This protects local threads/processes, not writers on remote hosts or filesystems with unsupported lock semantics.
 
-**Concurrency:** Subscription registration/removal and in-memory history/dead-letter access are synchronized with event publication. Each publish snapshots the registered subscribers before releasing the lock; registrations or removals after that snapshot affect subsequent events, and callbacks execute outside the lock.
+**Concurrency:** Subscription registration/removal and in-memory history/dead-letter access are synchronized with event publication. Each publish snapshots the registered subscribers before releasing the registry lock; registrations or removals after that snapshot affect subsequent events. Concurrent calls to `publish` on one bus instance serialize callback dispatch in event-sequence order. Callbacks run outside the registry lock, but a slow callback delays other publisher calls on that instance. A callback may publish recursively on the same thread.
 
 **Immutability:** Event envelope fields cannot be reassigned. `payload` returns a fresh JSON-native copy on each access, so handlers may manipulate their local copy without changing what other handlers, history, or durable replay observe.
 

@@ -81,6 +81,96 @@ class TestVersioningAndState(unittest.TestCase):
 
 
 class TestEventBusAndTelemetry(unittest.TestCase):
+    def test_concurrent_publish_callbacks_follow_sequence_order(self):
+        import threading
+
+        bus = EventBus()
+        first_callback_entered = threading.Event()
+        release_first_callback = threading.Event()
+        second_publisher_started = threading.Event()
+        second_publisher_finished = threading.Event()
+        dispatched = []
+        second_events = []
+
+        def handler(event):
+            if event.seq == 1:
+                first_callback_entered.set()
+                if not release_first_callback.wait(5):
+                    raise TimeoutError("test did not release first callback")
+            dispatched.append(event.seq)
+
+        bus.subscribe("ordered.event", handler)
+        first_publisher = threading.Thread(
+            target=lambda: bus.publish("ordered.event")
+        )
+        first_publisher.start()
+
+        def publish_second():
+            second_publisher_started.set()
+            second_events.append(bus.publish("ordered.event"))
+            second_publisher_finished.set()
+
+        second_publisher = threading.Thread(target=publish_second)
+        try:
+            self.assertTrue(
+                first_callback_entered.wait(5),
+                "first event callback did not start",
+            )
+            second_publisher.start()
+            self.assertTrue(
+                second_publisher_started.wait(5),
+                "second publisher did not start",
+            )
+            self.assertFalse(second_publisher_finished.wait(0.05))
+            self.assertEqual(dispatched, [])
+        finally:
+            release_first_callback.set()
+            first_publisher.join(5)
+            if second_publisher.ident is not None:
+                second_publisher.join(5)
+
+        self.assertFalse(first_publisher.is_alive())
+        self.assertFalse(second_publisher.is_alive())
+        self.assertEqual(second_events[0].seq, 2)
+        self.assertEqual(dispatched, [1, 2])
+
+    def test_concurrent_publish_stress_keeps_callback_sequence_order(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        workers = 12
+        per_worker = 40
+        bus = EventBus()
+        start = threading.Barrier(workers)
+        dispatched = []
+        bus.subscribe("stress.event", lambda event: dispatched.append(event.seq))
+
+        def publish_batch(worker):
+            start.wait(timeout=5)
+            for index in range(per_worker):
+                bus.publish("stress.event", {"worker": worker, "index": index})
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(publish_batch, range(workers)))
+
+        self.assertEqual(len(dispatched), workers * per_worker)
+        self.assertEqual(dispatched, list(range(1, workers * per_worker + 1)))
+
+    def test_callback_can_publish_recursively(self):
+        bus = EventBus()
+        dispatched = []
+
+        def handler(event):
+            dispatched.append(event.seq)
+            if event.seq == 1:
+                bus.publish("nested.event")
+
+        bus.subscribe("*.event", handler)
+        published = bus.publish("outer.event")
+
+        self.assertEqual(published.seq, 1)
+        self.assertEqual(dispatched, [1, 2])
+
     def test_logger_record_copies_cannot_mutate_ring_buffer(self):
         logger = StructuredLogger()
         fields = {"nested": {"value": "original"}}

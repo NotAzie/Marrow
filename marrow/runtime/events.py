@@ -76,6 +76,7 @@ class EventBus:
         self._history = []
         self._dead_letters = []
         self._publish_lock = threading.RLock()
+        self._dispatch_lock = threading.RLock()
         if self.log_path is not None and self.log_path.is_file():
             records, _ = self.read_log()
             if records:
@@ -103,45 +104,46 @@ class EventBus:
 
     def publish(self, topic, payload=None, trace_id="trace-0", span_id="span-0", cause_seq=None, wall_time=None):
         """Persist event with CRC-32 frame and dispatch deterministically to matching subscribers."""
-        with self._publish_lock:
-            if self.log_path is None:
-                next_sequence = self._seq + 1
-                ev = self._make_event(
-                    next_sequence, topic, payload, trace_id, span_id, cause_seq, wall_time
-                )
-                self._seq = next_sequence
-            else:
-                lock_path = self.log_path.with_name(self.log_path.name + ".lock")
-                with advisory_file_lock(lock_path):
-                    next_sequence = max(self._seq, self._latest_log_sequence()) + 1
+        with self._dispatch_lock:
+            with self._publish_lock:
+                if self.log_path is None:
+                    next_sequence = self._seq + 1
                     ev = self._make_event(
-                        next_sequence,
-                        topic,
-                        payload,
-                        trace_id,
-                        span_id,
-                        cause_seq,
-                        wall_time,
+                        next_sequence, topic, payload, trace_id, span_id, cause_seq, wall_time
                     )
-                    self._append_framed(ev)
                     self._seq = next_sequence
-            self._history.append(ev)
-            if len(self._history) > self.max_queue:
-                del self._history[0]
-            subscribers = tuple(self._subscribers)
+                else:
+                    lock_path = self.log_path.with_name(self.log_path.name + ".lock")
+                    with advisory_file_lock(lock_path):
+                        next_sequence = max(self._seq, self._latest_log_sequence()) + 1
+                        ev = self._make_event(
+                            next_sequence,
+                            topic,
+                            payload,
+                            trace_id,
+                            span_id,
+                            cause_seq,
+                            wall_time,
+                        )
+                        self._append_framed(ev)
+                        self._seq = next_sequence
+                self._history.append(ev)
+                if len(self._history) > self.max_queue:
+                    del self._history[0]
+                subscribers = tuple(self._subscribers)
 
-        for _, sub_id, pattern, handler in subscribers:
-            if fnmatch.fnmatchcase(ev.topic, pattern):
-                try:
-                    handler(ev)
-                except Exception as exc:
-                    with self._publish_lock:
-                        self._dead_letters.append({
-                            "seq": ev.seq,
-                            "topic": ev.topic,
-                            "sub_id": sub_id,
-                            "error": f"{type(exc).__name__}: {exc}",
-                        })
+            for _, sub_id, pattern, handler in subscribers:
+                if fnmatch.fnmatchcase(ev.topic, pattern):
+                    try:
+                        handler(ev)
+                    except Exception as exc:
+                        with self._publish_lock:
+                            self._dead_letters.append({
+                                "seq": ev.seq,
+                                "topic": ev.topic,
+                                "sub_id": sub_id,
+                                "error": f"{type(exc).__name__}: {exc}",
+                            })
         return ev
 
     def _make_event(self, seq, topic, payload, trace_id, span_id, cause_seq, wall_time):

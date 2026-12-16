@@ -1096,6 +1096,15 @@ reads/writes now share the EventBus in-process reentrant lock. A barrier-based
 removals, verifies every ID is unique and every handler receives one event,
 and confirms none receives a later event after removal. Handlers still run
 outside the lock, so a slow callback cannot hold the registry lock.
+An ordered-bus probe then blocked the first event's handler while a second
+thread published the next event; callbacks arrived `[2, 1]` despite durable
+sequence order. A separate reentrant dispatch lock now orders complete
+per-instance callback dispatch while leaving the subscriber registry lock free
+during callbacks. A deterministic blocked-handler regression and a 480-event,
+12-publisher stress test verify ordered delivery. This deliberately applies
+backpressure: a slow handler delays publisher calls on that bus. Local callback
+ordering does not coordinate across EventBus instances or processes, even when
+they share a durable log.
 A separate mutating-handler probe showed that `RuntimeEvent`'s nominally
 immutable payload was shared mutable state: one handler changed what later
 handlers and in-memory history observed, while the durable log retained the
