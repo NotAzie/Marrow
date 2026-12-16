@@ -81,6 +81,21 @@ class TestVersioningAndState(unittest.TestCase):
 
 
 class TestEventBusAndTelemetry(unittest.TestCase):
+    def test_logger_record_copies_cannot_mutate_ring_buffer(self):
+        logger = StructuredLogger()
+        fields = {"nested": {"value": "original"}}
+
+        returned = logger.log("INFO", "copy-test", "record", fields=fields)
+        returned["fields"]["nested"]["value"] = "changed by caller"
+        fields["nested"]["value"] = "changed by input owner"
+        first_read = logger.tail()[0]
+        first_read["fields"]["nested"]["value"] = "changed by tail caller"
+
+        self.assertEqual(
+            logger.tail()[0]["fields"]["nested"]["value"],
+            "original",
+        )
+
     def test_metrics_registry_preserves_concurrent_updates_and_snapshots(self):
         import threading
         from concurrent.futures import ThreadPoolExecutor

@@ -15,6 +15,8 @@
 
 **Concurrency:** `MetricsRegistry` serializes counter increments, gauge writes, histogram observations, and snapshots within one process. It does not coordinate metric state across processes; aggregate metrics require an external collector or explicit merge. `Tracer` uses context-local nesting so concurrent threads/tasks do not become false parent/child spans, while span ID allocation and retained-span access are synchronized.
 
+**Buffer isolation:** `StructuredLogger.log` and `tail` return detached copies; caller mutation cannot rewrite the logger's retained ring records.
+
 **Failure modes:** Invalid severity levels or non-finite metric samples raise `ValueError`; incomplete/corrupt log tails and filesystem failures propagate.
 
 **Invariant:** Sensitive keys (`password`, `token`, `secret`, `api_key`, `authorization`) are redacted before storage; span IDs use deterministic hashing without nondeterministic RNG APIs; retained persisted records have ordered unique sequence numbers among local writers.

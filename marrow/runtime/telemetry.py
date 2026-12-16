@@ -2,6 +2,7 @@
 
 import contextlib
 import contextvars
+import copy
 import hashlib
 import json
 import math
@@ -84,7 +85,7 @@ class StructuredLogger:
                         handle.flush()
                     self._seq = next_sequence
             self._ring.append(rec)
-        return dict(rec)
+        return copy.deepcopy(rec)
 
     def _record(self, seq, level, subsystem, message, trace_id, span_id, fields, ts):
         return {
@@ -160,7 +161,7 @@ class StructuredLogger:
             if level is not None:
                 lvl = str(level).upper()
                 rows = [r for r in rows if r["level"] == lvl]
-            return [dict(r) for r in rows[-n:]]
+            return [copy.deepcopy(r) for r in rows[-n:]]
 
 
 class MetricsRegistry:
