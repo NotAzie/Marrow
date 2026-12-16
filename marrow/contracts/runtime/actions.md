@@ -7,7 +7,9 @@ lifecycle for planner-proposed actions executed by registered adapters.
 - `ActionExecutor(store)` with `register(adapter)`, `execute(action_id,
   adapter_id, payload, idempotency_key=None)`, `reconcile(action_id)`,
   `record_reconciliation(action_id, resolution, reconciler, evidence, result=None)`,
-  `recover_incomplete()`, and `pending_reconciliation()`
+  `recover_incomplete()`, `pending_reconciliation()`, `begin_episode(...)`,
+  `complete_episode(...)`, `pending_episode_scopes()`, and
+  `abandon_episode(...)`
 - `ActionAdapter` implements `dispatch(ActionRequest)` and, when available,
   `reconcile(ActionRequest) -> ActionReconciliation`
 - `EnvironmentActionAdapter(environment)` adapts consequential environment
@@ -30,6 +32,11 @@ to irreversible. An adapter may declare idempotency or compensation only with
 non-empty JSON evidence, persisted with the intent. Those declarations do not
 permit automatic retries.
 
+Episode scopes bind reset and step intents to a durable run identity. Only one
+scope may be open in a journal; unrelated action dispatch is blocked until it
+is completed or explicitly abandoned with reconciler identity and evidence.
+A scope cannot complete while one of its actions is prepared or unresolved.
+
 **Failure modes:** Unknown adapters, invalid/non-JSON requests, identity
 collisions, illegal transitions, unverified adapter guarantees, unresolved
 prior actions, and unsupported reconciliation fail explicitly. Adapters
@@ -40,11 +47,14 @@ operator or external reconciliation workflow.
 outside checkpoint-restored roots so internal rollback cannot erase evidence
 of an external effect. The journal and an external device/service cannot
 participate in one atomic transaction; exactly-once execution is not promised.
-Organism environment resets and steps are journaled, but are not yet bound to a
-durable episode scope or atomic with episode learning commits. A reset is
+Episode scopes make interrupted runs visible and prevent silent replacement,
+but do not resume environment state. Scope completion and learned episode
+commits use separate databases and are not atomic; a crash between them leaves
+an open scope requiring operator resolution. Reconciler identity and evidence
+are recorded but not authenticated or authorization-checked. A reset is
 reconciled only through an environment `reconcile_reset(seed, options,
 action_id)` hook; a step uses `reconcile_action(action, action_id)`. Current
 environment and embodiment adapters do not all implement reconciliation; such
-unresolved actions fail closed rather than being retried. `recover_incomplete()`
-must only run during startup/recovery when the previous dispatcher is no longer
-authoritative.
+unresolved actions fail closed rather than being retried.
+`recover_incomplete()` must only run during startup/recovery when the previous
+dispatcher is no longer authoritative.

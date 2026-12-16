@@ -1,5 +1,6 @@
 """Tests for the durable canonical action lifecycle."""
 
+import hashlib
 import sqlite3
 import subprocess
 import sys
@@ -54,6 +55,42 @@ class TestActionExecutor(unittest.TestCase):
                     for row in store._conn.execute("PRAGMA table_info(action_intents)")
                 }
                 self.assertIn("guarantee_evidence_json", columns)
+                self.assertIn("episode_scope_id", columns)
+
+    def test_existing_version_three_journal_migrates_episode_scope_column(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "legacy-v3.db"
+            connection = sqlite3.connect(db_path)
+            try:
+                connection.execute(
+                    """CREATE TABLE action_intents (
+                        action_id TEXT PRIMARY KEY,
+                        adapter_id TEXT NOT NULL,
+                        payload_digest TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        effect_guarantee TEXT NOT NULL,
+                        guarantee_evidence_json TEXT NOT NULL DEFAULT '{}',
+                        idempotency_key TEXT,
+                        status TEXT NOT NULL,
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        result_json TEXT,
+                        error TEXT,
+                        resolution_json TEXT,
+                        created_at REAL NOT NULL,
+                        updated_at REAL NOT NULL
+                    )"""
+                )
+                connection.execute("PRAGMA user_version=3")
+            finally:
+                connection.close()
+
+            with open_store(db_path) as store:
+                columns = {
+                    row["name"]
+                    for row in store._conn.execute("PRAGMA table_info(action_intents)")
+                }
+                self.assertEqual(store.schema_version(), DB_SCHEMA_VERSION)
+                self.assertIn("episode_scope_id", columns)
 
     def test_stronger_adapter_guarantees_require_evidence(self):
         class UnsupportedGuarantee:
@@ -285,19 +322,155 @@ class TestActionExecutor(unittest.TestCase):
             executor = ActionExecutor(store)
             adapter = _Adapter()
             executor.register(adapter)
+            executor.begin_episode("stress-episode", adapter.adapter_id, {"actions": 1000})
 
             for index in range(1000):
                 executor.execute(
                     f"stress-{index}",
                     adapter.adapter_id,
-                    {"value": index},
+                    {"value": index, "episode_scope_id": "stress-episode"},
                 )
 
             intents = store.list_action_intents(limit=1000)
             self.assertEqual(len(intents), 1000)
             self.assertTrue(all(row["status"] == "ACKNOWLEDGED" for row in intents))
+            self.assertTrue(
+                all(row["episode_scope_id"] == "stress-episode" for row in intents)
+            )
             self.assertEqual(len(adapter.dispatches), 1000)
+            self.assertEqual(
+                executor.complete_episode("stress-episode", {"actions": 1000})["status"],
+                "COMPLETED",
+            )
             self.assertTrue(store.integrity_check()["ok"])
+
+    def test_episode_scope_binds_actions_and_blocks_unrelated_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
+            executor = ActionExecutor(store)
+            adapter = _Adapter()
+            executor.register(adapter)
+            executor.begin_episode("episode-1", adapter.adapter_id, {"seed": 7})
+
+            executor.execute(
+                "episode-1-action",
+                adapter.adapter_id,
+                {"value": 1, "episode_scope_id": "episode-1"},
+            )
+            intent = store.get_action_intent("episode-1-action")
+            self.assertEqual(intent["episode_scope_id"], "episode-1")
+            self.assertEqual(adapter.dispatches[-1].episode_scope_id, "episode-1")
+            with self.assertRaisesRegex(RuntimeError, "episode scope"):
+                executor.execute("unrelated-action", adapter.adapter_id, {"value": 2})
+
+            completed = executor.complete_episode("episode-1", {"steps": 1})
+            self.assertEqual(completed["status"], "COMPLETED")
+            self.assertEqual(
+                [event["to_status"] for event in store.episode_scope_event_history("episode-1")],
+                ["OPEN", "COMPLETED"],
+            )
+            self.assertEqual(
+                executor.execute(
+                    "unrelated-action", adapter.adapter_id, {"value": 2}
+                ).status,
+                "ACKNOWLEDGED",
+            )
+
+    def test_incomplete_scope_requires_evidence_to_abandon(self):
+        with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
+            executor = ActionExecutor(store)
+            adapter = _Adapter()
+            executor.register(adapter)
+            executor.begin_episode("episode-open", adapter.adapter_id)
+            self.assertEqual(
+                [scope["scope_id"] for scope in executor.pending_episode_scopes()],
+                ["episode-open"],
+            )
+            with self.assertRaisesRegex(RuntimeError, "already exists"):
+                executor.begin_episode("episode-open", adapter.adapter_id)
+            with self.assertRaisesRegex(RuntimeError, "must be completed"):
+                executor.begin_episode("episode-next", adapter.adapter_id)
+            with self.assertRaisesRegex(ValueError, "evidence"):
+                executor.abandon_episode("episode-open", reconciler="operator", evidence={})
+
+            abandoned = executor.abandon_episode(
+                "episode-open",
+                reconciler="operator-1",
+                evidence={"environment_reset": "manually confirmed"},
+            )
+            self.assertEqual(abandoned["status"], "ABANDONED")
+            self.assertEqual(executor.pending_episode_scopes(), [])
+            self.assertEqual(
+                executor.begin_episode("episode-next", adapter.adapter_id)["status"],
+                "OPEN",
+            )
+
+    def test_open_episode_scope_survives_cold_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "actions.db"
+            adapter = _Adapter()
+            with open_store(db_path) as store:
+                executor = ActionExecutor(store)
+                executor.register(adapter)
+                executor.begin_episode("interrupted-episode", adapter.adapter_id, {"seed": 3})
+
+            with open_store(db_path) as store:
+                executor = ActionExecutor(store)
+                executor.register(_Adapter())
+                pending = executor.pending_episode_scopes()
+                self.assertEqual(
+                    [scope["scope_id"] for scope in pending],
+                    ["interrupted-episode"],
+                )
+                with self.assertRaisesRegex(RuntimeError, "must be completed"):
+                    executor.begin_episode("next-episode", adapter.adapter_id)
+
+    def test_episode_cannot_complete_while_action_outcome_is_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
+            executor = ActionExecutor(store)
+            adapter = _Adapter()
+            executor.register(adapter)
+            executor.begin_episode("episode-unknown", adapter.adapter_id, {"seed": 9})
+            adapter.dispatch = lambda _request: (_ for _ in ()).throw(TimeoutError("lost"))
+            with self.assertRaises(ActionOutcomeUnknown):
+                executor.execute(
+                    "unknown-in-episode",
+                    adapter.adapter_id,
+                    {"value": 9, "episode_scope_id": "episode-unknown"},
+                )
+            with self.assertRaisesRegex(RuntimeError, "unresolved action"):
+                executor.complete_episode("episode-unknown", {"steps": 1})
+
+            adapter.resolution = "not_applied"
+            executor.reconcile("unknown-in-episode")
+            adapter.dispatch = _Adapter.dispatch.__get__(adapter, _Adapter)
+            executor.execute(
+                "unknown-in-episode",
+                adapter.adapter_id,
+                {"value": 9, "episode_scope_id": "episode-unknown"},
+            )
+            self.assertEqual(
+                executor.complete_episode("episode-unknown", {"steps": 1})["status"],
+                "COMPLETED",
+            )
+
+    def test_episode_cannot_complete_with_a_prepared_intent(self):
+        with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
+            executor = ActionExecutor(store)
+            adapter = _Adapter()
+            executor.register(adapter)
+            executor.begin_episode("episode-prepared", adapter.adapter_id)
+            payload_json = '{"episode_scope_id":"episode-prepared"}'
+            store.create_action_intent(
+                action_id="prepared-in-episode",
+                adapter_id=adapter.adapter_id,
+                payload_digest=hashlib.sha256(payload_json.encode("utf-8")).hexdigest(),
+                payload_json=payload_json,
+                effect_guarantee="irreversible",
+                episode_scope_id="episode-prepared",
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "unresolved action"):
+                executor.complete_episode("episode-prepared", {"steps": 0})
 
     def test_reusing_action_id_for_different_request_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:

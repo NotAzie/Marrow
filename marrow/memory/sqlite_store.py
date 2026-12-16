@@ -13,7 +13,7 @@ from marrow.storage import mkdir_durable
 
 _FTS_TOKEN = re.compile(r"[a-z0-9_]+")
 _MAX_DB_CHECKPOINTS = 32
-DB_SCHEMA_VERSION = 3
+DB_SCHEMA_VERSION = 4
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS episodes (
@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS action_intents (
     adapter_id TEXT NOT NULL,
     payload_digest TEXT NOT NULL,
     payload_json TEXT NOT NULL,
+    episode_scope_id TEXT,
     effect_guarantee TEXT NOT NULL CHECK (effect_guarantee IN ('irreversible', 'idempotent', 'compensatable')),
     guarantee_evidence_json TEXT NOT NULL DEFAULT '{}',
     idempotency_key TEXT,
@@ -179,6 +180,26 @@ CREATE TABLE IF NOT EXISTS action_events (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_action_events_action ON action_events(action_id, seq);
+CREATE TABLE IF NOT EXISTS episode_scopes (
+    scope_id TEXT PRIMARY KEY,
+    adapter_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('OPEN', 'COMPLETED', 'ABANDONED')),
+    metadata_json TEXT NOT NULL,
+    result_json TEXT,
+    resolution_json TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_episode_scopes_status ON episode_scopes(status, created_at);
+CREATE TABLE IF NOT EXISTS episode_scope_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope_id TEXT NOT NULL REFERENCES episode_scopes(scope_id),
+    from_status TEXT,
+    to_status TEXT NOT NULL,
+    details_json TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_episode_scope_events_scope ON episode_scope_events(scope_id, seq);
 """
 
 
@@ -229,6 +250,17 @@ class CognitiveStore:
                 )
             cur_ver = 3
             self._conn.execute("PRAGMA user_version = 3")
+        if cur_ver < 4:
+            columns = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(action_intents)")
+            }
+            if "episode_scope_id" not in columns:
+                self._conn.execute(
+                    "ALTER TABLE action_intents ADD COLUMN episode_scope_id TEXT"
+                )
+            cur_ver = 4
+            self._conn.execute("PRAGMA user_version = 4")
 
     def schema_version(self):
         """Return active SQLite PRAGMA user_version schema number."""
@@ -272,9 +304,137 @@ class CognitiveStore:
         row = self._conn.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
         return {"busy": int(row[0]), "log_frames": int(row[1]), "checkpointed_frames": int(row[2])}
 
+    def begin_episode_scope(self, scope_id, adapter_id, metadata_json):
+        """Create a durable episode boundary, refusing to overwrite open work."""
+        now = time.time()
+        with self.transaction(durable=True):
+            existing = self._conn.execute(
+                "SELECT status FROM episode_scopes WHERE scope_id=?", (scope_id,)
+            ).fetchone()
+            if existing is not None:
+                raise RuntimeError(
+                    f"episode scope {scope_id!r} already exists in state {existing['status']!r}"
+                )
+            open_scope = self._conn.execute(
+                "SELECT scope_id FROM episode_scopes WHERE status='OPEN' LIMIT 1"
+            ).fetchone()
+            if open_scope is not None:
+                raise RuntimeError(
+                    f"episode scope {open_scope['scope_id']!r} must be completed "
+                    "or explicitly abandoned before another episode can start"
+                )
+            self._conn.execute(
+                """INSERT INTO episode_scopes (
+                    scope_id, adapter_id, status, metadata_json, created_at, updated_at
+                ) VALUES (?, ?, 'OPEN', ?, ?, ?)""",
+                (scope_id, adapter_id, metadata_json, now, now),
+            )
+            self._conn.execute(
+                """INSERT INTO episode_scope_events
+                   (scope_id, from_status, to_status, details_json, created_at)
+                   VALUES (?, NULL, 'OPEN', ?, ?)""",
+                (scope_id, metadata_json, now),
+            )
+            return dict(self._conn.execute(
+                "SELECT * FROM episode_scopes WHERE scope_id=?", (scope_id,)
+            ).fetchone())
+
+    def get_episode_scope(self, scope_id):
+        row = self._conn.execute(
+            "SELECT * FROM episode_scopes WHERE scope_id=?", (scope_id,)
+        ).fetchone()
+        return None if row is None else dict(row)
+
+    def list_episode_scopes(self, statuses=None, limit=1000):
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be an integer >= 1")
+        if statuses is None:
+            rows = self._conn.execute(
+                "SELECT * FROM episode_scopes ORDER BY created_at, scope_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        else:
+            status_list = tuple(statuses)
+            if not status_list:
+                return []
+            placeholders = ",".join("?" for _ in status_list)
+            rows = self._conn.execute(
+                f"SELECT * FROM episode_scopes WHERE status IN ({placeholders}) "
+                "ORDER BY created_at, scope_id LIMIT ?",
+                (*status_list, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def complete_episode_scope(self, scope_id, result_json):
+        return self._transition_episode_scope(
+            scope_id, "COMPLETED", result_json=result_json
+        )
+
+    def abandon_episode_scope(self, scope_id, resolution_json):
+        return self._transition_episode_scope(
+            scope_id, "ABANDONED", resolution_json=resolution_json
+        )
+
+    def _transition_episode_scope(
+        self, scope_id, target_status, *, result_json=None, resolution_json=None
+    ):
+        now = time.time()
+        with self.transaction(durable=True):
+            row = self._conn.execute(
+                "SELECT status FROM episode_scopes WHERE scope_id=?", (scope_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"unknown episode scope {scope_id!r}")
+            if row["status"] != "OPEN":
+                raise RuntimeError(
+                    f"episode scope {scope_id!r} cannot transition from {row['status']!r}"
+                )
+            if target_status == "COMPLETED":
+                pending = self._conn.execute(
+                    """SELECT action_id FROM action_intents
+                       WHERE episode_scope_id=?
+                         AND status NOT IN (
+                             'ACKNOWLEDGED', 'RECONCILED_APPLIED', 'CANCELLED'
+                         )
+                       ORDER BY created_at, action_id LIMIT 1""",
+                    (scope_id,),
+                ).fetchone()
+                if pending is not None:
+                    raise RuntimeError(
+                        f"episode scope {scope_id!r} has unresolved action "
+                        f"{pending['action_id']!r}"
+                    )
+            self._conn.execute(
+                """UPDATE episode_scopes
+                   SET status=?, result_json=?, resolution_json=?, updated_at=?
+                   WHERE scope_id=? AND status='OPEN'""",
+                (target_status, result_json, resolution_json, now, scope_id),
+            )
+            details_json = resolution_json or result_json or "{}"
+            self._conn.execute(
+                """INSERT INTO episode_scope_events
+                   (scope_id, from_status, to_status, details_json, created_at)
+                   VALUES (?, 'OPEN', ?, ?, ?)""",
+                (scope_id, target_status, details_json, now),
+            )
+            return dict(self._conn.execute(
+                "SELECT * FROM episode_scopes WHERE scope_id=?", (scope_id,)
+            ).fetchone())
+
+    def episode_scope_event_history(self, scope_id):
+        return [
+            dict(row)
+            for row in self._conn.execute(
+                """SELECT * FROM episode_scope_events
+                   WHERE scope_id=? ORDER BY seq""",
+                (scope_id,),
+            ).fetchall()
+        ]
+
     def create_action_intent(
         self, action_id, adapter_id, payload_digest, payload_json,
         effect_guarantee, idempotency_key=None, guarantee_evidence_json="{}",
+        episode_scope_id=None,
     ):
         """Durably create or retrieve an immutable action intent."""
         now = time.time()
@@ -287,23 +447,39 @@ class CognitiveStore:
                 expected = (
                     adapter_id, payload_digest, payload_json,
                     effect_guarantee, guarantee_evidence_json, idempotency_key,
+                    episode_scope_id,
                 )
                 actual = tuple(existing[key] for key in (
                     "adapter_id", "payload_digest", "payload_json",
                     "effect_guarantee", "guarantee_evidence_json", "idempotency_key",
+                    "episode_scope_id",
                 ))
                 if actual != expected:
                     raise ValueError(f"action_id {action_id!r} was reused with different request data")
                 return existing
+            if episode_scope_id is not None:
+                scope = self._conn.execute(
+                    "SELECT adapter_id, status FROM episode_scopes WHERE scope_id=?",
+                    (episode_scope_id,),
+                ).fetchone()
+                if (
+                    scope is None
+                    or scope["status"] != "OPEN"
+                    or scope["adapter_id"] != adapter_id
+                ):
+                    raise ValueError(
+                        f"episode scope {episode_scope_id!r} is missing, closed, "
+                        "or belongs to another adapter"
+                    )
             self._conn.execute(
                 """INSERT INTO action_intents (
-                    action_id, adapter_id, payload_digest, payload_json,
+                    action_id, adapter_id, payload_digest, payload_json, episode_scope_id,
                     effect_guarantee, guarantee_evidence_json,
                     idempotency_key, status, attempts,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PREPARED', 0, ?, ?)""",
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PREPARED', 0, ?, ?)""",
                 (
-                    action_id, adapter_id, payload_digest, payload_json,
+                    action_id, adapter_id, payload_digest, payload_json, episode_scope_id,
                     effect_guarantee, guarantee_evidence_json,
                     idempotency_key, now, now,
                 ),
@@ -375,6 +551,35 @@ class CognitiveStore:
         now = time.time()
         with self.transaction(durable=True):
             if target_status == "DISPATCHING":
+                scope_binding = self._conn.execute(
+                    """SELECT episode_scope_id FROM action_intents
+                       WHERE action_id=?""",
+                    (action_id,),
+                ).fetchone()
+                episode_scope_id = (
+                    None if scope_binding is None else scope_binding["episode_scope_id"]
+                )
+                if episode_scope_id is not None:
+                    scope = self._conn.execute(
+                        "SELECT status FROM episode_scopes WHERE scope_id=?",
+                        (episode_scope_id,),
+                    ).fetchone()
+                    if scope is None or scope["status"] != "OPEN":
+                        raise RuntimeError(
+                            f"action {action_id!r} is bound to a non-open episode scope"
+                        )
+                open_scope = self._conn.execute(
+                    """SELECT scope_id FROM episode_scopes
+                       WHERE status='OPEN'
+                         AND scope_id != ?
+                       ORDER BY created_at, scope_id LIMIT 1""",
+                    (episode_scope_id or "",),
+                ).fetchone()
+                if open_scope is not None:
+                    raise RuntimeError(
+                        f"episode scope {open_scope['scope_id']!r} must be completed "
+                        "or explicitly abandoned before unrelated actions can dispatch"
+                    )
                 unresolved = self._conn.execute(
                     """SELECT action_id FROM action_intents
                        WHERE status IN (

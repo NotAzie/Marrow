@@ -3,6 +3,7 @@
 import hashlib
 import math
 from pathlib import Path
+import uuid
 
 from marrow.core.state import State
 from marrow.learning.cortex import LearningCortex
@@ -336,11 +337,25 @@ class UnifiedOrganism:
                 f"unresolved actions require reconciliation before a new episode: {ids}"
             )
         ep_seed = self.seed + int(episode_idx) if seed is None else int(seed)
+        scope_id = f"unified:{uuid.uuid4().hex}"
+        self.kernel.actions.begin_episode(
+            scope_id,
+            adapter.adapter_id,
+            {
+                "seed": ep_seed,
+                "episode_idx": episode_idx,
+                "state_tick": st.tick,
+                "regime": regime,
+                "use_memory": use_memory,
+                "use_learning": use_learning,
+            },
+        )
         reset_receipt = self.kernel.actions.execute(
-            f"unified:{self.seed}:{episode_idx}:{st.tick}:reset",
+            f"{scope_id}:reset",
             adapter.adapter_id,
             {
                 "operation": "reset",
+                "episode_scope_id": scope_id,
                 "seed": ep_seed,
                 "options": {"variation": episode_idx, "regime": regime},
             },
@@ -381,9 +396,9 @@ class UnifiedOrganism:
                 termination_reason = info["abstention_reason"] or "policy_abstained"
                 break
             receipt = self.kernel.actions.execute(
-                f"unified:{self.seed}:{episode_idx}:{st.tick}:{steps}",
+                f"{scope_id}:{st.tick}:{steps}",
                 adapter.adapter_id,
-                {"action": act},
+                {"action": act, "episode_scope_id": scope_id},
             )
             res = decode_environment_result(receipt.result)
             if hasattr(res, "observation"):
@@ -415,8 +430,9 @@ class UnifiedOrganism:
                     use_learning=use_learning,
                 )
                 veto_count += len(fin_info["vetoed"])
-        return {
+        episode_result = {
             "state": st,
+            "episode_scope_id": scope_id,
             "episode_idx": episode_idx,
             "steps": steps,
             "total_reward": total_rew,
@@ -426,3 +442,11 @@ class UnifiedOrganism:
             "termination_reason": termination_reason,
             "summary": st.self_model.get("unified_summary", {}),
         }
+        scope_result = {
+            key: value
+            for key, value in episode_result.items()
+            if key != "state"
+        }
+        scope_result["state_tick"] = st.tick
+        self.kernel.actions.complete_episode(scope_id, scope_result)
+        return episode_result

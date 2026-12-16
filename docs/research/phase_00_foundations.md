@@ -1718,15 +1718,19 @@ dependency is justified for this single-process SQLite runtime. The chosen
 design is a small durable action journal plus adapter-specific reconciliation;
 effects default to irreversible and unknown outcomes never retry automatically.
 
-**Implemented evidence.** SQLite schema v3 adds immutable action intents and
+**Implemented evidence.** SQLite schema v4 adds immutable action intents and
 append-only transition events in a dedicated journal outside the runtime's
 checkpoint-restored roots. `ActionExecutor` durably writes `PREPARED`, then
 `DISPATCHING` before adapter invocation, then `ACKNOWLEDGED`; recovery turns
 unacknowledged dispatches into `UNKNOWN`. Action IDs bind request payloads,
 concurrent dispatch is serialized, and an unresolved action blocks later
-dispatch. Adapter declarations of idempotency or compensation require persisted
-JSON evidence. Reconciliation can be adapter-driven or explicitly recorded
-with reconciler identity and evidence. Environment adapters refuse to replay a
+dispatch. Episode scopes bind reset and step intents to a unique run; only one
+scope can be open per journal, unrelated action dispatch is blocked while one is
+open, and a scope cannot complete with prepared or unresolved actions. Closing
+an interrupted scope requires explicit reconciler identity and evidence.
+Adapter declarations of idempotency or compensation require persisted JSON
+evidence. Reconciliation can be adapter-driven or explicitly recorded with
+reconciler identity and evidence. Environment adapters refuse to replay a
 previously acknowledged result until the environment has been resynchronized.
 
 The kernel tick, `hands.exec`, mutating `EmbodimentToolBus` tools, and
@@ -1739,44 +1743,50 @@ unverified adapter guarantees, environment result replay protection, and action
 journal survival across kernel rollback. Reset outcomes are journaled and
 replay-protected; lost reset acknowledgements require adapter reconciliation,
 and malformed step results remain `UNKNOWN` rather than looking acknowledged.
-Existing version-1 databases are
-verified to migrate to schema v3. Environment results with partial observation
-objects are normalized using conservative defaults instead of failing after a
-successful external step.
+Existing version-1 and version-3 action databases are verified to migrate to
+schema v4. Environment results with partial observation objects are normalized
+using conservative defaults instead of failing after a successful external
+step.
 
 The bounded no-op-adapter study ran 3 repetitions at each action count. Median
 results on this host were:
 
 | Actions | Median elapsed | Median per action | Median DB + WAL size |
 |---:|---:|---:|---:|
-| 1 | 0.329 ms | 0.329 ms | 176,128 bytes |
-| 100 | 12.60 ms | 0.126 ms | 229,376 bytes |
-| 1,000 | 130.0 ms | 0.130 ms | 720,896 bytes |
+| 1 | 0.948 ms | 0.948 ms | 200,704 bytes |
+| 100 | 46.77 ms | 0.468 ms | 262,144 bytes |
+| 1,000 | 479.8 ms | 0.480 ms | 798,720 bytes |
 
-This measures local serialization, SQLite commits, and journal writes, not
-adapter/device latency; the 1,000-action samples ranged from 0.123 to 0.139
-seconds. Every benchmark repetition verified the expected number of acknowledged
-intents and passed SQLite integrity checking. A separate 1,000-action stress
-test also passed with all actions acknowledged and the database intact. The
-selected regression runs passed: 150 action/hands/core tests, 80
+Each measured action was bound to an open episode scope, and every run completed
+that scope after verification. This measures local serialization, SQLite
+commits, and journal writes, not adapter/device latency; the 1,000-action
+samples ranged from 0.461 to 0.512 seconds. Every repetition verified the
+expected acknowledged-intent count and passed SQLite integrity checking. A
+separate 1,000-action scoped stress test also passed with all actions
+acknowledged and the database intact. The selected regression runs passed: 157
+action/hands/core tests, 81
 runtime/whole-organism/unified-organism/epistemic tests, and 10 embodiment
-tests (241 test executions across these commands). The runtime suite advances
-its synthetic schema migration from v3 rather than assuming an obsolete v1
-starting schema. Compile checks and `git diff --check` passed. The full suite
-was not run; an earlier full-suite attempt exceeded 300 seconds without
+tests (248 test executions across these commands). The runtime suite advances
+its synthetic schema migration from v4, and the action-journal migration tests
+cover both v1 and v3. Compile checks and `git diff --check` passed. The full
+suite was not run; an earlier full-suite attempt exceeded 300 seconds without
 completing.
 
 **Limitations and next work.** This does not create distributed transactions
 or prove physical power-loss behavior. Existing environment and embodiment
 adapters do not yet all provide authoritative reconciliation hooks; an
 unresolved effect can therefore remain safely blocked pending operator or
-adapter evidence. `CognitiveOrganism` and `UnifiedOrganism` now journal reset
+adapter evidence. Reconciliation and scope-abandonment identity/evidence are
+currently self-reported audit fields, not authenticated authorization.
+`CognitiveOrganism` and `UnifiedOrganism` now journal reset
 requests and results through the same executor as steps; acknowledged reset
 replays require environment resynchronization, while unknown reset outcomes
 remain blocked until reconciliation. Environment state snapshots and
-episode-level action-scope completion are not yet integrated with the journal,
-so a crash after a known acknowledgement but before the episode is committed
-still requires recovery work rather than automatic continuation. Some
+episode resumption are still missing. A durable episode scope exposes an
+interrupted run and blocks unrelated dispatch, but is stored separately from
+the episode's learned state. A crash between those commits may leave an open
+scope that requires evidence-bearing abandonment, and it does not restore an
+external environment to a prior step. Some
 non-organism evaluation/research code calls environment APIs directly; these
 experimental paths are not yet unified with the production action journal. The
 workflow snapshot coordinator, adapter registration lifecycle,

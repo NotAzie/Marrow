@@ -45,13 +45,15 @@ def run_study(action_counts=(1, 100, 1000), repeats=3):
                 store = open_store(db_path)
                 executor = ActionExecutor(store)
                 executor.register(_NoopAdapter())
+                scope_id = f"study-scope-{repeat}"
+                executor.begin_episode(scope_id, "benchmark.noop.v1", {"repeat": repeat})
                 try:
                     started = time.perf_counter()
                     for index in range(action_count):
                         executor.execute(
                             f"study-{repeat}-{index}",
                             "benchmark.noop.v1",
-                            {"index": index},
+                            {"index": index, "episode_scope_id": scope_id},
                         )
                     elapsed.append(time.perf_counter() - started)
                     intents = store.list_action_intents(limit=action_count)
@@ -59,11 +61,15 @@ def run_study(action_counts=(1, 100, 1000), repeats=3):
                     if (
                         len(intents) != action_count
                         or any(row["status"] != "ACKNOWLEDGED" for row in intents)
+                        or any(row["episode_scope_id"] != scope_id for row in intents)
                         or not integrity["ok"]
                     ):
                         raise RuntimeError(
                             "benchmark workload failed action-status or SQLite integrity checks"
                         )
+                    executor.complete_episode(scope_id, {"actions": action_count})
+                    if store.get_episode_scope(scope_id)["status"] != "COMPLETED":
+                        raise RuntimeError("benchmark episode scope failed to complete")
                 finally:
                     store.close()
                 sizes.append(_file_bytes(db_path))

@@ -297,6 +297,41 @@ class TestEpistemicPrimitives(unittest.TestCase):
 
 
 class TestOrganismEndToEndAndSelfImprovement(unittest.TestCase):
+    def test_repeated_held_out_episode_uses_distinct_completed_action_scopes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "held-out.db"
+            env = CausalLabEnv(step_limit=2)
+            scope_ids = []
+            try:
+                for _ in range(2):
+                    with CognitiveOrganism(db_path=db_path, seed=17) as organism:
+                        result = organism.run_episode(
+                            env,
+                            variation=0,
+                            regime="test",
+                            learn=False,
+                            step_limit=2,
+                        )
+                        scope_id = result["episode_scope_id"]
+                        self.assertEqual(
+                            organism.action_store.get_episode_scope(scope_id)["status"],
+                            "COMPLETED",
+                        )
+                        scoped_actions = [
+                            row
+                            for row in organism.action_store.list_action_intents()
+                            if row["episode_scope_id"] == scope_id
+                        ]
+                        self.assertGreaterEqual(len(scoped_actions), 2)
+                        self.assertTrue(
+                            all(row["status"] == "ACKNOWLEDGED" for row in scoped_actions)
+                        )
+                        scope_ids.append(scope_id)
+            finally:
+                env.close()
+
+            self.assertNotEqual(scope_ids[0], scope_ids[1])
+
     def test_persist_restores_planner_rng_stream_for_each_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "planner-rng.db"

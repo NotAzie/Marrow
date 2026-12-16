@@ -166,6 +166,12 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 env_causal = CausalLabEnv(step_limit=8)
                 try:
                     ep1 = uo.run_episode(env_causal, episode_idx=0, state=st, seed=7)
+                    self.assertEqual(
+                        uo.kernel.action_store.get_episode_scope(
+                            ep1["episode_scope_id"]
+                        )["status"],
+                        "COMPLETED",
+                    )
                 finally:
                     env_causal.close()
                 self.assertGreaterEqual(ep1["steps"], 1)
@@ -173,6 +179,12 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 env_emb = EmbodimentEnv(step_limit=8)
                 try:
                     ep2 = uo.run_episode(env_emb, episode_idx=1, state=st, seed=8)
+                    self.assertEqual(
+                        uo.kernel.action_store.get_episode_scope(
+                            ep2["episode_scope_id"]
+                        )["status"],
+                        "COMPLETED",
+                    )
                 finally:
                     env_emb.close()
                 self.assertGreaterEqual(ep2["steps"], 1)

@@ -647,11 +647,11 @@ class TestPhase1SecondPassHardening(unittest.TestCase):
             with open_store(Path(td) / "mig_marrow.db") as store:
                 store.log_episode({"session_id": "m1", "tick": 1, "env_id": "b", "action": "keep"})
                 mig_res = store.apply_migrations(
-                    4,
-                    {3: "ALTER TABLE episodes ADD COLUMN note TEXT DEFAULT 'v4_ok';"},
+                    5,
+                    {4: "ALTER TABLE episodes ADD COLUMN note TEXT DEFAULT 'v5_ok';"},
                 )
-                self.assertEqual(mig_res, {"from_version": 3, "to_version": 4, "applied": [4]})
-                self.assertEqual(store.schema_version(), 4)
+                self.assertEqual(mig_res, {"from_version": 4, "to_version": 5, "applied": [5]})
+                self.assertEqual(store.schema_version(), 5)
                 self.assertEqual(len(store.query_episodes(limit=5)), 1)
 
             with RuntimeKernel(d_root, s_root, seed=19) as kern:

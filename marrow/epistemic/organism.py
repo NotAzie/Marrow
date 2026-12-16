@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import re
+import uuid
 from collections import defaultdict
 
 from marrow.core import drives as core_drives
@@ -496,6 +497,7 @@ class CognitiveOrganism:
         episode_id = (
             f"{env.env_id}:{self.session_id}:v{variation}:t{self.tick}:e{next_experience_id}"
         )
+        scope_id = f"cognitive:{uuid.uuid4().hex}"
         adapter = EnvironmentActionAdapter(env)
         self.actions.register(adapter)
         pending = self.actions.pending_reconciliation()
@@ -504,11 +506,23 @@ class CognitiveOrganism:
             raise RuntimeError(
                 f"unresolved actions require reconciliation before a new episode: {ids}"
             )
+        self.actions.begin_episode(
+            scope_id,
+            adapter.adapter_id,
+            {
+                "episode_id": episode_id,
+                "seed": self.seed,
+                "variation": variation,
+                "regime": regime,
+                "learn": learn,
+            },
+        )
         self.actions.execute(
-            f"{episode_id}:reset",
+            f"{scope_id}:reset",
             adapter.adapter_id,
             {
                 "operation": "reset",
+                "episode_scope_id": scope_id,
                 "seed": self.seed,
                 "options": {"variation": variation, "regime": regime},
             },
@@ -581,9 +595,9 @@ class CognitiveOrganism:
                 episode_state_actions.add((action, tuple(sorted(pre_feats.items()))))
 
             receipt = self.actions.execute(
-                f"{episode_id}:step:{len(trajectory)}",
+                f"{scope_id}:step:{len(trajectory)}",
                 adapter.adapter_id,
-                {"action": action},
+                {"action": action, "episode_scope_id": scope_id},
             )
             step_res = decode_environment_result(receipt.result)
             last_result = step_res
@@ -709,8 +723,9 @@ class CognitiveOrganism:
                 oracle,
             )
 
-        return {
+        episode_result = {
             "episode_id": episode_id,
+            "episode_scope_id": scope_id,
             "env_id": env.env_id,
             "variation": variation,
             "regime": regime,
@@ -721,6 +736,8 @@ class CognitiveOrganism:
             "destroyed": destroyed,
             "preq_brier": brier,
         }
+        self.actions.complete_episode(scope_id, episode_result)
+        return episode_result
 
     def _persist_episode(self, episode_id, env_id, variation, trajectory, solved, oracle):
         episode_rows = []

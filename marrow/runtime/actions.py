@@ -59,6 +59,7 @@ class ActionRequest:
     attempt: int
     effect_guarantee: str
     guarantee_evidence: dict
+    episode_scope_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -310,6 +311,11 @@ class ActionExecutor:
             not isinstance(idempotency_key, str) or not idempotency_key
         ):
             raise ValueError("idempotency_key must be None or a non-empty string")
+        episode_scope_id = payload.get("episode_scope_id")
+        if episode_scope_id is not None and (
+            not isinstance(episode_scope_id, str) or not episode_scope_id.strip()
+        ):
+            raise ValueError("episode_scope_id must be None or a non-empty string")
         adapter = self._adapter(adapter_id)
         payload_json = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -328,6 +334,7 @@ class ActionExecutor:
                 allow_nan=False,
             ),
             idempotency_key=idempotency_key,
+            episode_scope_id=episode_scope_id,
         )
 
         if intent["status"] == "ACKNOWLEDGED" and getattr(
@@ -379,6 +386,44 @@ class ActionExecutor:
                 action_id, f"effect returned but acknowledgement was not durable: {exc}"
             ) from exc
         return self._receipt(intent)
+
+    def begin_episode(self, scope_id, adapter_id, metadata=None):
+        if not isinstance(scope_id, str) or not scope_id.strip():
+            raise ValueError("scope_id must be a non-empty string")
+        adapter = self._adapter(adapter_id)
+        metadata = {} if metadata is None else metadata
+        if not isinstance(metadata, dict):
+            raise TypeError("episode metadata must be a dict")
+        metadata_json = json.dumps(
+            metadata, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
+        return self.store.begin_episode_scope(
+            scope_id, adapter.adapter_id, metadata_json
+        )
+
+    def complete_episode(self, scope_id, result):
+        if not isinstance(result, dict):
+            raise TypeError("episode result must be a dict")
+        result_json = json.dumps(
+            result, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
+        return self.store.complete_episode_scope(scope_id, result_json)
+
+    def pending_episode_scopes(self):
+        return self.store.list_episode_scopes(statuses=("OPEN",))
+
+    def abandon_episode(self, scope_id, *, reconciler, evidence):
+        if not isinstance(reconciler, str) or not reconciler.strip():
+            raise ValueError("reconciler must be a non-empty identifier")
+        if not isinstance(evidence, dict) or not evidence:
+            raise ValueError("episode abandonment requires non-empty evidence")
+        resolution_json = json.dumps(
+            {"reconciler": reconciler, "evidence": evidence},
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        return self.store.abandon_episode_scope(scope_id, resolution_json)
 
     def reconcile(self, action_id):
         intent = self.store.get_action_intent(action_id)
@@ -520,6 +565,7 @@ class ActionExecutor:
             attempt=intent["attempts"],
             effect_guarantee=intent["effect_guarantee"],
             guarantee_evidence=json.loads(intent["guarantee_evidence_json"]),
+            episode_scope_id=intent["episode_scope_id"],
         )
 
     @staticmethod
