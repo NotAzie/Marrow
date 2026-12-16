@@ -651,28 +651,6 @@ class CognitiveOrganism:
 
             if self.planner_mode == "unified":
                 self.world_model.observe_episode(trajectory, solved=solved, oracle=oracle, episode_id=episode_id)
-                for step in trajectory:
-                    row = {
-                        "session_id": self.session_id,
-                        "tick": self.tick,
-                        "env_id": env.env_id,
-                        "variation": variation,
-                        "action": step["action"],
-                        "action_schema": step["action_schema"],
-                        "pre_state": step["pre_features"],
-                        "post_state": step["post_features"],
-                        "outcome": {"label": step["outcome_label"], "score": step["external_score"]},
-                        "is_intervention": True,
-                    }
-                    self.store.log_episode(row)
-                    self._episodes_cache.append({
-                        "episode_id": episode_id,
-                        "env_id": env.env_id,
-                        "action_schema": step["action_schema"],
-                        "pre_features": step["pre_features"],
-                        "outcome_label": step["outcome_label"],
-                        "is_intervention": True,
-                    })
             else:
                 for step in trajectory:
                     self.hypotheses.observe_transition(
@@ -683,61 +661,14 @@ class CognitiveOrganism:
                         is_intervention=True,
                         tick=self.tick,
                     )
-                    row = {
-                        "session_id": self.session_id,
-                        "tick": self.tick,
-                        "env_id": env.env_id,
-                        "variation": variation,
-                        "action": step["action"],
-                        "action_schema": step["action_schema"],
-                        "pre_state": step["pre_features"],
-                        "post_state": step["post_features"],
-                        "outcome": {"label": step["outcome_label"], "score": step["external_score"]},
-                        "is_intervention": True,
-                    }
-                    self.store.log_episode(row)
-                    self._episodes_cache.append({
-                        "episode_id": episode_id,
-                        "env_id": env.env_id,
-                        "action_schema": step["action_schema"],
-                        "pre_features": step["pre_features"],
-                        "outcome_label": step["outcome_label"],
-                        "is_intervention": True,
-                    })
-
-            self.store.log_experience({
-                "session_id": self.session_id,
-                "planner_mode": self.planner_mode,
-                "episode_id": episode_id,
-                "env_id": env.env_id,
-                "variation": variation,
-                "final_tick": self.tick,
-                "solved": solved,
-                "oracle": oracle,
-                "trajectory": [
-                    {
-                        "pre_obs": {
-                            "entities": step["pre_obs"].entities,
-                        },
-                        "action": step["action"],
-                        "action_schema": step["action_schema"],
-                        "pre_features": step["pre_features"],
-                        "post_features": step["post_features"],
-                        "outcome_label": step["outcome_label"],
-                        "reward": step["reward"],
-                        "external_score": step["external_score"],
-                    }
-                    for step in trajectory
-                ],
-            })
-
-            self._trajectory_buffer = getattr(self, "_trajectory_buffer", [])
-            self._trajectory_buffer.append({
-                "episode_id": episode_id,
-                "solved": solved,
-                "steps": trajectory,
-            })
-            self.persist()
+            self._persist_episode(
+                episode_id,
+                env.env_id,
+                variation,
+                trajectory,
+                solved,
+                oracle,
+            )
 
         return {
             "episode_id": episode_id,
@@ -751,6 +682,76 @@ class CognitiveOrganism:
             "destroyed": destroyed,
             "preq_brier": brier,
         }
+
+    def _persist_episode(self, episode_id, env_id, variation, trajectory, solved, oracle):
+        episode_rows = []
+        cache_rows = []
+        replay_steps = []
+        for step in trajectory:
+            episode_rows.append({
+                "session_id": self.session_id,
+                "tick": self.tick,
+                "env_id": env_id,
+                "variation": variation,
+                "action": step["action"],
+                "action_schema": step["action_schema"],
+                "pre_state": step["pre_features"],
+                "post_state": step["post_features"],
+                "outcome": {"label": step["outcome_label"], "score": step["external_score"]},
+                "is_intervention": True,
+            })
+            cache_rows.append({
+                "episode_id": episode_id,
+                "env_id": env_id,
+                "action_schema": step["action_schema"],
+                "pre_features": step["pre_features"],
+                "outcome_label": step["outcome_label"],
+                "is_intervention": True,
+            })
+            replay_steps.append({
+                "pre_obs": {"entities": step["pre_obs"].entities},
+                "action": step["action"],
+                "action_schema": step["action_schema"],
+                "pre_features": step["pre_features"],
+                "post_features": step["post_features"],
+                "outcome_label": step["outcome_label"],
+                "reward": step["reward"],
+                "external_score": step["external_score"],
+            })
+
+        experience = {
+            "session_id": self.session_id,
+            "planner_mode": self.planner_mode,
+            "episode_id": episode_id,
+            "env_id": env_id,
+            "variation": variation,
+            "final_tick": self.tick,
+            "solved": solved,
+            "oracle": oracle,
+            "trajectory": replay_steps,
+        }
+        try:
+            with self.store.transaction(durable=True):
+                for row in episode_rows:
+                    self.store.log_episode(row)
+                self.store.log_experience(experience)
+                self.persist()
+        except Exception as commit_error:
+            try:
+                self._load_persisted()
+            except Exception as recovery_error:
+                raise RuntimeError(
+                    "episode checkpoint failed and persisted state reload failed: "
+                    f"{recovery_error}"
+                ) from commit_error
+            raise
+
+        self._episodes_cache.extend(cache_rows)
+        self._trajectory_buffer.append({
+            "episode_id": episode_id,
+            "solved": solved,
+            "steps": trajectory,
+        })
 
     def _discover_causal_specs(self):
         """Discover candidate `(action_schema, outcome_label, confounders)` specs from memory."""
@@ -836,50 +837,51 @@ class CognitiveOrganism:
         }
 
     def persist(self):
-        """Persist planner, hypothesis, trust, causal, skill, and commitment state."""
-        self.store.save_trust_meta(
-            f"planner_rng_state:{self.planner_mode}",
-            self.planner.export_state(),
-        )
-        for rec in self.hypotheses.export_records():
-            self.store.upsert_hypothesis(rec)
-        for src in self.beliefs.source_trust_report().values():
-            self.store.upsert_source(src)
-        self.store.save_trust_meta("adaptive_trust", self.beliefs.export_state())
-        self.store.save_trust_meta("probe_acc", {
-            "purified": list(self._learned_probe_acc["purified"]),
-            "raw": list(self._learned_probe_acc["raw"]),
-        })
-        self.store.save_trust_meta(
-            f"organism_runtime_state:{self.planner_mode}",
-            {
-                "version": 2,
-                "experience_id": self.store.latest_experience_id(self.planner_mode),
+        """Atomically persist planner, hypothesis, trust, causal, skill, and commitment state."""
+        with self.store.transaction(durable=True):
+            self.store.save_trust_meta(
+                f"planner_rng_state:{self.planner_mode}",
+                self.planner.export_state(),
+            )
+            for rec in self.hypotheses.export_records():
+                self.store.upsert_hypothesis(rec)
+            for src in self.beliefs.source_trust_report().values():
+                self.store.upsert_source(src)
+            self.store.save_trust_meta("adaptive_trust", self.beliefs.export_state())
+            self.store.save_trust_meta("probe_acc", {
+                "purified": list(self._learned_probe_acc["purified"]),
+                "raw": list(self._learned_probe_acc["raw"]),
+            })
+            self.store.save_trust_meta(
+                f"organism_runtime_state:{self.planner_mode}",
+                {
+                    "version": 2,
+                    "experience_id": self.store.latest_experience_id(self.planner_mode),
+                    "tick": self.tick,
+                    "drives": self.drives,
+                    "rel_token_rewards": self._rel_token_rewards,
+                    "claims_history": self._claims_history,
+                    "reality_history": self._reality_history,
+                    "active_feature_mask": self.hypotheses.summary()["active_feature_mask"],
+                },
+            )
+            for _, _, data in self.causal.graph.edges(data=True):
+                self.store.upsert_causal_edge(data)
+            for skill in self._skills:
+                self.store.upsert_skill(skill)
+            payload = {
                 "tick": self.tick,
                 "drives": self.drives,
-                "rel_token_rewards": self._rel_token_rewards,
-                "claims_history": self._claims_history,
-                "reality_history": self._reality_history,
-                "active_feature_mask": self.hypotheses.summary()["active_feature_mask"],
-            },
-        )
-        for _, _, data in self.causal.graph.edges(data=True):
-            self.store.upsert_causal_edge(data)
-        for skill in self._skills:
-            self.store.upsert_skill(skill)
-        payload = {
-            "tick": self.tick,
-            "drives": self.drives,
-            "skills": [s["id"] for s in self._skills],
-            "hypotheses": self.hypotheses.summary()["hypothesis_count"],
-        }
-        digest = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        self.store.record_commitment(
-            self.session_id,
-            self.tick,
-            hashlib.sha256(digest.encode("utf-8")).hexdigest(),
-            payload,
-        )
+                "skills": [s["id"] for s in self._skills],
+                "hypotheses": self.hypotheses.summary()["hypothesis_count"],
+            }
+            digest = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+            self.store.record_commitment(
+                self.session_id,
+                self.tick,
+                hashlib.sha256(digest.encode("utf-8")).hexdigest(),
+                payload,
+            )
 
     def diagnostics(self):
         """Return full epistemic, causal, counterfactual, skill, and calibration summary."""

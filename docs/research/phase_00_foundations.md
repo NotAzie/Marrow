@@ -1545,9 +1545,9 @@ environment. The UnifiedWorldModel's transition, sensor, and decision
 alignment tables are now reconstructed by replaying the durable, per-episode
 experience journal; planner RNG, tick, drives, and feature-mask state are also
 restored. This verifies checkpoint/restart equivalence for these environments
-and seeds, not crash-atomicity or universal equivalence. Persistence currently
-uses multiple SQLite transactions and replay cost grows with retained
-experience; atomic checkpointing and recovery-scale benchmarks remain open.
+and seeds, not universal equivalence. Replay cost grows with retained
+experience; its measured scaling and the subsequent transaction-hardening
+evidence are recorded below.
 
 Reproduce the five-episode persistence comparison with
 `python -m marrow.research.runtime_convergence_study --seed-start 31 --replications 10 --episodes-per-organism 5`; add
@@ -1653,11 +1653,11 @@ The benchmark uses five same-process reopen samples per size except the
 
 | Experiences | Replayed transitions | Median recovery | DB/WAL bytes |
 |---:|---:|---:|---:|
-| 1 | 4 | 0.000935 s | 155,648 |
-| 10 | 40 | 0.002254 s | 196,608 |
-| 100 | 400 | 0.014282 s | 565,248 |
-| 1,000 | 4,000 | 0.145866 s | 4,341,760 |
-| 10,000 | 40,000 | 1.566853 s | 42,008,576 |
+| 1 | 4 | 0.000948 s | 155,648 |
+| 10 | 40 | 0.002083 s | 196,608 |
+| 100 | 400 | 0.013479 s | 565,248 |
+| 1,000 | 4,000 | 0.137715 s | 4,341,760 |
+| 10,000 | 40,000 | 1.515989 s | 42,008,576 |
 
 These results show approximately linear replay cost through 40,000 transitions
 on this host, not a portable performance guarantee. Repeated copies of one
@@ -1670,12 +1670,30 @@ startup/replay time, not an isolated inner-loop microbenchmark.
 The evidence supports keeping the replay journal as the source of truth at
 these measured sizes; it does not yet justify adding derived-state snapshots.
 Large history latency targets and memory usage are not yet specified, and the
-synthetic replay distribution limits generalization. Next, group each
-completed episode's journal rows and its organism state/commitment into one
-SQLite transaction, with injected-failure tests proving all-or-none recovery.
-`CognitiveStore` currently sets WAL `synchronous=NORMAL`; SQLite documents
-that NORMAL omits a WAL sync at each commit, so recent committed transactions
-may roll back after power loss even though database consistency is preserved
-([SQLite WAL](https://www.sqlite.org/wal.html)). Power-loss durability remains
-a distinct policy decision and must not be conflated with transaction
-atomicity.
+synthetic replay distribution limits generalization.
+
+### Atomic checkpoint implementation and verification
+
+`CognitiveStore.transaction()` now uses `BEGIN IMMEDIATE` for an outer write
+and savepoints for nested record methods. A learned episode's transition
+rows, replay journal, planner/model/trust state, and commitment are written
+within one outer transaction; standalone `persist()` uses the same boundary.
+The connection retains WAL `synchronous=NORMAL` for ordinary writes.
+`transaction(durable=True)` temporarily selects `synchronous=FULL` for the
+outer commit and restores NORMAL afterward; learned-episode persistence and
+standalone organism checkpoints use this durable boundary
+([SQLite WAL](https://www.sqlite.org/wal.html)).
+
+Verification includes a nested exception rollback test, a real child-process
+`os._exit` before outer commit, and injected failure at the final commitment
+write. Reopening after the injected episode-write failure yields the previous
+committed state with no transition, experience, runtime metadata, or
+commitment residue. The targeted rollback, child-process exit, checkpoint
+failure, RNG restoration, restart continuity, and learning tests pass. A full
+suite run exceeded 300 seconds without completing and was stopped; full-suite
+verification remains outstanding. These tests cover process interruption and
+transactional consistency, not physical power-loss fault injection or
+filesystem/VFS misbehavior. External environment actions also cannot be rolled
+back by the SQLite transaction; only their completed record and the organism's
+derived checkpoint are grouped. A cross-system intent/acknowledgement protocol
+remains open for non-transactional real-world actuators.

@@ -5,6 +5,8 @@ from dataclasses import replace
 import importlib.util
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,6 +48,79 @@ HAS_SCIENCEWORLD = importlib.util.find_spec("scienceworld") is not None
 
 
 class TestSQLiteStoreAndRollback(unittest.TestCase):
+    def test_nested_transactions_roll_back_all_participant_writes(self):
+        experience = {
+            "session_id": "session-1",
+            "planner_mode": "unified",
+            "episode_id": "episode-1",
+            "env_id": "test",
+            "variation": 0,
+            "final_tick": 1,
+            "solved": False,
+            "oracle": {},
+            "trajectory": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "atomic.db") as store:
+            self.assertEqual(store._conn.execute("PRAGMA synchronous").fetchone()[0], 1)
+            with store.transaction(durable=True):
+                self.assertEqual(store._conn.execute("PRAGMA synchronous").fetchone()[0], 2)
+                store.save_trust_meta("durable_marker", {"committed": True})
+            self.assertEqual(store._conn.execute("PRAGMA synchronous").fetchone()[0], 1)
+            with self.assertRaisesRegex(RuntimeError, "injected checkpoint failure"):
+                with store.transaction():
+                    store.log_episode({
+                        "session_id": "session-1",
+                        "tick": 1,
+                        "env_id": "test",
+                        "action": "inspect",
+                    })
+                    store.log_experience(experience)
+                    raise RuntimeError("injected checkpoint failure")
+            self.assertEqual(store.query_episodes(), [])
+            self.assertEqual(store.query_experiences(), [])
+
+    def test_process_exit_before_outer_commit_recovers_no_partial_episode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "process_crash.db"
+            script = """
+import os
+import sys
+from marrow.memory.sqlite_store import open_store
+
+store = open_store(sys.argv[1])
+with store.transaction(durable=True):
+    store.log_episode({
+        "session_id": "session-crash",
+        "tick": 1,
+        "env_id": "test",
+        "action": "inspect",
+    })
+    store.log_experience({
+        "session_id": "session-crash",
+        "planner_mode": "unified",
+        "episode_id": "episode-crash",
+        "env_id": "test",
+        "variation": 0,
+        "final_tick": 1,
+        "solved": False,
+        "oracle": {},
+        "trajectory": [],
+    })
+    os._exit(23)
+"""
+            result = subprocess.run(
+                [sys.executable, "-B", "-c", script, str(db_path)],
+                cwd=Path(__file__).resolve().parents[2],
+                capture_output=True,
+                check=False,
+                timeout=20,
+            )
+            self.assertEqual(result.returncode, 23, result.stderr.decode("utf-8", errors="replace"))
+            with open_store(db_path) as store:
+                self.assertEqual(store.query_episodes(), [])
+                self.assertEqual(store.query_experiences(), [])
+                self.assertTrue(store.integrity_check()["ok"])
+
     def test_snapshot_and_restore_zero_residue(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "marrow.db"
@@ -743,6 +818,34 @@ class TestUnifiedCognitionAndCatalystLab(unittest.TestCase):
                 )
                 self.assertLess(decisions[0]["risk"], 150.0)
                 self.assertFalse(result["destroyed"])
+
+    def test_episode_journal_and_checkpoint_roll_back_together_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp, CatalystLabEnv() as env:
+            db_path = Path(tmp) / "organism_atomic.db"
+            with CognitiveOrganism(
+                db_path=db_path, seed=91, planner_mode="unified"
+            ) as organism:
+                def fail_before_commit(*args, **kwargs):
+                    raise RuntimeError("injected final checkpoint failure")
+
+                organism.store.record_commitment = fail_before_commit
+                with self.assertRaisesRegex(RuntimeError, "injected final checkpoint failure"):
+                    organism.run_episode(env, variation=0, regime="train", learn=True)
+
+                self.assertEqual(organism.tick, 0)
+                self.assertEqual(organism.store.query_episodes(), [])
+                self.assertEqual(organism.store.query_experiences(), [])
+                self.assertIsNone(
+                    organism.store.load_trust_meta("organism_runtime_state:unified")
+                )
+
+            with CognitiveOrganism(
+                db_path=db_path, seed=91, planner_mode="unified"
+            ) as recovered:
+                self.assertEqual(recovered.tick, 0)
+                self.assertEqual(recovered.store.query_episodes(), [])
+                self.assertEqual(recovered.store.query_experiences(), [])
+                self.assertEqual(recovered.store.load_commitments(), [])
 
     def test_causal_lab_exposes_action_risk_without_hidden_hazard(self):
         with CausalLabEnv() as env:

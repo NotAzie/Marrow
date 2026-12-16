@@ -171,6 +171,7 @@ class CognitiveStore:
         mkdir_durable(self.db_path.parent)
         self._checkpoint_dir = self.db_path.parent / "db_checkpoints"
         self._conn = self._connect()
+        self._savepoint_counter = 0
         with self._conn:
             self._conn.executescript(_SCHEMA_SQL)
             self._migrate_schema()
@@ -249,6 +250,44 @@ class CognitiveStore:
             self._conn.close()
             self._conn = None
 
+    @contextlib.contextmanager
+    def transaction(self, durable=False):
+        """Create an atomic write boundary, optionally syncing the commit in WAL mode."""
+        if not isinstance(durable, bool):
+            raise ValueError("durable must be bool")
+        if self._conn.in_transaction:
+            synchronous = int(self._conn.execute("PRAGMA synchronous").fetchone()[0])
+            if durable and synchronous != 2:
+                raise RuntimeError("a durable transaction must be the outermost transaction")
+            self._savepoint_counter += 1
+            savepoint = f"marrow_tx_{self._savepoint_counter}"
+            self._conn.execute(f"SAVEPOINT {savepoint}")
+            try:
+                yield
+            except BaseException:
+                self._conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                raise
+            else:
+                self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+            return
+
+        previous_synchronous = int(self._conn.execute("PRAGMA synchronous").fetchone()[0])
+        restore_synchronous = durable and previous_synchronous != 2
+        try:
+            if restore_synchronous:
+                self._conn.execute("PRAGMA synchronous=FULL")
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                self._conn.commit()
+            except BaseException:
+                self._conn.rollback()
+                raise
+        finally:
+            if restore_synchronous:
+                self._conn.execute(f"PRAGMA synchronous={previous_synchronous}")
+
     def snapshot(self):
         """Create a consistent SQLite backup checkpoint and return its id."""
         mkdir_durable(self._checkpoint_dir)
@@ -295,7 +334,7 @@ class CognitiveStore:
         post_json = json.dumps(record.get("post_state", {}), sort_keys=True, allow_nan=False)
         out_json = json.dumps(record.get("outcome", {}), sort_keys=True, allow_nan=False)
         created_at = float(record.get("created_at", time.time()))
-        with self._conn:
+        with self.transaction():
             cur = self._conn.execute(
                 """
                 INSERT INTO episodes(
@@ -373,7 +412,7 @@ class CognitiveStore:
             raise ValueError("experience oracle must be a dict and trajectory must be a list")
         oracle_json = json.dumps(oracle, sort_keys=True, allow_nan=False)
         trajectory_json = json.dumps(trajectory, sort_keys=True, allow_nan=False)
-        with self._conn:
+        with self.transaction():
             cur = self._conn.execute(
                 """
                 INSERT INTO episode_experiences(
@@ -440,7 +479,7 @@ class CognitiveStore:
         """Insert or update one predictive hypothesis record."""
         if not isinstance(hypothesis, dict) or not str(hypothesis.get("id", "")).strip():
             raise ValueError("hypothesis requires non-empty id")
-        with self._conn:
+        with self.transaction():
             self._conn.execute(
                 """
                 INSERT INTO hypotheses(
@@ -504,7 +543,7 @@ class CognitiveStore:
         src = str(belief.get("source_id") or "").strip()
         if not bid or not prop or not src:
             raise ValueError("belief requires non-empty id, proposition, and source_id")
-        with self._conn:
+        with self.transaction():
             self._conn.execute(
                 """
                 INSERT INTO beliefs(
@@ -576,7 +615,7 @@ class CognitiveStore:
         if not records:
             return []
         row_ids = []
-        with self._conn:
+        with self.transaction():
             next_seq = int(self._conn.execute("SELECT COALESCE(MAX(seq), 0) FROM memory_facts").fetchone()[0]) + 1
             fact_rows = []
             fts_rows = []
@@ -605,7 +644,7 @@ class CognitiveStore:
 
     def delete_fact(self, fact_id):
         """Delete one stored fact atomically from SQLite and FTS5 index."""
-        with self._conn:
+        with self.transaction():
             cur = self._conn.execute("DELETE FROM memory_facts WHERE id = ?", (str(fact_id),))
             self._conn.execute("DELETE FROM memory_facts_fts WHERE id = ?", (str(fact_id),))
         return cur.rowcount > 0
@@ -617,7 +656,7 @@ class CognitiveStore:
 
         def _fts_needs_repair(base_sql, fts_sql, fts_table, base_table):
             try:
-                with self._conn:
+                with self.transaction():
                     self._conn.execute(f"INSERT INTO {fts_table}({fts_table}) VALUES('integrity-check')")
             except sqlite3.DatabaseError:
                 return True
@@ -642,7 +681,7 @@ class CognitiveStore:
             "memory_facts",
         )
         if repaired_facts:
-            with self._conn:
+            with self.transaction():
                 self._conn.execute("DELETE FROM memory_facts_fts")
                 self._conn.execute(
                     "INSERT INTO memory_facts_fts(id, statement, source) SELECT id, statement, source FROM memory_facts"
@@ -655,7 +694,7 @@ class CognitiveStore:
             "beliefs",
         )
         if repaired_beliefs:
-            with self._conn:
+            with self.transaction():
                 self._conn.execute("DELETE FROM beliefs_fts")
                 self._conn.execute(
                     "INSERT INTO beliefs_fts(id, proposition, source_id) SELECT id, proposition, source_id FROM beliefs"
@@ -821,7 +860,7 @@ class CognitiveStore:
         sid = str(source.get("source_id") or "").strip()
         if not sid:
             raise ValueError("source requires non-empty source_id")
-        with self._conn:
+        with self.transaction():
             self._conn.execute(
                 """
                 INSERT INTO sources(source_id, alpha, beta, claims_total, claims_verified, claims_falsified)
@@ -861,7 +900,7 @@ class CognitiveStore:
         """Persist named JSON state (adaptive trust tables, sensor accuracy)."""
         if not isinstance(key, str) or not key.strip():
             raise ValueError("key must be a non-empty string")
-        with self._conn:
+        with self.transaction():
             self._conn.execute(
                 """
                 INSERT INTO trust_meta(key, value_json) VALUES (?, ?)
@@ -883,7 +922,7 @@ class CognitiveStore:
         name = str(skill.get("name") or "").strip()
         if not sid or not name:
             raise ValueError("skill requires non-empty id and name")
-        with self._conn:
+        with self.transaction():
             self._conn.execute(
                 """
                 INSERT INTO skills(
@@ -936,7 +975,7 @@ class CognitiveStore:
         effect = str(edge.get("effect") or "").strip()
         if not cause or not effect:
             raise ValueError("causal edge requires non-empty cause and effect")
-        with self._conn:
+        with self.transaction():
             self._conn.execute(
                 """
                 INSERT INTO causal_edges(cause, effect, status, ate, obs_support, int_support, confounder_note)
@@ -967,7 +1006,7 @@ class CognitiveStore:
 
     def record_commitment(self, session_id, tick, digest, payload):
         """Record an identity/state commitment checkpoint."""
-        with self._conn:
+        with self.transaction():
             cur = self._conn.execute(
                 "INSERT INTO commitments(session_id, tick, digest, payload_json) VALUES (?, ?, ?, ?)",
                 (

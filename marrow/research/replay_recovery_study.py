@@ -74,8 +74,9 @@ def run_study(episode_counts=(1, 10, 100, 1000), repeats=5, seed=91):
         for count in counts:
             db_path = root / f"replay-{count}.sqlite"
             with open_store(db_path) as store:
-                for index in range(count):
-                    _replicate_experience(store, source, index)
+                with store.transaction():
+                    for index in range(count):
+                        _replicate_experience(store, source, index)
 
             samples = []
             for _ in range(repeats):
