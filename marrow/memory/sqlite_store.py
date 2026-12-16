@@ -33,6 +33,23 @@ CREATE TABLE IF NOT EXISTS episodes (
 CREATE INDEX IF NOT EXISTS idx_episodes_env_action ON episodes(env_id, action_schema);
 CREATE INDEX IF NOT EXISTS idx_episodes_session_tick ON episodes(session_id, tick);
 
+CREATE TABLE IF NOT EXISTS episode_experiences (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    planner_mode TEXT NOT NULL,
+    episode_id TEXT NOT NULL,
+    env_id TEXT NOT NULL,
+    variation INTEGER NOT NULL,
+    final_tick INTEGER NOT NULL,
+    solved INTEGER NOT NULL,
+    oracle_json TEXT NOT NULL,
+    trajectory_json TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    UNIQUE(planner_mode, episode_id)
+);
+CREATE INDEX IF NOT EXISTS idx_experiences_session_id ON episode_experiences(session_id, id);
+CREATE INDEX IF NOT EXISTS idx_experiences_mode_id ON episode_experiences(planner_mode, id);
+
 CREATE TABLE IF NOT EXISTS hypotheses (
     id TEXT PRIMARY KEY,
     scope_json TEXT NOT NULL,
@@ -328,6 +345,96 @@ class CognitiveStore:
             }
             for row in rows
         ]
+
+    def log_experience(self, record):
+        """Append a completed episode payload used to reconstruct derived models."""
+        if not isinstance(record, dict):
+            raise ValueError("experience record must be a dict")
+        session_id = str(record.get("session_id") or "").strip()
+        planner_mode = str(record.get("planner_mode") or "").strip()
+        episode_id = str(record.get("episode_id") or "").strip()
+        env_id = str(record.get("env_id") or "").strip()
+        variation = record.get("variation")
+        final_tick = record.get("final_tick")
+        solved = record.get("solved")
+        oracle = record.get("oracle")
+        trajectory = record.get("trajectory")
+        if not session_id or not planner_mode or not episode_id or not env_id:
+            raise ValueError(
+                "experience requires non-empty session_id, planner_mode, episode_id, and env_id"
+            )
+        if isinstance(variation, bool) or not isinstance(variation, int) or variation < 0:
+            raise ValueError("experience variation must be an integer >= 0")
+        if isinstance(final_tick, bool) or not isinstance(final_tick, int) or final_tick < 0:
+            raise ValueError("experience final_tick must be an integer >= 0")
+        if not isinstance(solved, bool):
+            raise ValueError("experience solved must be bool")
+        if not isinstance(oracle, dict) or not isinstance(trajectory, list):
+            raise ValueError("experience oracle must be a dict and trajectory must be a list")
+        oracle_json = json.dumps(oracle, sort_keys=True, allow_nan=False)
+        trajectory_json = json.dumps(trajectory, sort_keys=True, allow_nan=False)
+        with self._conn:
+            cur = self._conn.execute(
+                """
+                INSERT INTO episode_experiences(
+                    session_id, planner_mode, episode_id, env_id, variation, final_tick, solved,
+                    oracle_json, trajectory_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    session_id,
+                    planner_mode,
+                    episode_id,
+                    env_id,
+                    variation,
+                    final_tick,
+                    1 if solved else 0,
+                    oracle_json,
+                    trajectory_json,
+                    float(record.get("created_at", time.time())),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def query_experiences(self, session_id=None, planner_mode=None):
+        """Return completed episode experiences ordered by insertion."""
+        clauses = []
+        params = []
+        if session_id is not None:
+            clauses.append("session_id = ?")
+            params.append(str(session_id))
+        if planner_mode is not None:
+            clauses.append("planner_mode = ?")
+            params.append(str(planner_mode))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM episode_experiences {where} ORDER BY id ASC",
+            params,
+        ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "session_id": row["session_id"],
+                "planner_mode": row["planner_mode"],
+                "episode_id": row["episode_id"],
+                "env_id": row["env_id"],
+                "variation": row["variation"],
+                "final_tick": row["final_tick"],
+                "solved": bool(row["solved"]),
+                "oracle": json.loads(row["oracle_json"]),
+                "trajectory": json.loads(row["trajectory_json"]),
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
+    def latest_experience_id(self, planner_mode):
+        """Return the largest experience row id for a planner mode, or zero."""
+        row = self._conn.execute(
+            "SELECT COALESCE(MAX(id), 0) AS latest_id FROM episode_experiences WHERE planner_mode = ?",
+            (str(planner_mode),),
+        ).fetchone()
+        return int(row["latest_id"])
 
     def upsert_hypothesis(self, hypothesis):
         """Insert or update one predictive hypothesis record."""

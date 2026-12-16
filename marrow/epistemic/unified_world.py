@@ -45,7 +45,26 @@ class UnifiedWorldModel:
         # Domain-agnostic symbolic forward operator rules: (action, changed_pre_items) -> {changed_post_items, hits, reward_sum, solved_hits}
         self._operator_transitions = {}
 
-    def observe_episode(self, trajectory, solved, oracle=None, episode_id="ep"):
+    def clear_derived_state(self):
+        """Clear trajectory-derived tables while retaining hypotheses and causal state."""
+        self._episodes = []
+        self._op_deltas = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+        self._op_deltas_specific = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+        self._sensor_counts = defaultdict(lambda: defaultdict(lambda: [0.5, 0.5]))
+        self._best_sensor_ctx = {}
+        self._decision_alignment = defaultdict(lambda: [0.0, 0.0, 0.0])
+        self._decision_verbs = set()
+        self._decision_has_latent_arg = False
+        self._operator_transitions = {}
+
+    def observe_episode(
+        self,
+        trajectory,
+        solved,
+        oracle=None,
+        episode_id="ep",
+        update_hypotheses=True,
+    ):
         """Ingest one completed trajectory to update transitions, sensors, and alignments."""
         oracle = dict(oracle or {})
         true_z = oracle.get("true_latent")
@@ -70,14 +89,15 @@ class UnifiedWorldModel:
             post = step.get("post_features", {})
             outcome = step["outcome_label"]
 
-            self.hypotheses.observe_transition(
-                step["pre_obs"],
-                step["action"],
-                outcome,
-                episode_id=episode_id,
-                is_intervention=True,
-                tick=idx,
-            )
+            if update_hypotheses:
+                self.hypotheses.observe_transition(
+                    step["pre_obs"],
+                    step["action"],
+                    outcome,
+                    episode_id=episode_id,
+                    is_intervention=True,
+                    tick=idx,
+                )
             self._episodes.append({
                 "episode_id": episode_id,
                 "action_schema": verb,

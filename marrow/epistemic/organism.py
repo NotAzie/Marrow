@@ -96,6 +96,7 @@ class CognitiveOrganism:
         self.tick = 0
         self._skills = []
         self._episodes_cache = []
+        self._trajectory_buffer = []
         self._claims_history = {}
         self._reality_history = {}
         self._learned_probe_acc = {"purified": (1.0, 1.0), "raw": (1.0, 1.0)}
@@ -122,11 +123,61 @@ class CognitiveOrganism:
         self._load_persisted()
 
     def _load_persisted(self):
+        self.tick = 0
+        self.drives = {"epistemic_hunger": 0.6, "energy": 0.1, "safety": 0.1}
+        self._skills = []
+        self._episodes_cache = []
+        self._trajectory_buffer = []
+        self._claims_history = {}
+        self._reality_history = {}
+        self._learned_probe_acc = {"purified": (1.0, 1.0), "raw": (1.0, 1.0)}
+        self._rel_token_rewards = {}
+        self.beliefs = BOCPDTrustEngine()
+        self.hypotheses.load_records([])
+        self.hypotheses.set_feature_mask(None)
+        if self.planner_mode == "unified":
+            self.world_model.clear_derived_state()
+
         planner_state = self.store.load_trust_meta(
             f"planner_rng_state:{self.planner_mode}"
         )
         if planner_state is not None:
             self.planner.load_state(planner_state)
+        runtime_state = self.store.load_trust_meta(
+            f"organism_runtime_state:{self.planner_mode}"
+        )
+        checkpoint_experience_id = 0
+        if runtime_state is not None:
+            if not isinstance(runtime_state, dict):
+                raise ValueError("invalid persisted organism runtime state")
+            experience_id = runtime_state.get("experience_id", 0)
+            if (
+                runtime_state.get("version") not in (1, 2)
+                or isinstance(experience_id, bool)
+                or not isinstance(experience_id, int)
+                or experience_id < 0
+                or isinstance(runtime_state.get("tick"), bool)
+                or not isinstance(runtime_state.get("tick"), int)
+                or runtime_state["tick"] < 0
+                or not isinstance(runtime_state.get("drives"), dict)
+                or not isinstance(runtime_state.get("rel_token_rewards"), dict)
+                or not isinstance(runtime_state.get("claims_history"), dict)
+                or not isinstance(runtime_state.get("reality_history"), dict)
+            ):
+                raise ValueError("invalid persisted organism runtime state")
+            checkpoint_experience_id = experience_id
+            self.tick = runtime_state["tick"]
+            self.drives = dict(runtime_state["drives"])
+            self._rel_token_rewards = dict(runtime_state["rel_token_rewards"])
+            self._claims_history = dict(runtime_state["claims_history"])
+            self._reality_history = dict(runtime_state["reality_history"])
+            feature_mask = runtime_state.get("active_feature_mask")
+            if feature_mask is not None:
+                if not isinstance(feature_mask, list) or any(
+                    not isinstance(feature, str) for feature in feature_mask
+                ):
+                    raise ValueError("invalid persisted hypothesis feature mask")
+                self.hypotheses.set_feature_mask(feature_mask)
         hyps = self.store.load_hypotheses()
         if hyps:
             self.hypotheses.load_records(hyps)
@@ -159,8 +210,53 @@ class CognitiveOrganism:
                 "purified": (float(probe_acc["purified"][0]), float(probe_acc["purified"][1])),
                 "raw": (float(probe_acc["raw"][0]), float(probe_acc["raw"][1])),
             }
+        experiences = self.store.query_experiences(planner_mode=self.planner_mode)
+        if experiences:
+            self._episodes_cache = [
+                {
+                    "episode_id": experience["episode_id"],
+                    "env_id": experience["env_id"],
+                    "action_schema": step["action_schema"],
+                    "pre_features": step["pre_features"],
+                    "outcome_label": step["outcome_label"],
+                    "is_intervention": True,
+                }
+                for experience in experiences
+                for step in experience["trajectory"]
+            ]
+            self._trajectory_buffer = [
+                {
+                    "episode_id": experience["episode_id"],
+                    "solved": experience["solved"],
+                    "steps": experience["trajectory"],
+                }
+                for experience in experiences
+            ]
+            if self.planner_mode == "unified":
+                for experience in experiences:
+                    self.world_model.observe_episode(
+                        experience["trajectory"],
+                        solved=experience["solved"],
+                        oracle=experience["oracle"],
+                        episode_id=experience["episode_id"],
+                        update_hypotheses=(
+                            not bool(hyps)
+                            or experience["id"] > checkpoint_experience_id
+                        ),
+                    )
+        if experiences:
+            session_experiences = [
+                experience
+                for experience in experiences
+                if experience["session_id"] == self.session_id
+            ]
+            experience_tick = max(
+                (experience["final_tick"] for experience in session_experiences),
+                default=0,
+            )
+            self.tick = max(self.tick, experience_tick)
         stored_eps = self.store.query_episodes(limit=2000)
-        if stored_eps:
+        if stored_eps and not experiences:
             self._rebuild_from_episodes(stored_eps)
 
     def _rebuild_from_episodes(self, stored_eps):
@@ -377,10 +473,13 @@ class CognitiveOrganism:
                         app["ctrl_stage"] = 5
 
     def run_episode(self, env, variation=0, regime="train", learn=True, step_limit=20):
-        """Run one complete episode in `env`; mutate memory/beliefs only if `learn=True`."""
+        """Run one episode; persist learned experience and state before returning."""
         env.reset(seed=self.seed, options={"variation": variation, "regime": regime})
         obs = env.observe()
-        episode_id = f"{env.env_id}:{self.session_id}:v{variation}:t{self.tick}"
+        next_experience_id = self.store.latest_experience_id(self.planner_mode) + 1
+        episode_id = (
+            f"{env.env_id}:{self.session_id}:v{variation}:t{self.tick}:e{next_experience_id}"
+        )
         prop_id = f"{env.env_id}:v{variation}:t{self.tick}:target"
 
         trajectory = []
@@ -606,12 +705,39 @@ class CognitiveOrganism:
                         "is_intervention": True,
                     })
 
+            self.store.log_experience({
+                "session_id": self.session_id,
+                "planner_mode": self.planner_mode,
+                "episode_id": episode_id,
+                "env_id": env.env_id,
+                "variation": variation,
+                "final_tick": self.tick,
+                "solved": solved,
+                "oracle": oracle,
+                "trajectory": [
+                    {
+                        "pre_obs": {
+                            "entities": step["pre_obs"].entities,
+                        },
+                        "action": step["action"],
+                        "action_schema": step["action_schema"],
+                        "pre_features": step["pre_features"],
+                        "post_features": step["post_features"],
+                        "outcome_label": step["outcome_label"],
+                        "reward": step["reward"],
+                        "external_score": step["external_score"],
+                    }
+                    for step in trajectory
+                ],
+            })
+
             self._trajectory_buffer = getattr(self, "_trajectory_buffer", [])
             self._trajectory_buffer.append({
                 "episode_id": episode_id,
                 "solved": solved,
                 "steps": trajectory,
             })
+            self.persist()
 
         return {
             "episode_id": episode_id,
@@ -724,6 +850,19 @@ class CognitiveOrganism:
             "purified": list(self._learned_probe_acc["purified"]),
             "raw": list(self._learned_probe_acc["raw"]),
         })
+        self.store.save_trust_meta(
+            f"organism_runtime_state:{self.planner_mode}",
+            {
+                "version": 2,
+                "experience_id": self.store.latest_experience_id(self.planner_mode),
+                "tick": self.tick,
+                "drives": self.drives,
+                "rel_token_rewards": self._rel_token_rewards,
+                "claims_history": self._claims_history,
+                "reality_history": self._reality_history,
+                "active_feature_mask": self.hypotheses.summary()["active_feature_mask"],
+            },
+        )
         for _, _, data in self.causal.graph.edges(data=True):
             self.store.upsert_causal_edge(data)
         for skill in self._skills:

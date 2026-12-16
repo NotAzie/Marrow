@@ -243,47 +243,46 @@ class TestOrganismEndToEndAndSelfImprovement(unittest.TestCase):
                     ) as resumed:
                         self.assertEqual(resumed.planner.export_state(), saved_state)
 
-    def test_epcp_actions_continue_after_checkpoint_restart(self):
+    def test_learned_actions_continue_after_checkpoint_restart_for_each_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             env = CatalystLabEnv(step_limit=20)
-            traces = {}
             try:
-                with CognitiveOrganism(
-                    db_path=root / "warm.db",
-                    seed=31,
-                    planner_mode="epcp",
-                ) as organism:
-                    traces["warm"] = []
-                    for variation in range(2):
-                        result = organism.run_episode(
-                            env,
-                            variation=variation,
-                            regime="train",
-                            learn=True,
-                            step_limit=20,
-                        )
-                        traces["warm"].append(result["actions"])
-                        organism.persist()
-
-                traces["restarted"] = []
-                for variation in range(2):
+                for mode in ("epcp", "unified"):
+                    traces = {}
                     with CognitiveOrganism(
-                        db_path=root / "restarted.db",
+                        db_path=root / f"{mode}-warm.db",
                         seed=31,
-                        planner_mode="epcp",
+                        planner_mode=mode,
                     ) as organism:
-                        result = organism.run_episode(
-                            env,
-                            variation=variation,
-                            regime="train",
-                            learn=True,
-                            step_limit=20,
-                        )
-                        traces["restarted"].append(result["actions"])
-                        organism.persist()
+                        traces["warm"] = []
+                        for variation in range(2):
+                            result = organism.run_episode(
+                                env,
+                                variation=variation,
+                                regime="train",
+                                learn=True,
+                                step_limit=20,
+                            )
+                            traces["warm"].append(result["actions"])
 
-                self.assertEqual(traces["restarted"], traces["warm"])
+                    traces["restarted"] = []
+                    for variation in range(2):
+                        with CognitiveOrganism(
+                            db_path=root / f"{mode}-restarted.db",
+                            seed=31,
+                            planner_mode=mode,
+                        ) as organism:
+                            result = organism.run_episode(
+                                env,
+                                variation=variation,
+                                regime="train",
+                                learn=True,
+                                step_limit=20,
+                            )
+                            traces["restarted"].append(result["actions"])
+
+                    self.assertEqual(traces["restarted"], traces["warm"], mode)
             finally:
                 env.close()
 

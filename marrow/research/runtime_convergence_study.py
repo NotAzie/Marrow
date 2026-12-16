@@ -169,7 +169,6 @@ def _run_agent_episodes(
                             episode, _ = _run_agent_episode(
                                 env, mode, seed, episode_index, organism
                             )
-                            organism.persist()
                             episodes.append(episode)
                 else:
                     with CognitiveOrganism(
@@ -181,7 +180,6 @@ def _run_agent_episodes(
                             episode, _ = _run_agent_episode(
                                 env, mode, seed, episode_index, organism
                             )
-                            organism.persist()
                             episodes.append(episode)
             elif cold_restart_between_episodes:
                 for episode_index in range(episodes_per_organism):
