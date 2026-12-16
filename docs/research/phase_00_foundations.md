@@ -1048,6 +1048,12 @@ episodic and narrative logs and the journal's check-then-append tick invariant;
 concurrent tests preserve 64 entries and admit exactly one same-tick journal
 write. These locks coordinate local processes only and do not coordinate with
 external hosts.
+The CRC-framed runtime event log now sequences simultaneous process publishers
+under the same local advisory-lock primitive, verifying the previous durable
+frame before assigning the next sequence. Eight concurrent processes produced
+64 valid, consecutive, non-duplicated records. A torn final frame is now
+explicitly rejected rather than silently extended into a malformed record;
+repair/recovery of that tail remains an operator/recovery concern.
 The actual `os._exit` test establishes recovery after process termination when
 the OS remains running; it does not establish survival across kernel crash or
 power loss.

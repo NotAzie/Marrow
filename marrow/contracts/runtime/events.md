@@ -10,6 +10,8 @@
 
 **Outputs:** Ordered `RuntimeEvent` records, replay counts, dead-letter fault summaries, and CRC-verified logs.
 
-**Failure modes:** Subscriber exceptions are captured into `dead_letters` rather than aborting subsequent subscribers; invalid arguments raise `ValueError`.
+**Store:** When `log_path` is set, sequence allocation, append, and log reads are serialized by a local advisory lock at `<log_path>.lock`; each publisher derives its next sequence from the last CRC-verified durable frame while holding that lock. An incomplete or corrupt final frame makes `publish` fail closed with `RuntimeError` rather than appending to a torn record or reusing an uncertain sequence. This protects local threads/processes, not writers on remote hosts or filesystems with unsupported lock semantics.
 
-**Invariant:** Persisted event lines include CRC-32 digests so torn crash lines are detected and skipped cleanly without corrupting valid prefix events.
+**Failure modes:** Subscriber exceptions are captured into `dead_letters` rather than aborting subsequent subscribers; invalid arguments raise `ValueError`; incomplete/corrupt final durable frame or filesystem synchronization errors propagate rather than acknowledging the publish.
+
+**Invariant:** Persisted event lines include CRC-32 digests so torn/corrupt records can be detected during replay. New writes do not extend a torn tail; it requires explicit recovery before publication resumes.

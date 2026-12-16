@@ -3,11 +3,12 @@
 import fnmatch
 import json
 import os
+import threading
 import time
 import zlib
 from pathlib import Path
 
-from marrow.storage import fsync_directory, mkdir_durable
+from marrow.storage import advisory_file_lock, fsync_directory, mkdir_durable
 
 
 class RuntimeEvent:
@@ -52,6 +53,7 @@ class EventBus:
         self._subscribers = []  # (priority, sub_id, pattern, handler)
         self._history = []
         self._dead_letters = []
+        self._publish_lock = threading.RLock()
         if self.log_path is not None and self.log_path.is_file():
             records, _ = self.read_log()
             if records:
@@ -77,24 +79,31 @@ class EventBus:
 
     def publish(self, topic, payload=None, trace_id="trace-0", span_id="span-0", cause_seq=None, wall_time=None):
         """Persist event with CRC-32 frame and dispatch deterministically to matching subscribers."""
-        self._seq += 1
-        sim_t = float(self.clock.now()) if self.clock is not None else float(self._seq)
-        wall_t = float(time.monotonic() if wall_time is None else wall_time)
-        ev = RuntimeEvent(
-            seq=self._seq,
-            sim_time=sim_t,
-            wall_time=wall_t,
-            topic=topic,
-            payload=payload,
-            trace_id=trace_id,
-            span_id=span_id,
-            cause_seq=cause_seq,
-        )
-        self._history.append(ev)
-        if len(self._history) > self.max_queue:
-            del self._history[0]
-        if self.log_path is not None:
-            self._append_framed(ev)
+        with self._publish_lock:
+            if self.log_path is None:
+                next_sequence = self._seq + 1
+                ev = self._make_event(
+                    next_sequence, topic, payload, trace_id, span_id, cause_seq, wall_time
+                )
+                self._seq = next_sequence
+            else:
+                lock_path = self.log_path.with_name(self.log_path.name + ".lock")
+                with advisory_file_lock(lock_path):
+                    next_sequence = max(self._seq, self._latest_log_sequence()) + 1
+                    ev = self._make_event(
+                        next_sequence,
+                        topic,
+                        payload,
+                        trace_id,
+                        span_id,
+                        cause_seq,
+                        wall_time,
+                    )
+                    self._append_framed(ev)
+                    self._seq = next_sequence
+            self._history.append(ev)
+            if len(self._history) > self.max_queue:
+                del self._history[0]
 
         for _, sub_id, pattern, handler in list(self._subscribers):
             if fnmatch.fnmatchcase(ev.topic, pattern):
@@ -109,6 +118,61 @@ class EventBus:
                     })
         return ev
 
+    def _make_event(self, seq, topic, payload, trace_id, span_id, cause_seq, wall_time):
+        sim_t = float(self.clock.now()) if self.clock is not None else float(seq)
+        wall_t = float(time.monotonic() if wall_time is None else wall_time)
+        return RuntimeEvent(
+            seq=seq,
+            sim_time=sim_t,
+            wall_time=wall_t,
+            topic=topic,
+            payload=payload,
+            trace_id=trace_id,
+            span_id=span_id,
+            cause_seq=cause_seq,
+        )
+
+    def _latest_log_sequence(self):
+        """Read and validate the final durable event frame while holding the log lock."""
+        if not self.log_path.is_file():
+            return 0
+        with self.log_path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            remaining = handle.tell()
+            if remaining == 0:
+                return 0
+            handle.seek(remaining - 1)
+            if handle.read(1) != b"\n":
+                raise RuntimeError("event log ends in an incomplete frame; recovery required")
+
+            chunks = []
+            while remaining:
+                size = min(8192, remaining)
+                remaining -= size
+                handle.seek(remaining)
+                chunk = handle.read(size)
+                chunks.insert(0, chunk)
+                combined = b"".join(chunks)
+                lines = [line for line in combined.splitlines() if line.strip()]
+                if remaining == 0 or len(lines) >= 2:
+                    break
+
+        try:
+            frame = json.loads(lines[-1])
+            event = frame["event"]
+            expected_crc = int(frame["crc32"])
+            actual_crc = zlib.crc32(
+                json.dumps(event, sort_keys=True, allow_nan=False).encode("utf-8")
+            ) & 0xFFFFFFFF
+            if expected_crc != actual_crc:
+                raise ValueError("CRC mismatch")
+            sequence = event["seq"]
+            if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
+                raise ValueError("invalid sequence")
+            return sequence
+        except (IndexError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"event log final frame is corrupt: {exc}") from exc
+
     def _append_framed(self, ev):
         mkdir_durable(self.log_path.parent)
         raw_body = json.dumps(ev.to_dict(), sort_keys=True, allow_nan=False)
@@ -122,6 +186,13 @@ class EventBus:
 
     def read_log(self):
         """Read CRC-verified events from `log_path`, isolating any torn/corrupt lines."""
+        if self.log_path is None:
+            return [], 0
+        lock_path = self.log_path.with_name(self.log_path.name + ".lock")
+        with advisory_file_lock(lock_path):
+            return self._read_log_locked()
+
+    def _read_log_locked(self):
         if self.log_path is None or not self.log_path.is_file():
             return [], 0
         valid = []

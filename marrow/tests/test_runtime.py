@@ -81,6 +81,53 @@ class TestVersioningAndState(unittest.TestCase):
 
 
 class TestEventBusAndTelemetry(unittest.TestCase):
+    def test_concurrent_process_publishers_preserve_unique_ordered_sequences(self):
+        script = (
+            "import sys\n"
+            "from marrow.runtime.events import EventBus\n"
+            "bus = EventBus(log_path=sys.argv[1])\n"
+            "worker = int(sys.argv[2])\n"
+            "for index in range(8):\n"
+            "    bus.publish('concurrent.event', {'worker': worker, 'index': index})\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "events.jsonl"
+            processes = [
+                subprocess.Popen(
+                    [sys.executable, "-c", script, str(log_path), str(worker)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for worker in range(8)
+            ]
+            results = [process.communicate(timeout=30) for process in processes]
+            failures = [
+                (process.returncode, stderr)
+                for process, (_, stderr) in zip(processes, results)
+                if process.returncode != 0
+            ]
+            records, corrupt = EventBus(log_path=log_path).read_log()
+
+        sequences = [record["seq"] for record in records]
+        self.assertEqual(failures, [])
+        self.assertEqual(corrupt, 0)
+        self.assertEqual(len(records), 64)
+        self.assertEqual(sequences, list(range(1, 65)))
+
+    def test_publish_refuses_to_append_after_an_incomplete_tail_frame(self):
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "events.jsonl"
+            bus = EventBus(log_path=log_path)
+            bus.publish("event.initial")
+            with log_path.open("a", encoding="utf-8") as handle:
+                handle.write('{"torn":')
+
+            with self.assertRaisesRegex(RuntimeError, "incomplete frame"):
+                bus.publish("event.after_torn_frame")
+
+            self.assertTrue(log_path.read_text(encoding="utf-8").endswith('{"torn":'))
+
     def test_event_bus_pubsub_dead_letter_and_crc_recovery(self):
         with tempfile.TemporaryDirectory() as td:
             log_path = Path(td) / "events.jsonl"
