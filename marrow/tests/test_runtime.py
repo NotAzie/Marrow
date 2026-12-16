@@ -83,7 +83,7 @@ class TestVersioningAndState(unittest.TestCase):
 class TestEventBusAndTelemetry(unittest.TestCase):
     def test_metric_counters_reject_non_finite_inputs_and_totals(self):
         registry = MetricsRegistry()
-        for value in (float("nan"), float("inf"), float("-inf"), 10**1000):
+        for value in (float("nan"), float("inf"), float("-inf")):
             with self.subTest(value=repr(value)):
                 with self.assertRaisesRegex(ValueError, "counter increment"):
                     registry.inc("invalid", value)
@@ -93,6 +93,15 @@ class TestEventBusAndTelemetry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "counter total"):
             registry.inc("large", 1e308)
         self.assertEqual(registry.snapshot()["counters"]["large"], 1e308)
+
+    def test_integer_metric_counters_remain_exact_above_float_precision(self):
+        registry = MetricsRegistry()
+        expected = 2**53
+
+        registry.inc("events", expected)
+        registry.inc("events", 1)
+
+        self.assertEqual(registry.snapshot()["counters"]["events"], expected + 1)
 
     def test_concurrent_publish_callbacks_follow_sequence_order(self):
         import threading

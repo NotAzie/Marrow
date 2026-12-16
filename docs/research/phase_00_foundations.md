@@ -1138,12 +1138,13 @@ across processes, and the added serialization has not been benchmarked under
 production load.
 Counter validation had a separate numeric-validity hole: NaN and infinity
 increments produced a permanently non-finite counter, and two finite `1e308`
-increments overflowed the accumulated total to infinity. Counter input
-conversion now rejects non-finite and unrepresentable values, and accumulation
-checks the proposed total before mutation. Regressions verify rejected inputs
+increments overflowed the accumulated total to infinity. Counter validation
+now rejects non-finite float increments, and accumulation checks floating-point
+totals before mutation. Regressions verify rejected inputs
 leave state unchanged and an overflowing increment preserves the last finite
-total. Counters remain floating-point values, so exact integer behavior beyond
-the float precision range is not guaranteed.
+total. Integer-only increments now remain Python integers, preserving exact
+counts above `2**53`; fractional increments use floating-point arithmetic and
+therefore retain its precision limits.
 `Tracer` had an analogous context leak: a second thread's root span inherited
 the first thread's active span as its parent. Span nesting now uses
 `contextvars`, while global ID allocation and the retained-span deque are
