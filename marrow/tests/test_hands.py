@@ -51,6 +51,18 @@ class TestExec(unittest.TestCase):
             )
             for step, expected_directories in actions:
                 with self.subTest(op=step["op"]):
+                    if step["op"] == "write":
+                        with mock.patch.object(
+                            hands_exec,
+                            "atomic_write_bytes",
+                            wraps=hands_exec.atomic_write_bytes,
+                        ) as atomic_write:
+                            result = hands_exec.run(step, state)
+                        self.assertTrue(result["ok"], result["error"])
+                        atomic_write.assert_called_once_with(
+                            root / "nested" / "write.txt", b"written"
+                        )
+                        continue
                     with mock.patch.object(
                         hands_exec,
                         "fsync_directory",
@@ -66,16 +78,20 @@ class TestExec(unittest.TestCase):
     def test_directory_sync_failure_reports_unknown_action_and_checkpoint(self):
         import errno
         from unittest import mock
+        from marrow import storage
         from marrow.hands import exec as hands_exec, rollback
         from marrow.runtime.actions import ActionOutcomeUnknown
 
         with support.temp_dir() as root, support.isolated_store():
             (root / "note.txt").write_text("before", encoding="utf-8")
-            with mock.patch.object(
-                hands_exec,
-                "fsync_directory",
-                side_effect=OSError(errno.EIO, "sync failed"),
-            ):
+            original_sync = storage.fsync_directory
+
+            def fail_sandbox_sync(path):
+                if path == root:
+                    raise OSError(errno.EIO, "sync failed")
+                return original_sync(path)
+
+            with mock.patch.object(storage, "fsync_directory", side_effect=fail_sandbox_sync):
                 with self.assertRaises(ActionOutcomeUnknown) as caught:
                     hands_exec.run(
                         {"op": "write", "args": {"path": "note.txt", "text": "after"}},

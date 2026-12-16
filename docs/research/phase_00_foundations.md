@@ -82,7 +82,7 @@ it.
 | Control theory | State estimation; feedback; controllability; robust/adaptive control; safety constraints | Tick scheduler, watchdog, action/execution loop | Partial: one scalar first-order setpoint update assessed and tested; system-level feedback stability and safety constraints remain unsurveyed |
 | Cybernetics | Feedback-loop analysis; homeostasis; adaptation; requisite variety; controller/environment coupling | Drive regulation and persistent policy loops | Partial: compared the implemented curiosity setpoint loop with homeostatic reinforcement learning; requisite variety, robustness, and controller/environment coupling remain unresearched |
 | Complexity theory | Time/space complexity; sample complexity; scaling; tractability; emergence versus finite-system behavior | Runtime budgets, benchmark interpretation, architecture limits | Not surveyed |
-| Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Partial: protected write-ahead recovery and strict directory-sync paths are implemented and tested; power-loss consistency remains unproven across independent stores; concurrent writers and full multi-root atomicity remain open |
+| Systems theory | Component composition; interfaces; observability; fault propagation; resilience and recovery | Contracts, checkpoints, rollback, persistence | Partial: protected write-ahead recovery, staged sandbox overwrites, strict directory-sync paths, and selected local-writer serialization are implemented and tested; inode metadata preservation, power-loss consistency across independent stores, distributed writers, and full multi-root atomicity remain open |
 | Computation theory | Computability; program semantics; resource-bounded computation; concurrency/distribution; verification limits | Executors, typed tasks, bounded planning | Not surveyed |
 | Causal inference | Causal graphs; identification; confounding; intervention design; counterfactual assumptions; sensitivity analysis | Hypothesis reports and environment experiments | Not surveyed |
 | Decision theory | Utility/risk; Bayesian decision rules; preferences; partial observability; sequential value of information | Goal ranking, drives, abstention | Partial: verified-reward UCB, drive-state/action-constraint separation, and the decision-scoped value-of-information boundary assessed; task-conditioned utility, calibrated risk, and runtime VOI remain unimplemented |
@@ -1029,8 +1029,22 @@ the parent of atomically replaced main state/docs files. Core episodic,
 journal, narrative, and user-channel append/replacement paths also sync their
 parent directories. Executor sandbox mutations now sync file contents and
 affected directories for write, append, journal, split, mkdir, delete, and
-move operations; directory-sync errors propagate into the checkpoint rollback
-path. This improves the write ordering
+move operations; overwrite verbs (`write`, `compose_file`, fetches, and split
+parts) now use the shared same-directory staged replacement helper rather than
+truncating the target in place. Its staging-file sync precedes replacement,
+then the parent directory is synced; injected staging and parent-sync failures
+are covered by the helper's failure tests, and an executor-level parent-sync
+failure remains an unknown action with a usable rollback checkpoint. Append
+and journal remain append-in-place. Atomic replacement changes inode identity
+and does not preserve ACLs, extended attributes, or hard-link relationships;
+these metadata semantics are an explicit limitation, not an atomicity claim.
+The design comparison reused the repository's existing `atomic_write_bytes`
+primitive rather than adding an external atomic-write dependency: its unique
+same-directory staging, permission handling, cleanup/error propagation, and
+failure behavior are already covered in the storage tests, while a second
+writer abstraction would add no transaction across the sandbox and checkpoint
+roots.
+Directory-sync errors propagate into the checkpoint rollback path. This improves the write ordering
 and avoids reporting success after a failed sync call. Other independent
 JSON stores now use the same staged-write primitive: budget, queued tasks,
 belief resolutions, social observations, self-model, semantic facts,

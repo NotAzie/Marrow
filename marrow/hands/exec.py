@@ -15,7 +15,7 @@ from marrow.runtime.actions import (
     ActionRequest,
     action_journal_path,
 )
-from marrow.storage import fsync_directory, mkdir_durable
+from marrow.storage import atomic_write_bytes, fsync_directory, mkdir_durable
 
 _CHARGED_OPS = frozenset({
     "write", "append", "mkdir", "delete", "move", "fetch_url", "fetch_paper",
@@ -288,14 +288,10 @@ def _perform(op, args, state):
             effect = "file updated"
         else:
             effect = "file created"
-        mode = "wb"
+        atomic_write_bytes(path, data)
+        return {"op": op, "path": str(path), "effect": effect, "bytes": len(data)}
     else:
         raise ValueError(f"unimplemented allowed operation {op!r}")
-    with path.open(mode) as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    return {"op": op, "path": str(path), "effect": effect, "bytes": len(data)}
 
 
 def _result(checkpoint_id, observed, error=None, action_id=None):
@@ -328,7 +324,6 @@ def _confine_arguments(op, args):
 
 
 def _write(path, data, op):
-    mkdir_durable(path.parent)
     if path.is_file():
         previous = path.read_bytes()
         if previous == data:
@@ -336,11 +331,7 @@ def _write(path, data, op):
         effect = "file updated"
     else:
         effect = "file created"
-    with path.open("wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    fsync_directory(path.parent)
+    atomic_write_bytes(path, data)
     return {"op": op, "path": str(path), "effect": effect, "bytes": len(data)}
 
 
