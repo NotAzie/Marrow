@@ -367,9 +367,27 @@ class ActionExecutor:
                 f"action {action_id!r} cannot dispatch from state {intent['status']!r}"
             )
 
-        intent = self.store.transition_action_intent(
-            action_id, intent["status"], "DISPATCHING"
-        )
+        try:
+            intent = self.store.transition_action_intent(
+                action_id, intent["status"], "DISPATCHING"
+            )
+        except RuntimeError:
+            current = self.store.get_action_intent(action_id)
+            if current is None:
+                raise
+            if current["status"] == "DISPATCHING":
+                raise ActionInProgress(action_id) from None
+            if current["status"] == "ACKNOWLEDGED" and getattr(
+                adapter, "requires_reconciliation_for_acknowledged", False
+            ):
+                raise ActionRecoveryRequired(action_id) from None
+            if current["status"] in ("ACKNOWLEDGED", "RECONCILED_APPLIED"):
+                return self._receipt(current)
+            if current["status"] == "UNKNOWN":
+                raise ActionOutcomeUnknown(
+                    action_id, "concurrent dispatch left the outcome unresolved"
+                ) from None
+            raise
         request = self._request(intent)
         try:
             result = adapter.dispatch(request)

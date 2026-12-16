@@ -1770,6 +1770,10 @@ reconciler identity and evidence; manual reconciliation and scope abandonment
 are denied unless a trusted authorizer is injected. Environment adapters refuse
 to replay a previously acknowledged result until the environment has been
 resynchronized.
+A forced concurrent same-action claim race also verifies the SQLite compare-and-
+transition boundary: one caller dispatches, while the losing caller receives
+`ActionInProgress` (or the committed receipt if it observes completion) rather
+than a generic state-transition error or duplicate external dispatch.
 
 The kernel tick, `hands.exec`, mutating `EmbodimentToolBus` tools, and
 planner-selected environment steps in `CognitiveOrganism` and `UnifiedOrganism`

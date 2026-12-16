@@ -6,12 +6,14 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
 from marrow.memory.sqlite_store import DB_SCHEMA_VERSION, open_store
 from marrow.runtime.actions import (
     ActionExecutor,
+    ActionInProgress,
     ActionOutcomeUnknown,
     ActionRecoveryRequired,
     ActionReconciliation,
@@ -188,6 +190,96 @@ class TestActionExecutor(unittest.TestCase):
                 [event["to_status"] for event in store.action_event_history("a-1")],
                 ["PREPARED", "DISPATCHING", "ACKNOWLEDGED"],
             )
+
+    def test_concurrent_same_action_claim_dispatches_only_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "actions.db"
+            with open_store(db_path):
+                create_barrier = threading.Barrier(2)
+                dispatch_started = threading.Event()
+                release_dispatch = threading.Event()
+                dispatches = []
+
+                class BarrierStore:
+                    def __init__(self, wrapped_store):
+                        self._store = wrapped_store
+
+                    def __getattr__(self, name):
+                        return getattr(self._store, name)
+
+                    def create_action_intent(self, **kwargs):
+                        intent = self._store.create_action_intent(**kwargs)
+                        create_barrier.wait(timeout=5)
+                        return intent
+
+                class BlockingAdapter:
+                    adapter_id = "concurrent-action"
+                    effect_guarantee = "irreversible"
+                    guarantee_evidence = {}
+
+                    def dispatch(self, request):
+                        dispatches.append(request.action_id)
+                        dispatch_started.set()
+                        if not release_dispatch.wait(5):
+                            raise TimeoutError("test did not release action dispatch")
+                        return {"completed": True}
+
+                adapter = BlockingAdapter()
+                outcomes = []
+                outcome_lock = threading.Lock()
+
+                def execute():
+                    try:
+                        with open_store(db_path) as store:
+                            executor = ActionExecutor(BarrierStore(store))
+                            executor.register(adapter)
+                            result = executor.execute(
+                                "concurrent-id",
+                                adapter.adapter_id,
+                                {"value": "same"},
+                            )
+                    except Exception as exc:
+                        result = exc
+                    with outcome_lock:
+                        outcomes.append(result)
+
+                threads = [
+                    threading.Thread(target=execute)
+                    for _ in range(2)
+                ]
+                for thread in threads:
+                    thread.start()
+
+                started = dispatch_started.wait(5)
+                if not started:
+                    release_dispatch.set()
+                    for thread in threads:
+                        thread.join(6)
+                    self.fail(f"neither caller dispatched; outcomes={outcomes!r}")
+                for _ in range(100):
+                    with outcome_lock:
+                        rejected = [
+                            result for result in outcomes if isinstance(result, Exception)
+                        ]
+                    if rejected:
+                        break
+                    threading.Event().wait(0.01)
+                release_dispatch.set()
+                for thread in threads:
+                    thread.join(5)
+
+        self.assertEqual(len(dispatches), 1)
+        self.assertEqual(len(outcomes), 2)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(
+            sum(isinstance(result, ActionInProgress) for result in outcomes),
+            1,
+            msg=f"unexpected concurrent execution results: {outcomes!r}",
+        )
+        self.assertEqual(
+            sum(not isinstance(result, Exception) for result in outcomes),
+            1,
+        )
 
     def test_lost_acknowledgement_is_unknown_until_reconciled(self):
         with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
