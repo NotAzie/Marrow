@@ -1088,6 +1088,14 @@ frame before assigning the next sequence. Eight concurrent processes produced
 64 valid, consecutive, non-duplicated records. A torn final frame is now
 explicitly rejected rather than silently extended into a malformed record;
 repair/recovery of that tail remains an operator/recovery concern.
+Separately, an attempted 10,000-registration, 32-thread probe reproduced a
+subscriber registry race (`ValueError: list modified during sort`).
+Registration/removal, subscriber snapshotting, history reads, and dead-letter
+reads/writes now share the EventBus in-process reentrant lock. A barrier-based
+16-thread stress regression performs 480 concurrent registrations and
+removals, verifies every ID is unique and every handler receives one event,
+and confirms none receives a later event after removal. Handlers still run
+outside the lock, so a slow callback cannot hold the registry lock.
 On this host, three-repeat median durable event publish cost was 0.667 ms for
 1 event, 0.449 ms/event over 100 events, and 0.222 ms/event over 1,000 events.
 These are local filesystem/lock/fsync measurements only; cached runs and the

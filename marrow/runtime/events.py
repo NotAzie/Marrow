@@ -65,17 +65,19 @@ class EventBus:
             raise ValueError("subscription pattern must be non-empty")
         if not callable(handler):
             raise ValueError("handler must be callable")
-        self._sub_seq += 1
-        sub_id = f"sub-{self._sub_seq}"
-        self._subscribers.append((int(priority), sub_id, pattern.strip(), handler))
-        self._subscribers.sort(key=lambda item: (item[0], item[1]))
+        with self._publish_lock:
+            self._sub_seq += 1
+            sub_id = f"sub-{self._sub_seq}"
+            self._subscribers.append((int(priority), sub_id, pattern.strip(), handler))
+            self._subscribers.sort(key=lambda item: (item[0], item[1]))
         return sub_id
 
     def unsubscribe(self, sub_id):
         """Remove subscriber `sub_id`; returns True if found."""
-        before = len(self._subscribers)
-        self._subscribers = [s for s in self._subscribers if s[1] != sub_id]
-        return len(self._subscribers) < before
+        with self._publish_lock:
+            before = len(self._subscribers)
+            self._subscribers = [s for s in self._subscribers if s[1] != sub_id]
+            return len(self._subscribers) < before
 
     def publish(self, topic, payload=None, trace_id="trace-0", span_id="span-0", cause_seq=None, wall_time=None):
         """Persist event with CRC-32 frame and dispatch deterministically to matching subscribers."""
@@ -104,18 +106,20 @@ class EventBus:
             self._history.append(ev)
             if len(self._history) > self.max_queue:
                 del self._history[0]
+            subscribers = tuple(self._subscribers)
 
-        for _, sub_id, pattern, handler in list(self._subscribers):
+        for _, sub_id, pattern, handler in subscribers:
             if fnmatch.fnmatchcase(ev.topic, pattern):
                 try:
                     handler(ev)
                 except Exception as exc:
-                    self._dead_letters.append({
-                        "seq": ev.seq,
-                        "topic": ev.topic,
-                        "sub_id": sub_id,
-                        "error": f"{type(exc).__name__}: {exc}",
-                    })
+                    with self._publish_lock:
+                        self._dead_letters.append({
+                            "seq": ev.seq,
+                            "topic": ev.topic,
+                            "sub_id": sub_id,
+                            "error": f"{type(exc).__name__}: {exc}",
+                        })
         return ev
 
     def _make_event(self, seq, topic, payload, trace_id, span_id, cause_seq, wall_time):
@@ -218,7 +222,8 @@ class EventBus:
         if self.log_path is not None and self.log_path.is_file():
             records, _ = self.read_log()
         else:
-            records = [ev.to_dict() for ev in self._history]
+            with self._publish_lock:
+                records = [ev.to_dict() for ev in self._history]
         replayed = 0
         for rec in records:
             if rec["seq"] >= from_seq and fnmatch.fnmatchcase(rec["topic"], pattern):
@@ -228,9 +233,15 @@ class EventBus:
 
     def history(self, topic_pattern="*", limit=200):
         """Return recent matching event dicts."""
-        matched = [ev.to_dict() for ev in self._history if fnmatch.fnmatchcase(ev.topic, topic_pattern)]
+        with self._publish_lock:
+            matched = [
+                ev.to_dict()
+                for ev in self._history
+                if fnmatch.fnmatchcase(ev.topic, topic_pattern)
+            ]
         return matched[-limit:]
 
     def dead_letters(self):
         """Return subscriber dispatch failures captured without crashing the bus."""
-        return [dict(item) for item in self._dead_letters]
+        with self._publish_lock:
+            return [dict(item) for item in self._dead_letters]

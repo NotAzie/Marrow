@@ -81,6 +81,52 @@ class TestVersioningAndState(unittest.TestCase):
 
 
 class TestEventBusAndTelemetry(unittest.TestCase):
+    def test_concurrent_subscriptions_are_unique_and_all_receive_published_event(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        bus = EventBus()
+        workers = 16
+        rounds = 30
+        barriers = [threading.Barrier(workers) for _ in range(rounds)]
+        delivered = []
+        original_switch_interval = sys.getswitchinterval()
+
+        def subscribe_worker(worker):
+            ids = []
+            for barrier in barriers:
+                barrier.wait(timeout=5)
+                ids.append(
+                    bus.subscribe(
+                        "stress.event",
+                        lambda _event: delivered.append(worker),
+                        priority=worker % 3,
+                    )
+                )
+            return ids
+
+        try:
+            sys.setswitchinterval(1e-6)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                ids = [
+                    sub_id
+                    for worker_ids in pool.map(subscribe_worker, range(workers))
+                    for sub_id in worker_ids
+                ]
+            bus.publish("stress.event")
+            delivered_count = len(delivered)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                removed = list(pool.map(bus.unsubscribe, ids))
+            bus.publish("stress.event")
+        finally:
+            sys.setswitchinterval(original_switch_interval)
+
+        self.assertEqual(len(ids), workers * rounds)
+        self.assertEqual(len(set(ids)), len(ids))
+        self.assertEqual(delivered_count, workers * rounds)
+        self.assertTrue(all(removed))
+        self.assertEqual(len(delivered), delivered_count)
+
     def test_concurrent_process_loggers_preserve_records_and_unique_sequences(self):
         script = (
             "import sys\n"
