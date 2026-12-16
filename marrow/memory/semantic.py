@@ -1,27 +1,19 @@
 """Source-cited fact store. Contract: contracts/memory/semantic.md"""
 
-import contextlib
 import hashlib
 import json
 import math
 import os
 import re
-import threading
 from pathlib import Path
 
-from marrow.storage import atomic_write_text, mkdir_durable
-
-try:
-    import fcntl as _fcntl
-except ImportError:
-    _fcntl = None
+from marrow.storage import advisory_file_lock, atomic_write_text
 
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
 _WORD = re.compile(r"[a-z0-9]+")
 _FACT_ID = re.compile(r"fact-([1-9][0-9]*)")
 _FINGERPRINT_CACHE = None
-_LOCAL_WRITE_LOCK = threading.RLock()
 
 
 def write(fact, source):
@@ -40,7 +32,8 @@ def write(fact, source):
     if not 0.0 <= confidence <= 1.0:
         raise ValueError(f"fact confidence {confidence} outside [0.0, 1.0]")
 
-    with _store_lock():
+    lock_path = _store_path().parent / "checkpoints" / ".semantic-store.lock"
+    with advisory_file_lock(lock_path):
         records = _load()
         fact_id = _next_fact_id(records)
         records.append(
@@ -132,7 +125,8 @@ def prune(threshold):
     if not 0.0 <= threshold <= 1.0:
         raise ValueError(f"threshold {threshold} outside [0.0, 1.0]")
 
-    with _store_lock():
+    lock_path = _store_path().parent / "checkpoints" / ".semantic-store.lock"
+    with advisory_file_lock(lock_path):
         records = _load()
         kept = [record for record in records if record["confidence"] >= threshold]
         removed = [record["id"] for record in records if record["confidence"] < threshold]
@@ -143,22 +137,6 @@ def prune(threshold):
 def _store_path():
     root = Path(os.environ.get("MARROW_DATA", DEFAULT_STORE))
     return root / "semantic.json"
-
-
-@contextlib.contextmanager
-def _store_lock():
-    with _LOCAL_WRITE_LOCK:
-        if _fcntl is None:
-            yield
-            return
-        lock_dir = _store_path().parent / "checkpoints"
-        mkdir_durable(lock_dir)
-        with (lock_dir / ".semantic-store.lock").open("a+", encoding="utf-8") as handle:
-            _fcntl.flock(handle.fileno(), _fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                _fcntl.flock(handle.fileno(), _fcntl.LOCK_UN)
 
 
 def _next_fact_id(records):

@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-from marrow.storage import atomic_write_text, fsync_directory, mkdir_durable
+from marrow.storage import advisory_file_lock, atomic_write_text, fsync_directory, mkdir_durable
 
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
@@ -35,13 +35,15 @@ def reply(text):
 
     path = _path("outbox.jsonl")
     mkdir_durable(path.parent)
-    delivery_id = f"out-{_count(path) + 1}"
-    record = {"id": delivery_id, "text": text}
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    fsync_directory(path.parent)
+    lock_path = path.parent / "checkpoints" / ".user-channel.lock"
+    with advisory_file_lock(lock_path):
+        delivery_id = f"out-{_count(path) + 1}"
+        record = {"id": delivery_id, "text": text}
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        fsync_directory(path.parent)
     return delivery_id
 
 

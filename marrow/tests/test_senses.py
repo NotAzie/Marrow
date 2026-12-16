@@ -1,6 +1,8 @@
 """Contract tests for senses/. One TestCase per module; contracts/senses/."""
 
 import json
+import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -357,6 +359,45 @@ class TestUser(unittest.TestCase):
             delivered = [json.loads(line) for line in (root / "outbox.jsonl").read_text().splitlines()]
             self.assertEqual([record["text"] for record in delivered], ["one", "two"])
             self.assertEqual([record["id"] for record in delivered], [first, second])
+
+    def test_concurrent_replies_keep_unique_delivery_ids_and_all_records(self):
+        script = (
+            "import sys\n"
+            "from marrow.senses.user import reply\n"
+            "worker = sys.argv[1]\n"
+            "for index in range(8):\n"
+            "    print(reply(f'{worker} message {index}'))\n"
+        )
+        with support.isolated_store() as root:
+            processes = [
+                subprocess.Popen(
+                    [sys.executable, "-c", script, str(worker)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for worker in range(8)
+            ]
+            results = [process.communicate(timeout=30) for process in processes]
+            failures = [
+                (process.returncode, stderr)
+                for process, (_, stderr) in zip(processes, results)
+                if process.returncode != 0
+            ]
+            ids = [line for stdout, _ in results for line in stdout.splitlines()]
+            records = [
+                json.loads(line)
+                for line in (root / "outbox.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+
+        self.assertEqual(failures, [])
+        self.assertEqual(len(records), 64)
+        self.assertEqual(len(set(ids)), 64)
+        self.assertEqual({record["id"] for record in records}, set(ids))
+        self.assertEqual(
+            set(ids),
+            {f"out-{index}" for index in range(1, 65)},
+        )
 
 
 if __name__ == "__main__":

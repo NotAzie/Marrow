@@ -1,49 +1,15 @@
 """Proposal-only safe self-improvement protocol."""
 
-from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
-import threading
 from pathlib import Path
 
-from marrow.storage import atomic_write_text, mkdir_durable
-
-
-_MUTATION_LOCK = threading.RLock()
+from marrow.storage import advisory_file_lock, atomic_write_text, mkdir_durable
 
 
 def _store():
     return Path(os.environ.get("MARROW_DATA", str(Path(__file__).resolve().parents[1] / "data")))
-
-
-@contextmanager
-def _store_lock():
-    store = _store()
-    mkdir_durable(store)
-    with _MUTATION_LOCK, (store / "improvement.lock").open("a+b") as lock:
-        if os.name == "nt":
-            import msvcrt
-
-            lock.seek(0, os.SEEK_END)
-            if lock.tell() == 0:
-                lock.write(b"\0")
-                lock.flush()
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def _load():
@@ -223,7 +189,7 @@ def propose(title, mechanism, experiment):
     mechanism = _copy(mechanism)
     experiment = _copy(experiment)
     digest = _proposal_digest(title, mechanism, experiment)
-    with _store_lock():
+    with advisory_file_lock(_store() / "improvement.lock"):
         model = _load()
         proposal_id = f"proposal-{model['next']}"
         while proposal_id in model["proposals"]:
@@ -260,7 +226,7 @@ def evaluate(proposal_id, evaluation):
     if any(field not in evaluation for field in required):
         raise ValueError("evaluation requires suite, passed, primary, and safety")
     evaluation = _validate_evaluation(evaluation)
-    with _store_lock():
+    with advisory_file_lock(_store() / "improvement.lock"):
         model = _load()
         proposal = model["proposals"].get(proposal_id)
         if proposal is None:
@@ -296,7 +262,7 @@ def promote(proposal_id, authority):
         authority.get("suite_digest"), "authority suite_digest",
     )
     authority["suite_digest"] = suite_digest
-    with _store_lock():
+    with advisory_file_lock(_store() / "improvement.lock"):
         model = _load()
         proposal = model["proposals"].get(proposal_id)
         if proposal is None:

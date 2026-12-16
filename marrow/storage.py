@@ -1,9 +1,14 @@
 """Shared atomic-write and filesystem synchronization primitives."""
 
+import contextlib
 import os
 import stat
 import tempfile
+import threading
 from pathlib import Path
+
+_FILE_LOCKS = {}
+_FILE_LOCKS_GUARD = threading.Lock()
 
 
 def fsync_directory(path):
@@ -31,6 +36,41 @@ def mkdir_durable(path):
         if not path.is_dir():
             raise
     fsync_directory(parent)
+
+
+@contextlib.contextmanager
+def advisory_file_lock(path):
+    """Serialize a critical section across threads and local OS processes."""
+    path = Path(path)
+    key = str(path.resolve())
+    with _FILE_LOCKS_GUARD:
+        local_lock = _FILE_LOCKS.setdefault(key, threading.RLock())
+
+    with local_lock:
+        mkdir_durable(path.parent)
+        with path.open("a+b") as handle:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"\0")
+                    handle.flush()
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                try:
+                    yield
+                finally:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def atomic_write_text(path, text, encoding="utf-8"):
