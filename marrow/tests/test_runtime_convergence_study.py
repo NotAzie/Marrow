@@ -35,6 +35,40 @@ class TestRuntimeConvergenceStudy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "replications"):
             run_study(replications=0)
 
+    def test_persistent_sequence_uses_seed_clustered_intervals(self):
+        result = run_study(
+            seed_start=31,
+            replications=2,
+            environments=("catalyst_lab",),
+            episodes_per_organism=2,
+        )
+
+        self.assertFalse(result["protocol"]["cold_restart_between_episodes"])
+        self.assertEqual(result["protocol"]["variations"], [0, 1])
+        for comparison in result["comparisons"]:
+            self.assertEqual(len(comparison["episodes"]), 4)
+            self.assertIsNone(comparison["summary"]["destroyed_wilson95"])
+            self.assertEqual(len(comparison["summary"]["by_episode_index"]), 2)
+            self.assertEqual(comparison["summary"]["agent_count"], 2)
+
+    def test_cold_restart_sequence_reloads_persisted_organism(self):
+        result = run_study(
+            seed_start=31,
+            replications=1,
+            environments=("catalyst_lab",),
+            episodes_per_organism=2,
+            cold_restart_between_episodes=True,
+        )
+
+        self.assertTrue(result["protocol"]["cold_restart_between_episodes"])
+        self.assertEqual(result["protocol"]["variations"], [0, 1])
+        for comparison in result["comparisons"]:
+            self.assertEqual(len(comparison["episodes"]), 2)
+            self.assertEqual(
+                [episode["episode_index"] for episode in comparison["episodes"]],
+                [0, 1],
+            )
+
     def test_study_can_reverse_action_order_adversarially(self):
         result = run_study(
             seed_start=31,

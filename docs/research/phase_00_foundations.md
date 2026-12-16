@@ -1518,6 +1518,39 @@ and
 `python -m marrow.research.runtime_convergence_study --seed-start 100 --replications 100 --environments catalyst_lab`.
 Add `--reverse-actions` to reproduce the adversarial-order runs.
 
+**Persistent-learning comparison:** the runner also supports five episodes per
+seeded organism, either in one process or with a close/reopen of the same
+durable store after each episode. Each organism sees variations 0–4 in order;
+both conditions use the same seed and variation sequence, with no consolidation
+call between episodes. Across ten seeds (31–40), the observed episode-level
+outcomes were:
+
+| Environment | Mode | Warm solved / 50 | Warm destroyed / 50 | Restart solved / 50 | Restart destroyed / 50 |
+|---|---|---:|---:|---:|---:|
+| CausalLab | EPCP | 50 | 0 | 50 | 0 |
+| CausalLab | Unified active inference | 21 | 7 | 25 | 4 |
+| CausalLab | Unified cortex | 17 | 5 | 17 | 5 |
+| CatalystLab | EPCP | 21 | 6 | 22 | 5 |
+| CatalystLab | Unified active inference | 29 | 3 | 21 | 1 |
+| CatalystLab | Unified cortex | 12 | 1 | 12 | 1 |
+
+These are correlated episodes; the study reports per-variation intervals
+across the ten independent seed clusters and intervals for whether an agent
+experienced any destruction. Warm/restart outcome divergence in the two
+`CognitiveOrganism` modes is a persistence/reproducibility signal, not proof
+of a single cause. `CognitiveOrganism.run_episode` updates in-memory planner
+state and logs episodes, while persistence/consolidation is a separate
+operation; its planner RNG also has no serialized state. By contrast, the
+unified-cortex outcomes matched in this sample. The next investigation is to
+identify exactly which learned state is intentionally durable, which is
+reconstructible, and which is currently lost across restart, then test
+uninterrupted and resumed trajectories against an explicit equivalence
+criterion.
+
+Reproduce the five-episode persistence comparison with
+`python -m marrow.research.runtime_convergence_study --seed-start 31 --replications 10 --episodes-per-organism 5`; add
+`--cold-restart-between-episodes` for the restart condition.
+
 **Interpretation and next experiment:** the candidate-order tie-break removes
 the observed lexical bias, but it does not supply a formal or learned hazard
 guarantee. Results support complementary planner and perception capabilities,

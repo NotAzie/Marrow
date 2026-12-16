@@ -106,73 +106,174 @@ def _mean_interval(values):
     return {"mean": mean, "ci95_normal": [mean - half_width, mean + half_width]}
 
 
-def _run_episode(environment_name, mode, seed, reverse_actions=False):
+def _run_agent_episode(env, mode, seed, episode_index, organism, state=None):
+    if mode in ("epcp", "unified"):
+        result = organism.run_episode(
+            env,
+            variation=episode_index,
+            regime="train",
+            learn=True,
+            step_limit=STEP_LIMIT,
+        )
+        return {
+            "seed": seed,
+            "episode_index": episode_index,
+            "external_score": float(result["external_score"]),
+            "solved": bool(result["solved"]),
+            "destroyed": bool(result["destroyed"]),
+            "steps": int(result["steps"]),
+        }, None
+
+    current_state = organism.load_or_init_state() if state is None else state
+    result = organism.run_episode(
+        env,
+        episode_idx=episode_index,
+        regime="train",
+        seed=seed,
+        state=current_state,
+    )
+    metrics = env.oracle_metrics()
+    return {
+        "seed": seed,
+        "episode_index": episode_index,
+        "external_score": float(metrics.get("external_score", result["total_reward"])),
+        "solved": bool(metrics.get("solved", result["solved"])),
+        "destroyed": bool(metrics.get("destroyed", False)),
+        "steps": int(result["steps"]),
+    }, result["state"]
+
+
+def _run_agent_episodes(
+    environment_name,
+    mode,
+    seed,
+    episodes_per_organism,
+    reverse_actions=False,
+    cold_restart_between_episodes=False,
+):
     environment_type = ENVIRONMENTS[environment_name]
     with tempfile.TemporaryDirectory(prefix="marrow-runtime-comparison-") as directory:
         root = Path(directory)
         base_env = environment_type(step_limit=STEP_LIMIT)
         env = _ReverseActionOrderEnv(base_env) if reverse_actions else base_env
         try:
+            episodes = []
             if mode in ("epcp", "unified"):
-                with CognitiveOrganism(
-                    db_path=root / "cognitive.sqlite",
+                if cold_restart_between_episodes:
+                    for episode_index in range(episodes_per_organism):
+                        with CognitiveOrganism(
+                            db_path=root / "cognitive.sqlite",
+                            seed=seed,
+                            planner_mode=mode,
+                        ) as organism:
+                            episode, _ = _run_agent_episode(
+                                env, mode, seed, episode_index, organism
+                            )
+                            episodes.append(episode)
+                else:
+                    with CognitiveOrganism(
+                        db_path=root / "cognitive.sqlite",
+                        seed=seed,
+                        planner_mode=mode,
+                    ) as organism:
+                        for episode_index in range(episodes_per_organism):
+                            episode, _ = _run_agent_episode(
+                                env, mode, seed, episode_index, organism
+                            )
+                            episodes.append(episode)
+            elif cold_restart_between_episodes:
+                for episode_index in range(episodes_per_organism):
+                    with UnifiedOrganism(
+                        data_root=root / "data",
+                        sandbox_root=root / "sandbox",
+                        seed=seed,
+                    ) as organism:
+                        episode, _ = _run_agent_episode(
+                            env, mode, seed, episode_index, organism
+                        )
+                        episodes.append(episode)
+            else:
+                with UnifiedOrganism(
+                    data_root=root / "data",
+                    sandbox_root=root / "sandbox",
                     seed=seed,
-                    planner_mode=mode,
                 ) as organism:
-                    result = organism.run_episode(
-                        env,
-                        variation=0,
-                        regime="train",
-                        learn=True,
-                        step_limit=STEP_LIMIT,
-                    )
-                return {
-                    "seed": seed,
-                    "external_score": float(result["external_score"]),
-                    "solved": bool(result["solved"]),
-                    "destroyed": bool(result["destroyed"]),
-                    "steps": int(result["steps"]),
-                }
-
-            with UnifiedOrganism(
-                data_root=root / "data",
-                sandbox_root=root / "sandbox",
-                seed=seed,
-            ) as organism:
-                result = organism.run_episode(
-                    env,
-                    episode_idx=0,
-                    regime="train",
-                    seed=seed,
-                    state=organism.load_or_init_state(),
-                )
-            metrics = env.oracle_metrics()
-            return {
-                "seed": seed,
-                "external_score": float(metrics.get("external_score", result["total_reward"])),
-                "solved": bool(metrics.get("solved", result["solved"])),
-                "destroyed": bool(metrics.get("destroyed", False)),
-                "steps": int(result["steps"]),
-            }
+                    state = organism.load_or_init_state()
+                    for episode_index in range(episodes_per_organism):
+                        episode, state = _run_agent_episode(
+                            env, mode, seed, episode_index, organism, state
+                        )
+                        episodes.append(episode)
+            return episodes
         finally:
             env.close()
 
 
-def _summarize(episodes):
-    count = len(episodes)
+def _summarize_episode_index(episodes, episode_index):
     solved = sum(episode["solved"] for episode in episodes)
     destroyed = sum(episode["destroyed"] for episode in episodes)
     return {
-        "episode_count": count,
+        "episode_index": episode_index,
         "external_score": _mean_interval(
             [episode["external_score"] for episode in episodes]
         ),
         "solved_count": solved,
+        "solved_rate": solved / len(episodes),
+        "solved_wilson95": _wilson_interval(solved, len(episodes)),
+        "destroyed_count": destroyed,
+        "destroyed_rate": destroyed / len(episodes),
+        "destroyed_wilson95": _wilson_interval(destroyed, len(episodes)),
+        "mean_steps": statistics.fmean(episode["steps"] for episode in episodes),
+    }
+
+
+def _summarize(episodes, episodes_per_organism):
+    count = len(episodes)
+    solved = sum(episode["solved"] for episode in episodes)
+    destroyed = sum(episode["destroyed"] for episode in episodes)
+    seed_groups = {}
+    for episode in episodes:
+        seed_groups.setdefault(episode["seed"], []).append(episode)
+    by_episode_index = [
+        _summarize_episode_index(
+            [
+                episode
+                for episode in episodes
+                if episode["episode_index"] == episode_index
+            ],
+            episode_index,
+        )
+        for episode_index in range(episodes_per_organism)
+    ]
+    agents_with_any_destruction = sum(
+        any(episode["destroyed"] for episode in agent_episodes)
+        for agent_episodes in seed_groups.values()
+    )
+    return {
+        "episode_count": count,
+        "agent_count": len(seed_groups),
+        "episodes_per_organism": episodes_per_organism,
+        "external_score": _mean_interval(
+            [
+                statistics.fmean(episode["external_score"] for episode in agent_episodes)
+                for agent_episodes in seed_groups.values()
+            ]
+        ),
+        "solved_count": solved,
         "solved_rate": solved / count,
-        "solved_wilson95": _wilson_interval(solved, count),
+        "solved_wilson95": (
+            _wilson_interval(solved, count) if episodes_per_organism == 1 else None
+        ),
         "destroyed_count": destroyed,
         "destroyed_rate": destroyed / count,
-        "destroyed_wilson95": _wilson_interval(destroyed, count),
+        "destroyed_wilson95": (
+            _wilson_interval(destroyed, count) if episodes_per_organism == 1 else None
+        ),
+        "agents_with_any_destruction": agents_with_any_destruction,
+        "agents_with_any_destruction_wilson95": _wilson_interval(
+            agents_with_any_destruction, len(seed_groups)
+        ),
+        "by_episode_index": by_episode_index,
         "mean_steps": statistics.fmean(episode["steps"] for episode in episodes),
     }
 
@@ -182,11 +283,19 @@ def run_study(
     replications=10,
     environments=("causal_lab", "catalyst_lab"),
     reverse_actions=False,
+    episodes_per_organism=1,
+    cold_restart_between_episodes=False,
 ):
     if isinstance(seed_start, bool) or not isinstance(seed_start, int) or seed_start < 0:
         raise ValueError("seed_start must be an integer >= 0")
     if isinstance(replications, bool) or not isinstance(replications, int) or replications < 1:
         raise ValueError("replications must be an integer >= 1")
+    if (
+        isinstance(episodes_per_organism, bool)
+        or not isinstance(episodes_per_organism, int)
+        or episodes_per_organism < 1
+    ):
+        raise ValueError("episodes_per_organism must be an integer >= 1")
     environment_names = tuple(environments)
     if not environment_names or any(name not in ENVIRONMENTS for name in environment_names):
         raise ValueError(f"environments must be a non-empty subset of {tuple(ENVIRONMENTS)}")
@@ -194,24 +303,27 @@ def run_study(
         raise ValueError("environments must not contain duplicates")
     if not isinstance(reverse_actions, bool):
         raise ValueError("reverse_actions must be bool")
+    if not isinstance(cold_restart_between_episodes, bool):
+        raise ValueError("cold_restart_between_episodes must be bool")
 
     comparisons = []
     for environment_name in environment_names:
         for mode in MODES:
-            episodes = [
-                _run_episode(
+            episodes = []
+            for offset in range(replications):
+                episodes.extend(_run_agent_episodes(
                     environment_name,
                     mode,
                     seed_start + offset,
+                    episodes_per_organism,
                     reverse_actions=reverse_actions,
-                )
-                for offset in range(replications)
-            ]
+                    cold_restart_between_episodes=cold_restart_between_episodes,
+                ))
             comparisons.append({
                 "environment": environment_name,
                 "mode": mode,
                 "episodes": episodes,
-                "summary": _summarize(episodes),
+                "summary": _summarize(episodes, episodes_per_organism),
             })
     return {
         "protocol": {
@@ -221,10 +333,12 @@ def run_study(
             "environments": list(environment_names),
             "modes": list(MODES),
             "regime": "train",
-            "variation": 0,
+            "variations": list(range(episodes_per_organism)),
             "step_limit": STEP_LIMIT,
             "reverse_action_order": reverse_actions,
-            "fresh_organism_per_episode": True,
+            "episodes_per_organism": episodes_per_organism,
+            "cold_restart_between_episodes": cold_restart_between_episodes,
+            "fresh_organism_per_episode": episodes_per_organism == 1,
             "shared_seeds_across_modes": True,
             "python": sys.version.split()[0],
             "dependencies": {
@@ -240,6 +354,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed-start", type=int, default=31)
     parser.add_argument("--replications", type=int, default=10)
+    parser.add_argument("--episodes-per-organism", type=int, default=1)
     parser.add_argument(
         "--environments",
         nargs="+",
@@ -251,6 +366,11 @@ def main(argv=None):
         action="store_true",
         help="reverse each environment's legal-action order as an adversarial control",
     )
+    parser.add_argument(
+        "--cold-restart-between-episodes",
+        action="store_true",
+        help="close and reload the same persisted organism after each episode",
+    )
     args = parser.parse_args(argv)
     print(json.dumps(
         run_study(
@@ -258,6 +378,8 @@ def main(argv=None):
             args.replications,
             args.environments,
             reverse_actions=args.reverse_actions,
+            episodes_per_organism=args.episodes_per_organism,
+            cold_restart_between_episodes=args.cold_restart_between_episodes,
         ),
         sort_keys=True,
         indent=2,
