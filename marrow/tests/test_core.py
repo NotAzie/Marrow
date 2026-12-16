@@ -151,6 +151,30 @@ class TestDrives(unittest.TestCase):
 
 
 class TestRng(unittest.TestCase):
+    def test_state_round_trips_through_json_and_continues_the_stream(self):
+        import json
+        from marrow.core.rng import Rng
+
+        original = Rng(1701)
+        for _ in range(23):
+            original.pick(range(97))
+        state = json.loads(json.dumps(original.export_state()))
+        expected = [original.pick(range(97)) for _ in range(20)]
+
+        resumed = Rng(0)
+        resumed.load_state(state)
+
+        self.assertEqual(
+            [resumed.pick(range(97)) for _ in range(20)],
+            expected,
+        )
+
+    def test_load_state_rejects_malformed_state(self):
+        from marrow.core.rng import Rng
+
+        with self.assertRaisesRegex(ValueError, "invalid RNG state"):
+            Rng(1).load_state({"version": 999, "internal": [], "gauss_next": None})
+
     def test_same_seed_same_sequence(self):
         from marrow.core.rng import Rng
         seq = ["a", "b", "c"]

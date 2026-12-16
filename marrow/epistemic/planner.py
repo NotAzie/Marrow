@@ -269,6 +269,14 @@ class EPCPPlanner:
         self.risk_penalty = float(risk_penalty)
         self._rng = Rng(seed)
 
+    def export_state(self):
+        return {"rng": self._rng.export_state()}
+
+    def load_state(self, state):
+        if not isinstance(state, dict) or set(state) != {"rng"}:
+            raise ValueError("invalid EPCP planner state")
+        self._rng.load_state(state["rng"])
+
     def select_action(self, observation, legal_actions, context=None):
         """Score every legal action by E[U] + lambda * gated_EIG - risk and pick best."""
         if not legal_actions:
@@ -500,6 +508,14 @@ class ThompsonPlanner:
 
     def __init__(self, seed=7):
         self._rng = Rng(seed)
+
+    def export_state(self):
+        return {"rng": self._rng.export_state()}
+
+    def load_state(self, state):
+        if not isinstance(state, dict) or set(state) != {"rng"}:
+            raise ValueError("invalid Thompson planner state")
+        self._rng.load_state(state["rng"])
 
     def select_action(self, observation, legal_actions, context=None):
         """Sample transition outcome distributions from Dirichlet/Beta posteriors."""

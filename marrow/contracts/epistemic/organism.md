@@ -11,4 +11,4 @@
 
 **Failure modes:** Invalid `planner_mode` (must be `"epcp"`, `"thompson"`, or `"unified"`), negative hyperparameters, or stepping unclosed/invalid environments raise `ValueError`.
 
-**Invariant:** Learning (`learn=False`) never mutates `CognitiveStore`, hypotheses, skills, or source reliability during held-out evaluation; every persisted state survives process restart via SQLite WAL.
+**Invariant:** Learning (`learn=False`) never mutates `CognitiveStore`, hypotheses, skills, or source reliability during held-out evaluation. `persist()` stores the active planner RNG state alongside the learned records, allowing that planner stream to resume after reopening the same database. The unified planner's derived transition, sensor, and decision-alignment tables are not yet restored from SQLite and remain a known persistence gap.

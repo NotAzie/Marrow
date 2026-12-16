@@ -44,6 +44,7 @@ class TestRuntimeConvergenceStudy(unittest.TestCase):
         )
 
         self.assertFalse(result["protocol"]["cold_restart_between_episodes"])
+        self.assertTrue(result["protocol"]["cognitive_checkpoint_after_each_episode"])
         self.assertEqual(result["protocol"]["variations"], [0, 1])
         for comparison in result["comparisons"]:
             self.assertEqual(len(comparison["episodes"]), 4)
@@ -61,6 +62,7 @@ class TestRuntimeConvergenceStudy(unittest.TestCase):
         )
 
         self.assertTrue(result["protocol"]["cold_restart_between_episodes"])
+        self.assertTrue(result["protocol"]["cognitive_checkpoint_after_each_episode"])
         self.assertEqual(result["protocol"]["variations"], [0, 1])
         for comparison in result["comparisons"]:
             self.assertEqual(len(comparison["episodes"]), 2)

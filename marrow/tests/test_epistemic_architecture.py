@@ -221,6 +221,72 @@ class TestEpistemicPrimitives(unittest.TestCase):
 
 
 class TestOrganismEndToEndAndSelfImprovement(unittest.TestCase):
+    def test_persist_restores_planner_rng_stream_for_each_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "planner-rng.db"
+            for mode in ("epcp", "thompson", "unified"):
+                with self.subTest(mode=mode):
+                    with CognitiveOrganism(
+                        db_path=db_path,
+                        seed=11,
+                        planner_mode=mode,
+                    ) as organism:
+                        for _ in range(17):
+                            organism.planner._rng.pick(range(101))
+                        organism.persist()
+                        saved_state = organism.planner.export_state()
+
+                    with CognitiveOrganism(
+                        db_path=db_path,
+                        seed=11,
+                        planner_mode=mode,
+                    ) as resumed:
+                        self.assertEqual(resumed.planner.export_state(), saved_state)
+
+    def test_epcp_actions_continue_after_checkpoint_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = CatalystLabEnv(step_limit=20)
+            traces = {}
+            try:
+                with CognitiveOrganism(
+                    db_path=root / "warm.db",
+                    seed=31,
+                    planner_mode="epcp",
+                ) as organism:
+                    traces["warm"] = []
+                    for variation in range(2):
+                        result = organism.run_episode(
+                            env,
+                            variation=variation,
+                            regime="train",
+                            learn=True,
+                            step_limit=20,
+                        )
+                        traces["warm"].append(result["actions"])
+                        organism.persist()
+
+                traces["restarted"] = []
+                for variation in range(2):
+                    with CognitiveOrganism(
+                        db_path=root / "restarted.db",
+                        seed=31,
+                        planner_mode="epcp",
+                    ) as organism:
+                        result = organism.run_episode(
+                            env,
+                            variation=variation,
+                            regime="train",
+                            learn=True,
+                            step_limit=20,
+                        )
+                        traces["restarted"].append(result["actions"])
+                        organism.persist()
+
+                self.assertEqual(traces["restarted"], traces["warm"])
+            finally:
+                env.close()
+
     def test_organism_persists_across_restarts_and_transfers_in_code_arena(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "org.db"

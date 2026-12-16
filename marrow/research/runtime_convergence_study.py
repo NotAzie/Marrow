@@ -169,6 +169,7 @@ def _run_agent_episodes(
                             episode, _ = _run_agent_episode(
                                 env, mode, seed, episode_index, organism
                             )
+                            organism.persist()
                             episodes.append(episode)
                 else:
                     with CognitiveOrganism(
@@ -180,6 +181,7 @@ def _run_agent_episodes(
                             episode, _ = _run_agent_episode(
                                 env, mode, seed, episode_index, organism
                             )
+                            organism.persist()
                             episodes.append(episode)
             elif cold_restart_between_episodes:
                 for episode_index in range(episodes_per_organism):
@@ -337,6 +339,7 @@ def run_study(
             "step_limit": STEP_LIMIT,
             "reverse_action_order": reverse_actions,
             "episodes_per_organism": episodes_per_organism,
+            "cognitive_checkpoint_after_each_episode": True,
             "cold_restart_between_episodes": cold_restart_between_episodes,
             "fresh_organism_per_episode": episodes_per_organism == 1,
             "shared_seeds_across_modes": True,

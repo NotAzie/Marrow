@@ -14,13 +14,56 @@ class Rng:
     """Rng(seed). Every random draw in the organism goes through this class.
 
     Draws come from one `random.Random` instance seeded once, so a given seed
-    and call sequence reproduce the same results in any process.
+    and call sequence reproduce the same results in any process. State can be
+    exported and restored to continue a persisted random stream.
     """
 
     def __init__(self, seed):
         if isinstance(seed, bool) or not isinstance(seed, int):
             raise TypeError("seed must be an int")
         self._random = random.Random(seed)
+
+    def export_state(self):
+        """Return JSON-compatible state for exact continuation of this stream."""
+        version, internal, gauss_next = self._random.getstate()
+        return {
+            "version": version,
+            "internal": list(internal),
+            "gauss_next": gauss_next,
+        }
+
+    def load_state(self, state):
+        """Restore a state produced by `export_state`, rejecting malformed values."""
+        if not isinstance(state, dict) or set(state) != {
+            "version",
+            "internal",
+            "gauss_next",
+        }:
+            raise ValueError("invalid RNG state")
+        version = state["version"]
+        internal = state["internal"]
+        gauss_next = state["gauss_next"]
+        if (
+            isinstance(version, bool)
+            or not isinstance(version, int)
+            or not isinstance(internal, list)
+            or any(isinstance(value, bool) or not isinstance(value, int) for value in internal)
+            or (
+                gauss_next is not None
+                and (
+                    isinstance(gauss_next, bool)
+                    or not isinstance(gauss_next, float)
+                    or not math.isfinite(gauss_next)
+                )
+            )
+        ):
+            raise ValueError("invalid RNG state")
+        candidate = random.Random()
+        try:
+            candidate.setstate((version, tuple(internal), gauss_next))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid RNG state") from exc
+        self._random.setstate(candidate.getstate())
 
     def choice(self, seq):
         """One element of `seq`, uniformly."""

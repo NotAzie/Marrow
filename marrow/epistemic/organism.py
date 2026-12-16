@@ -122,6 +122,11 @@ class CognitiveOrganism:
         self._load_persisted()
 
     def _load_persisted(self):
+        planner_state = self.store.load_trust_meta(
+            f"planner_rng_state:{self.planner_mode}"
+        )
+        if planner_state is not None:
+            self.planner.load_state(planner_state)
         hyps = self.store.load_hypotheses()
         if hyps:
             self.hypotheses.load_records(hyps)
@@ -705,7 +710,11 @@ class CognitiveOrganism:
         }
 
     def persist(self):
-        """Persist hypotheses, adaptive trust, causal edges, skills, and commitment digest."""
+        """Persist planner, hypothesis, trust, causal, skill, and commitment state."""
+        self.store.save_trust_meta(
+            f"planner_rng_state:{self.planner_mode}",
+            self.planner.export_state(),
+        )
         for rec in self.hypotheses.export_records():
             self.store.upsert_hypothesis(rec)
         for src in self.beliefs.source_trust_report().values():

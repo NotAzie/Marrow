@@ -25,6 +25,14 @@ class UnifiedActiveInferencePlanner:
         self.risk_penalty = float(risk_penalty)
         self._rng = Rng(seed)
 
+    def export_state(self):
+        return {"rng": self._rng.export_state()}
+
+    def load_state(self, state):
+        if not isinstance(state, dict) or set(state) != {"rng"}:
+            raise ValueError("invalid unified active-inference planner state")
+        self._rng.load_state(state["rng"])
+
     def select_action(self, observation, legal_actions, context=None):
         """Maximize E[Utility(pi)] + lambda * EIG(pi) - Risk(pi) over 1- and 2-step belief rollouts."""
         if not legal_actions:

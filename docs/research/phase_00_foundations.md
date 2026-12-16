@@ -1520,32 +1520,34 @@ Add `--reverse-actions` to reproduce the adversarial-order runs.
 
 **Persistent-learning comparison:** the runner also supports five episodes per
 seeded organism, either in one process or with a close/reopen of the same
-durable store after each episode. Each organism sees variations 0–4 in order;
-both conditions use the same seed and variation sequence, with no consolidation
-call between episodes. Across ten seeds (31–40), the observed episode-level
-outcomes were:
+durable store after each episode. `CognitiveOrganism.persist()` is called after
+each episode in both conditions; warm organisms continue in memory, while the
+restart condition reloads the durable state. Each organism sees variations 0–4
+in order, with no consolidation call between episodes. Across ten seeds
+(31–40), the observed episode-level outcomes were:
 
 | Environment | Mode | Warm solved / 50 | Warm destroyed / 50 | Restart solved / 50 | Restart destroyed / 50 |
 |---|---|---:|---:|---:|---:|
 | CausalLab | EPCP | 50 | 0 | 50 | 0 |
-| CausalLab | Unified active inference | 21 | 7 | 25 | 4 |
+| CausalLab | Unified active inference | 21 | 7 | 14 | 4 |
 | CausalLab | Unified cortex | 17 | 5 | 17 | 5 |
-| CatalystLab | EPCP | 21 | 6 | 22 | 5 |
+| CatalystLab | EPCP | 21 | 6 | 21 | 6 |
 | CatalystLab | Unified active inference | 29 | 3 | 21 | 1 |
 | CatalystLab | Unified cortex | 12 | 1 | 12 | 1 |
 
 These are correlated episodes; the study reports per-variation intervals
 across the ten independent seed clusters and intervals for whether an agent
-experienced any destruction. Warm/restart outcome divergence in the two
-`CognitiveOrganism` modes is a persistence/reproducibility signal, not proof
-of a single cause. `CognitiveOrganism.run_episode` updates in-memory planner
-state and logs episodes, while persistence/consolidation is a separate
-operation; its planner RNG also has no serialized state. By contrast, the
-unified-cortex outcomes matched in this sample. The next investigation is to
-identify exactly which learned state is intentionally durable, which is
-reconstructible, and which is currently lost across restart, then test
-uninterrupted and resumed trajectories against an explicit equivalence
-criterion.
+experienced any destruction. Unified active-inference outcome divergence is a
+persistence/reproducibility signal, not proof of a single cause. Planner RNG
+state is now serialized by `persist()`. In a paired action-level check over the
+same seeds and variations, EPCP traces matched exactly after checkpoint/restart
+for all 10 seeds in both environments, while Unified active-inference traces
+differed for all 10 seeds in both. The source inspection identifies an
+unpersisted cause: the unified planner depends on `UnifiedWorldModel`
+transition, sensor, and decision-alignment tables that `_load_persisted` does
+not reconstruct. Unified-cortex outcomes matched in this sample. The next step
+is to make the world-model state durable/reconstructible, then repeat exact
+trajectory equivalence and longer-run checks.
 
 Reproduce the five-episode persistence comparison with
 `python -m marrow.research.runtime_convergence_study --seed-start 31 --replications 10 --episodes-per-organism 5`; add
