@@ -1628,3 +1628,54 @@ general safety claim. Formal shielding, risk-tier calibration, broader
 environment profiles, failure-recovery behavior, and long-duration
 cross-environment stress tests remain open. No Phase 0 completion claim is
 warranted.
+
+## Unified Experience Replay Scaling (`2026-12-06`)
+
+### Research comparison
+
+The current replayable experience journal is a simple event-sourcing design:
+it preserves the source trajectories and reconstructs derived world-model
+state at startup. This avoids treating a separately written derived-model
+snapshot as authoritative, but recovery work grows with retained experience.
+Periodic snapshots could bound replay work, at the cost of introducing a
+second consistency boundary. SQLite's transaction documentation specifies
+that a single `BEGIN`/`COMMIT` is atomic and that nested work should use
+savepoints; separate implicit transactions do not form one atomic checkpoint
+([SQLite transaction control](https://www.sqlite.org/lang_transaction.html)).
+
+### Measurement
+
+`python -m marrow.research.replay_recovery_study` creates isolated journals
+whose records replicate a real four-transition CatalystLab episode, then
+measures fresh `CognitiveOrganism` initialization and full experience replay.
+The benchmark uses five same-process reopen samples per size except the
+10,000-row stress point (three samples); OS caches are not cleared.
+
+| Experiences | Replayed transitions | Median recovery | DB/WAL bytes |
+|---:|---:|---:|---:|
+| 1 | 4 | 0.000935 s | 155,648 |
+| 10 | 40 | 0.002254 s | 196,608 |
+| 100 | 400 | 0.014282 s | 565,248 |
+| 1,000 | 4,000 | 0.145866 s | 4,341,760 |
+| 10,000 | 40,000 | 1.566853 s | 42,008,576 |
+
+These results show approximately linear replay cost through 40,000 transitions
+on this host, not a portable performance guarantee. Repeated copies of one
+short trajectory are useful for controlled volume but do not represent
+distributional or long-trajectory diversity. The benchmark reports full
+startup/replay time, not an isolated inner-loop microbenchmark.
+
+### Decision and remaining work
+
+The evidence supports keeping the replay journal as the source of truth at
+these measured sizes; it does not yet justify adding derived-state snapshots.
+Large history latency targets and memory usage are not yet specified, and the
+synthetic replay distribution limits generalization. Next, group each
+completed episode's journal rows and its organism state/commitment into one
+SQLite transaction, with injected-failure tests proving all-or-none recovery.
+`CognitiveStore` currently sets WAL `synchronous=NORMAL`; SQLite documents
+that NORMAL omits a WAL sync at each commit, so recent committed transactions
+may roll back after power loss even though database consistency is preserved
+([SQLite WAL](https://www.sqlite.org/wal.html)). Power-loss durability remains
+a distinct policy decision and must not be conflated with transaction
+atomicity.
