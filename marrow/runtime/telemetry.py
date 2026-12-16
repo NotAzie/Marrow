@@ -46,7 +46,7 @@ class StructuredLogger:
                 else:
                     out[k] = self._redact(v)
             return out
-        if isinstance(value, list):
+        if isinstance(value, (list, tuple)):
             return [self._redact(x) for x in value]
         return value
 

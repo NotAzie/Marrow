@@ -20,3 +20,5 @@
 **Failure modes:** Invalid severity levels or non-finite metric samples raise `ValueError`; incomplete/corrupt log tails and filesystem failures propagate.
 
 **Invariant:** Sensitive keys (`password`, `token`, `secret`, `api_key`, `authorization`) are redacted before storage; span IDs use deterministic hashing without nondeterministic RNG APIs; retained persisted records have ordered unique sequence numbers among local writers.
+
+Redaction recursively traverses dictionaries and list/tuple values; tuples are normalized to JSON arrays before they are retained or serialized.

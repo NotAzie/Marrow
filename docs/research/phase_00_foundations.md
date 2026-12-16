@@ -1131,6 +1131,10 @@ Finally, mutating the nested `fields` dict in a returned logger record changed
 the logger's in-memory ring while leaving its persisted record untouched.
 `log` and `tail` now return detached deep copies, with a regression covering
 mutations through both paths and from the original input object.
+Redaction also missed secret-bearing dictionaries nested inside tuples even
+though Python's JSON encoder serializes tuples as arrays. A direct disk probe
+confirmed the token reached the log; tuple contents are now recursively
+redacted and normalized to lists, with ring and rotated-log assertions.
 The same probe found retained trace attributes were aliased to both the
 context-manager record and the returned `spans()` shallow copies. Tracer now
 copies nested attributes on input and retention and returns detached snapshots;

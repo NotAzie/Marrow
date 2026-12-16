@@ -434,15 +434,24 @@ class TestEventBusAndTelemetry(unittest.TestCase):
                         "loaded config",
                         trace_id=inner["trace_id"],
                         span_id=inner["span_id"],
-                        fields={"api_key": "super-secret-value", "mode": "safe"},
+                        fields={
+                            "api_key": "super-secret-value",
+                            "mode": "safe",
+                            "nested": ({"authorization": "tuple-secret"},),
+                        },
                     )
             for i in range(12):
                 logger.log("INFO", "spin", f"msg-{i}", fields={"payload": "z" * 40})
             self.assertTrue((Path(td) / "runtime.jsonl.1").is_file())
             first = logger.tail(n=20)[0]
             self.assertEqual(first["fields"]["api_key"], "[REDACTED]")
+            self.assertEqual(
+                first["fields"]["nested"],
+                [{"authorization": "[REDACTED]"}],
+            )
             disk_txt = log_path.read_text(encoding="utf-8") + (Path(td) / "runtime.jsonl.1").read_text(encoding="utf-8")
             self.assertNotIn("super-secret-value", disk_txt)
+            self.assertNotIn("tuple-secret", disk_txt)
 
             snap = metrics.snapshot()
             self.assertAlmostEqual(snap["histograms"]["span.outer.seconds"]["mean"], 0.75, places=6)
