@@ -118,6 +118,47 @@ class TestInformationGainSelectionStudy(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, key):
                     run_confirmatory(thresholds)
 
+
+@unittest.skipUnless(HAS_STATISTICS, "install requirements-statistics.txt for this study")
+class TestPermutationDependenceStudy(unittest.TestCase):
+    def test_null_generators_are_reproducible_and_have_expected_shapes(self):
+        import numpy as np
+        from marrow.research.permutation_dependence_study import (
+            FEATURE_COUNT,
+            SAMPLE_SIZE,
+            _generate_null_data,
+        )
+
+        for dependent in (False, True):
+            with self.subTest(dependent=dependent):
+                first = _generate_null_data(81, dependent)
+                second = _generate_null_data(81, dependent)
+                np.testing.assert_array_equal(first[0], second[0])
+                np.testing.assert_array_equal(first[1], second[1])
+                self.assertEqual(first[0].shape, (SAMPLE_SIZE, FEATURE_COUNT))
+                self.assertEqual(first[1].shape, (SAMPLE_SIZE,))
+                self.assertTrue(np.isin(first[0], (0, 1)).all())
+                self.assertTrue(np.isin(first[1], (0, 1)).all())
+
+    def test_small_pilot_reproduces_recorded_fixed_seed_rates(self):
+        from marrow.research.permutation_dependence_study import run_study
+
+        result = run_study("pilot")
+
+        self.assertEqual(result["cases"]["iid_null"]["rejections"], 11)
+        self.assertEqual(
+            result["cases"]["independent_markov_null"]["rejections"],
+            82,
+        )
+        self.assertFalse(result["production_change_recommended"])
+        self.assertIn("synthetic", result["limits"])
+
+    def test_unknown_phase_is_rejected(self):
+        from marrow.research.permutation_dependence_study import run_study
+
+        with self.assertRaisesRegex(ValueError, "phase"):
+            run_study("unregistered")
+
 class TestCalibrationStudy(unittest.TestCase):
     def test_population_error_is_zero_for_calibrated_forecasts(self):
         from marrow.research.calibration_study import _population_error

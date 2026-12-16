@@ -677,6 +677,32 @@ in-sample descriptive ranking. Any further calibration study requires a new
 predeclared protocol; this result remains synthetic and does not address
 dependence, real histories, distribution shift, or causality.
 
+**Adversarial dependence stress protocol:** SciPy documents the `pairings`
+permutation as appropriate for association tests, but row-wise reassignment
+requires the paired observations to be exchangeable under the null. Winkler
+et al. ([2014](https://doi.org/10.1016/j.neuroimage.2014.01.060)) explain
+that serial autocorrelation violates this assumption and discuss specialized
+permutation schemes for restricted designs; those methods are not a generic
+repair for arbitrary episode dependence. To measure this specific failure
+mode, compare independent Bernoulli rows against an independent-null pair of
+binary Markov histories, each with persistence 0.85, using 50 rows, eight
+searched features, SciPy's max-MI `pairings` test, and alpha 0.05. Before
+confirmation, freeze 1,000 replications per condition, 999 row permutations,
+dataset seeds starting at 2,000,000, and permutation seeds starting at
+3,000,000; report 95% Wilson intervals. The diagnostic criterion is that the
+IID interval includes 0.05 while the Markov-null lower bound exceeds 0.05.
+This is a stress test of the exchangeability assumption, not an evaluation or
+proposal for a dependence correction.
+
+**Exploratory pilot (not confirmatory evidence):** on the first 200 seeds with
+199 permutations per dataset, the IID control rejected 11 times (0.055; 95%
+Wilson CI [0.03099, 0.09579]) and the independent Markov null rejected 82
+times (0.41; [0.34416, 0.47924]). The stark contrast is consistent with the
+documented exchangeability failure, but the pilot is not used as a validity
+claim. Reproduce this pilot and the disjoint confirmation with
+[`permutation_dependence_study.py`](../../marrow/research/permutation_dependence_study.py);
+the study deliberately changes no production inference or hypothesis ranking.
+
 SciPy and NumPy are isolated in `requirements-statistics.txt` for this
 offline study only; neither becomes a MARROW runtime dependency. Even a
 positive synthetic result would not justify changing production ranking or
