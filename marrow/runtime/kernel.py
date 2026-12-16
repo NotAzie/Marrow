@@ -11,6 +11,7 @@ from marrow.core.state import State
 from marrow.core.tick import run_tick
 from marrow.epistemic.beliefs_v2 import BOCPDTrustEngine
 from marrow.hands import checkpoint
+from marrow.learning.cortex import LearningCortex
 from marrow.memory.cortex import MemoryCortex
 from marrow.memory.sqlite_store import open_store
 from marrow.perception.cortex import PerceptualCortex
@@ -69,6 +70,7 @@ class RuntimeKernel:
         self.cortex = PerceptualCortex()
         self.rep = RepresentationCortex(seed=self.seed)
         self.mem = MemoryCortex(seed=self.seed)
+        self.learner = LearningCortex(seed=self.seed)
         self._plugin_heal_attempts = {}
         self._maint_cfg = {
             "max_sandbox_bytes": 64 * 1024 * 1024,
@@ -202,6 +204,19 @@ class RuntimeKernel:
                     loaded.self_model.pop("memory_summary", None)
                     self._write_state(loaded)
                     self.events.publish("runtime.mem_healed", {"error": str(exc)})
+            if "learning_state" in loaded.self_model:
+                try:
+                    raw_lrn = loaded.self_model["learning_state"]
+                    if not isinstance(raw_lrn, dict):
+                        raise ValueError(f"learning_state must be dict, got {type(raw_lrn).__name__}")
+                    self.learner.load_state(raw_lrn)
+                except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                    self.logger.log("WARN", "kernel", "Corrupt learning_state quarantined and reinitialized", fields={"error": str(exc)})
+                    self.learner = LearningCortex(seed=self.seed)
+                    loaded.self_model["learning_state"] = self.learner.export_state()
+                    loaded.self_model.pop("learning_summary", None)
+                    self._write_state(loaded)
+                    self.events.publish("runtime.learner_healed", {"error": str(exc)})
             return loaded
         drives = dict(default_drives or {"curiosity": 0.6, "safety": 0.9, "energy": 0.4})
         state = State(drives=drives, memory_ref=f"mem:{self.seed}", self_model={}, goal_queue=[], tick=0, seed=self.seed)
@@ -2046,8 +2061,11 @@ class RuntimeKernel:
             decay_rate=self.mem.forgetting.decay,
             lability_window=self.mem.reconsolidation.lability_window,
         )
-        if isinstance(state.self_model.get("memory_state"), dict):
-            mem.load_state(state.self_model["memory_state"])
+        if "memory_state" in state.self_model:
+            raw = state.self_model["memory_state"]
+            if not isinstance(raw, dict):
+                raise ValueError("Corrupt non-dict memory_state in State")
+            mem.load_state(raw)
         return mem
 
     def remember_episode_mem(
@@ -2177,6 +2195,96 @@ class RuntimeKernel:
         if out_box["report"]["quarantined_ids"] or out_box["report"]["restored_ids"] or out_box["report"]["fts_repaired"]:
             self.events.publish("memory.repaired", {"tick": state.tick, "quarantined": len(out_box["report"]["quarantined_ids"])})
         return next_state, out_box["report"]
+
+    def _clone_learner(self, state):
+        lrn = LearningCortex(
+            obs_dim=self.learner.obs_dim,
+            latent_dim=self.learner.latent_dim,
+            n_actions=self.learner.n_actions,
+            n_clusters=self.learner.n_clusters,
+            seed=self.learner.seed,
+        )
+        if "learning_state" in state.self_model:
+            raw = state.self_model["learning_state"]
+            if not isinstance(raw, dict):
+                raise ValueError("Corrupt non-dict learning_state in State")
+            lrn.load_state(raw)
+        else:
+            lrn.active.strategy = self.learner.active.strategy
+            lrn.self_improver.min_val_gain = self.learner.self_improver.min_val_gain
+        return lrn
+
+    def learn_step_tx(
+        self,
+        state,
+        x_t,
+        x_next=None,
+        action=None,
+        reward=None,
+        done=False,
+        label=None,
+        is_intervention=False,
+        negatives=None,
+    ):
+        """Execute closed-loop online/SSL/RL/causal learning update inside an atomic 2PC transaction."""
+        out_box = {}
+
+        def _lrn_work(cur_st, _ctx):
+            lrn = self._clone_learner(cur_st)
+            res = lrn.observe_transition(
+                x_t=x_t,
+                x_next=x_next,
+                action=action,
+                reward=reward,
+                done=done,
+                label=label,
+                is_intervention=is_intervention,
+                negatives=negatives,
+            )
+            new_sm = dict(cur_st.self_model)
+            new_sm["learning_state"] = lrn.export_state()
+            new_sm["learning_summary"] = lrn.summary()
+            out_box["lrn"] = lrn
+            out_box["res"] = res
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        next_state = self.step_transaction(state, _lrn_work, name="learn_step_tx")
+        self.learner = out_box["lrn"]
+        return next_state, out_box["res"]
+
+    def self_improve_learner_tx(self, state, train_samples, val_samples, epochs=10):
+        """Run held-out validation-gated learning self-improvement inside a single atomic 2PC transaction."""
+        out_box = {}
+
+        def _imp_work(cur_st, _ctx):
+            lrn = self._clone_learner(cur_st)
+            res = lrn.self_improve(train_samples, val_samples, epochs=epochs)
+            new_sm = dict(cur_st.self_model)
+            new_sm["learning_state"] = lrn.export_state()
+            new_sm["learning_summary"] = lrn.summary()
+            out_box["lrn"] = lrn
+            out_box["res"] = res
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        next_state = self.step_transaction(state, _imp_work, name="self_improve_learner_tx")
+        self.learner = out_box["lrn"]
+        if out_box["res"]["promoted"]:
+            self.events.publish("learning.self_improved", {"tick": state.tick, "candidate": out_box["res"]["candidate"]})
+        return next_state, out_box["res"]
 
     def remember_fact(self, state, statement, source="experience", confidence=1.0, metadata=None):
         """Durably commit an atomic tick-stamped declarative fact into persistent store + 2PC state."""

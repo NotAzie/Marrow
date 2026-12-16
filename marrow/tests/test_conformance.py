@@ -110,6 +110,10 @@ MODULES = (
     "representation/graphs.py",
     "representation/schemas.py",
     "representation/cortex.py",
+    "learning/parametric.py",
+    "learning/interactive.py",
+    "learning/continual.py",
+    "learning/cortex.py",
     "config.py",
     "storage.py",
     "main.py",
@@ -490,6 +494,31 @@ SIGNATURES = {
     },
     "representation/cortex.py": {
         "RepresentationCortex": ("latent_dim", "vsa_dim", "seed", "max_traces"),
+    },
+    "learning/parametric.py": {
+        "OnlineLinearLearner": ("input_dim", "output_dim", "task", "lr", "l2", "grad_clip", "ewc_lambda"),
+        "MLPNetwork": ("input_dim", "hidden_dim", "output_dim", "task", "lr", "l2", "grad_clip", "seed"),
+        "StreamingKMeans": ("n_clusters", "dim", "lr", "seed"),
+        "ContrastivePredictiveLearner": ("obs_dim", "latent_dim", "lr", "l2", "seed"),
+        "SharedTrunkMultitaskLearner": ("input_dim", "hidden_dim", "lr", "l2", "seed"),
+        "ReptileMetaLearner": ("input_dim", "hidden_dim", "output_dim", "task", "meta_lr", "inner_lr", "inner_steps", "seed"),
+    },
+    "learning/interactive.py": {
+        "TemporalDifferenceLearner": ("n_actions", "feature_dim", "lr", "gamma", "trace_decay", "epsilon", "seed"),
+        "ActorCriticLearner": ("n_actions", "feature_dim", "actor_lr", "critic_lr", "gamma", "seed"),
+        "DAggerImitationLearner": ("feature_dim", "n_actions", "lr", "beta_decay", "seed"),
+        "MasteryCurriculumScheduler": ("task_tiers", "mastery_threshold", "regress_threshold", "window"),
+        "PrototypicalFewShotLearner": ("feature_dim", "temperature"),
+        "AttributeZeroShotLearner": ("feature_dim", "attr_dim", "lr", "l2"),
+        "InterventionalCausalLearner": ("feature_dim", "outcome_dim", "task", "lr", "l2"),
+        "ActiveQuerySelector": ("strategy",),
+    },
+    "learning/continual.py": {
+        "ContinualLearner": ("input_dim", "hidden_dim", "output_dim", "task", "lr", "ewc_lambda", "replay_capacity", "seed"),
+        "SelfImprovingLearner": ("min_val_gain",),
+    },
+    "learning/cortex.py": {
+        "LearningCortex": ("obs_dim", "latent_dim", "n_actions", "n_clusters", "seed"),
     },
     "config.py": {"settings": ("env",)},
     "storage.py": {

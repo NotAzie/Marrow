@@ -1,0 +1,15 @@
+# learning/continual.py
+
+**Purpose:** Implement continual/lifelong consolidation via Elastic Weight Consolidation plus deterministic reservoir replay (`ContinualLearner`), and validation-gated transactional self-improvement with atomic rollback (`SelfImprovingLearner`).
+
+**Signature:**
+- `ContinualLearner(input_dim, hidden_dim=16, output_dim=1, task="classification", lr=0.08, ewc_lambda=25.0, replay_capacity=256, seed=17)`
+- `SelfImprovingLearner(min_val_gain=0.01)`
+
+**Inputs:** Sequential labeled domain tasks, disjoint training and validation sample splits, and optional candidate hyperparameter configs.
+
+**Outputs:** Consolidated models, forgetting/backward-transfer reports, validation diagnostics, and promoted/rolled-back improvement logs.
+
+**Failure modes:** Empty tasks/splits, non-finite hyperparameters, or invalid state dicts raise `ValueError`; degraded optimization candidates trigger strict snapshot rollback.
+
+**Invariant:** Pure Python stdlib + `marrow.*`, Fisher anchor accumulation with seeded replay, and zero-regression held-out promotion gating.
