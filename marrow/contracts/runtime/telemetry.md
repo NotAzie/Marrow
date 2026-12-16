@@ -13,7 +13,7 @@
 
 **Store:** A configured rotating JSONL sink serializes sequence allocation, rotation, and append under a local advisory lock. The next sequence is recovered from the current and retained rotated files, so multiple local processes share one monotonically increasing sequence. A corrupt or incomplete retained tail fails closed rather than continuing with ambiguous ordering. File writes are flushed but are not fsynced per record; this sink is diagnostic telemetry, not a durable event journal.
 
-**Concurrency:** `MetricsRegistry` serializes counter increments, gauge writes, histogram observations, and snapshots within one process. It does not coordinate metric state across processes; aggregate metrics require an external collector or explicit merge.
+**Concurrency:** `MetricsRegistry` serializes counter increments, gauge writes, histogram observations, and snapshots within one process. It does not coordinate metric state across processes; aggregate metrics require an external collector or explicit merge. `Tracer` uses context-local nesting so concurrent threads/tasks do not become false parent/child spans, while span ID allocation and retained-span access are synchronized.
 
 **Failure modes:** Invalid severity levels or non-finite metric samples raise `ValueError`; incomplete/corrupt log tails and filesystem failures propagate.
 

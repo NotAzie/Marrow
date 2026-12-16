@@ -1121,6 +1121,12 @@ verifies all 32,000 increments and takes concurrent snapshots while 32
 per-worker gauge/histogram entries are created. This does not aggregate metrics
 across processes, and the added serialization has not been benchmarked under
 production load.
+`Tracer` had an analogous context leak: a second thread's root span inherited
+the first thread's active span as its parent. Span nesting now uses
+`contextvars`, while global ID allocation and the retained-span deque are
+locked. A deterministic two-thread interleaving verifies independent roots,
+valid same-context nesting, and distinct span IDs; async task behavior is
+provided by `ContextVar` propagation but has not been separately stress-tested.
 The actual `os._exit` test establishes recovery after process termination when
 the OS remains running; it does not establish survival across kernel crash or
 power loss.

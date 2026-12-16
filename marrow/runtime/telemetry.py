@@ -1,6 +1,7 @@
 """Structured rotating JSONL logging, OpenTelemetry-style spans, and quantile metrics. Contract: contracts/runtime/telemetry.md"""
 
 import contextlib
+import contextvars
 import hashlib
 import json
 import math
@@ -237,13 +238,16 @@ class Tracer:
         self.clock = clock
         self.metrics = metrics
         self._seq = 0
-        self._stack = []
+        self._stack = contextvars.ContextVar("marrow_tracer_stack", default=())
         self._spans = deque(maxlen=int(max_spans))
+        self._lock = threading.RLock()
 
     def _next_id(self, prefix, label):
-        self._seq += 1
-        digest = hashlib.sha256(f"{prefix}:{self._seq}:{label}".encode("utf-8")).hexdigest()[:12]
-        return f"{prefix}-{self._seq}-{digest}"
+        with self._lock:
+            self._seq += 1
+            sequence = self._seq
+        digest = hashlib.sha256(f"{prefix}:{sequence}:{label}".encode("utf-8")).hexdigest()[:12]
+        return f"{prefix}-{sequence}-{digest}"
 
     def _now(self):
         return float(self.clock.now()) if self.clock is not None else time.monotonic()
@@ -251,7 +255,8 @@ class Tracer:
     @contextlib.contextmanager
     def start_span(self, name, attributes=None, trace_id=None):
         """Context-managed trace span tracking parent linkage, elapsed duration, and failure status."""
-        parent = self._stack[-1] if self._stack else None
+        stack = self._stack.get()
+        parent = stack[-1] if stack else None
         tid = trace_id or (parent["trace_id"] if parent else self._next_id("tr", name))
         sid = self._next_id("sp", name)
         rec = {
@@ -266,7 +271,7 @@ class Tracer:
             "error": None,
             "attributes": dict(attributes or {}),
         }
-        self._stack.append(rec)
+        token = self._stack.set(stack + (rec,))
         try:
             yield rec
         except Exception as exc:
@@ -274,10 +279,11 @@ class Tracer:
             rec["error"] = f"{type(exc).__name__}: {exc}"
             raise
         finally:
-            self._stack.pop()
+            self._stack.reset(token)
             rec["end"] = self._now()
             rec["duration_s"] = max(0.0, rec["end"] - rec["start"])
-            self._spans.append(rec)
+            with self._lock:
+                self._spans.append(rec)
             if self.metrics is not None:
                 self.metrics.observe(f"span.{rec['name']}.seconds", rec["duration_s"])
                 if rec["status"] == "error":
@@ -285,4 +291,5 @@ class Tracer:
 
     def spans(self, limit=200):
         """Return completed trace spans oldest-to-newest within `limit`."""
-        return [dict(s) for s in list(self._spans)[-limit:]]
+        with self._lock:
+            return [dict(s) for s in list(self._spans)[-limit:]]

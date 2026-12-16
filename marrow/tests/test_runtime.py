@@ -117,6 +117,46 @@ class TestEventBusAndTelemetry(unittest.TestCase):
         self.assertEqual(len(snapshot["histograms"]), workers)
         self.assertTrue(all(item["count"] == 1 for item in snapshot["histograms"].values()))
 
+    def test_tracer_nesting_isolated_between_threads(self):
+        import threading
+
+        tracer = Tracer()
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        spans = {}
+
+        def first_thread():
+            with tracer.start_span("thread-a") as span:
+                spans["a"] = span
+                first_entered.set()
+                if not release_first.wait(5):
+                    raise TimeoutError("test did not release first span")
+
+        def second_thread():
+            if not first_entered.wait(5):
+                raise TimeoutError("first span did not start")
+            with tracer.start_span("thread-b") as parent:
+                spans["b"] = parent
+                with tracer.start_span("thread-b-child") as child:
+                    spans["child"] = child
+
+        first = threading.Thread(target=first_thread)
+        second = threading.Thread(target=second_thread)
+        first.start()
+        second.start()
+        try:
+            second.join(5)
+        finally:
+            release_first.set()
+            first.join(5)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertIsNone(spans["a"]["parent_span_id"])
+        self.assertIsNone(spans["b"]["parent_span_id"])
+        self.assertEqual(spans["child"]["parent_span_id"], spans["b"]["span_id"])
+        self.assertEqual(len({span["span_id"] for span in spans.values()}), 3)
+
     def test_subscriber_payload_mutation_cannot_change_published_event(self):
         with tempfile.TemporaryDirectory() as td:
             log_path = Path(td) / "events.jsonl"
