@@ -1,18 +1,27 @@
 """Source-cited fact store. Contract: contracts/memory/semantic.md"""
 
-import json
+import contextlib
 import hashlib
+import json
 import math
 import os
 import re
+import threading
 from pathlib import Path
 
-from marrow.storage import atomic_write_text
+from marrow.storage import atomic_write_text, mkdir_durable
+
+try:
+    import fcntl as _fcntl
+except ImportError:
+    _fcntl = None
 
 DEFAULT_STORE = Path(__file__).resolve().parents[1] / "data"
 
 _WORD = re.compile(r"[a-z0-9]+")
+_FACT_ID = re.compile(r"fact-([1-9][0-9]*)")
 _FINGERPRINT_CACHE = None
+_LOCAL_WRITE_LOCK = threading.RLock()
 
 
 def write(fact, source):
@@ -31,18 +40,19 @@ def write(fact, source):
     if not 0.0 <= confidence <= 1.0:
         raise ValueError(f"fact confidence {confidence} outside [0.0, 1.0]")
 
-    records = _load()
-    fact_id = f"fact-{len(records) + 1}"
-    records.append(
-        {
-            "id": fact_id,
-            "statement": statement,
-            "source": source,
-            "confidence": float(confidence),
-            "terms": sorted(set(_terms(statement))),
-        }
-    )
-    _save(records)
+    with _store_lock():
+        records = _load()
+        fact_id = _next_fact_id(records)
+        records.append(
+            {
+                "id": fact_id,
+                "statement": statement,
+                "source": source,
+                "confidence": float(confidence),
+                "terms": sorted(set(_terms(statement))),
+            }
+        )
+        _save(records)
     return fact_id
 
 
@@ -122,16 +132,49 @@ def prune(threshold):
     if not 0.0 <= threshold <= 1.0:
         raise ValueError(f"threshold {threshold} outside [0.0, 1.0]")
 
-    records = _load()
-    kept = [record for record in records if record["confidence"] >= threshold]
-    removed = [record["id"] for record in records if record["confidence"] < threshold]
-    _save(kept)
+    with _store_lock():
+        records = _load()
+        kept = [record for record in records if record["confidence"] >= threshold]
+        removed = [record["id"] for record in records if record["confidence"] < threshold]
+        _save(kept)
     return removed, len(removed)
 
 
 def _store_path():
     root = Path(os.environ.get("MARROW_DATA", DEFAULT_STORE))
     return root / "semantic.json"
+
+
+@contextlib.contextmanager
+def _store_lock():
+    with _LOCAL_WRITE_LOCK:
+        if _fcntl is None:
+            yield
+            return
+        lock_dir = _store_path().parent / "checkpoints"
+        mkdir_durable(lock_dir)
+        with (lock_dir / ".semantic-store.lock").open("a+", encoding="utf-8") as handle:
+            _fcntl.flock(handle.fileno(), _fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                _fcntl.flock(handle.fileno(), _fcntl.LOCK_UN)
+
+
+def _next_fact_id(records):
+    numbers = []
+    seen = set()
+    for record in records:
+        candidate = record.get("id") if isinstance(record, dict) else None
+        match = _FACT_ID.fullmatch(candidate) if isinstance(candidate, str) else None
+        if match is None:
+            continue
+        fact_id = match.group()
+        if fact_id in seen:
+            raise ValueError(f"corrupt semantic store: duplicate fact id {fact_id!r}")
+        seen.add(fact_id)
+        numbers.append(int(match.group(1)))
+    return f"fact-{max(numbers, default=0) + 1}"
 
 
 def _load():

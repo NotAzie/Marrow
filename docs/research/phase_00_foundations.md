@@ -1038,6 +1038,11 @@ consolidated concepts, improvement proposals, and consumed human inbox
 records. The main state/docs and generated capability scorecard also use the
 primitive. The two-root transaction and whether a device and filesystem honor
 sync requests remain unresolved.
+Semantic fact writes and pruning now lock the full read-modify-write sequence
+across POSIX processes; a bounded eight-process test preserved all 64 facts
+with unique monotonic IDs. A deterministic regression also showed and fixed
+fact-ID reuse after pruning. This lock does not cover non-POSIX multi-process
+writes or coordinate with external hosts.
 The actual `os._exit` test establishes recovery after process termination when
 the OS remains running; it does not establish survival across kernel crash or
 power loss.

@@ -1,5 +1,8 @@
 """Contract tests for memory/. One TestCase per module; contracts/memory/."""
 
+import json
+import subprocess
+import sys
 import unittest
 
 from marrow.tests import support
@@ -143,6 +146,74 @@ class TestSemantic(unittest.TestCase):
             self.assertEqual((removed, count), ([weak], 1))
             self.assertEqual([f["statement"] for f in semantic.query(["fact"], 5)],
                              ["strong fact"])
+
+    def test_write_does_not_reuse_ids_removed_by_pruning(self):
+        from marrow.memory import semantic
+
+        with support.isolated_store():
+            removed_id = semantic.write(
+                support.make_fact("weak fact", confidence=0.2),
+                support.SOURCE_ARXIV,
+            )
+            retained_id = semantic.write(
+                support.make_fact("strong fact", confidence=0.9),
+                support.SOURCE_ARXIV,
+            )
+            semantic.prune(0.5)
+            next_id = semantic.write(
+                support.make_fact("new strong fact", confidence=0.9),
+                support.SOURCE_ARXIV,
+            )
+
+        self.assertEqual((removed_id, retained_id, next_id), ("fact-1", "fact-2", "fact-3"))
+
+    def test_concurrent_process_writes_preserve_facts_and_unique_ids(self):
+        script = (
+            "import sys\n"
+            "from marrow.memory import semantic\n"
+            "worker = sys.argv[1]\n"
+            "for index in range(8):\n"
+            "    semantic.write({'statement': f'{worker} fact {index}'}, 'concurrency-test')\n"
+        )
+        with support.isolated_store() as root:
+            processes = [
+                subprocess.Popen(
+                    [sys.executable, "-c", script, str(worker)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for worker in range(8)
+            ]
+            results = [process.communicate(timeout=30) for process in processes]
+            failures = [
+                (process.returncode, stderr)
+                for process, (_, stderr) in zip(processes, results)
+                if process.returncode != 0
+            ]
+            records = json.loads((root / "semantic.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(failures, [])
+        self.assertEqual(len(records), 64)
+        self.assertEqual(len({record["id"] for record in records}), 64)
+        self.assertEqual(
+            {record["id"] for record in records},
+            {f"fact-{index}" for index in range(1, 65)},
+        )
+
+    def test_write_rejects_an_existing_duplicate_fact_id(self):
+        from marrow.memory import semantic
+
+        with support.isolated_store() as root:
+            (root / "semantic.json").write_text(
+                json.dumps([{"id": "fact-1"}, {"id": "fact-1"}]),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "duplicate fact id"):
+                semantic.write(
+                    support.make_fact("A new fact."),
+                    support.SOURCE_ARXIV,
+                )
 
 
 class TestConsolidate(unittest.TestCase):
