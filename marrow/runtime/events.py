@@ -6,25 +6,47 @@ import os
 import threading
 import time
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 
 from marrow.storage import advisory_file_lock, fsync_directory, mkdir_durable
 
 
+@dataclass(frozen=True, init=False)
 class RuntimeEvent:
     """Immutable JSON-native event envelope with causal trace correlation."""
+
+    seq: int
+    sim_time: float
+    wall_time: float
+    topic: str
+    _payload_json: str
+    trace_id: str
+    span_id: str
+    cause_seq: int | None
 
     def __init__(self, seq, sim_time, wall_time, topic, payload, trace_id="trace-0", span_id="span-0", cause_seq=None):
         if not isinstance(topic, str) or not topic.strip():
             raise ValueError("event topic must be a non-empty string")
-        self.seq = int(seq)
-        self.sim_time = float(sim_time)
-        self.wall_time = float(wall_time)
-        self.topic = topic.strip()
-        self.payload = json.loads(json.dumps(payload if payload is not None else {}, sort_keys=True, allow_nan=False))
-        self.trace_id = str(trace_id)
-        self.span_id = str(span_id)
-        self.cause_seq = int(cause_seq) if cause_seq is not None else None
+        payload_json = json.dumps(
+            payload if payload is not None else {},
+            sort_keys=True,
+            allow_nan=False,
+        )
+        object.__setattr__(self, "seq", int(seq))
+        object.__setattr__(self, "sim_time", float(sim_time))
+        object.__setattr__(self, "wall_time", float(wall_time))
+        object.__setattr__(self, "topic", topic.strip())
+        object.__setattr__(self, "_payload_json", payload_json)
+        object.__setattr__(self, "trace_id", str(trace_id))
+        object.__setattr__(self, "span_id", str(span_id))
+        object.__setattr__(
+            self, "cause_seq", int(cause_seq) if cause_seq is not None else None
+        )
+
+    @property
+    def payload(self):
+        return json.loads(self._payload_json)
 
     def to_dict(self):
         return {

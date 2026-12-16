@@ -81,6 +81,35 @@ class TestVersioningAndState(unittest.TestCase):
 
 
 class TestEventBusAndTelemetry(unittest.TestCase):
+    def test_subscriber_payload_mutation_cannot_change_published_event(self):
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "events.jsonl"
+            bus = EventBus(log_path=log_path)
+            observed = []
+            original = {"nested": {"value": "original"}}
+            bus.subscribe(
+                "event",
+                lambda event: event.payload["nested"].update(value="changed"),
+                priority=0,
+            )
+            bus.subscribe(
+                "event",
+                lambda event: observed.append(event.payload["nested"]["value"]),
+                priority=1,
+            )
+
+            published = bus.publish("event", original)
+            published.payload["nested"]["value"] = "returned event changed"
+            records, corrupt = bus.read_log()
+
+        self.assertEqual(observed, ["original"])
+        self.assertEqual(published.payload, original)
+        self.assertEqual(bus.history()[0]["payload"], original)
+        self.assertEqual(records[0]["payload"], original)
+        self.assertEqual(corrupt, 0)
+        with self.assertRaises(AttributeError):
+            published.topic = "mutated"
+
     def test_concurrent_subscriptions_are_unique_and_all_receive_published_event(self):
         import threading
         from concurrent.futures import ThreadPoolExecutor

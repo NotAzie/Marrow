@@ -1096,6 +1096,14 @@ reads/writes now share the EventBus in-process reentrant lock. A barrier-based
 removals, verifies every ID is unique and every handler receives one event,
 and confirms none receives a later event after removal. Handlers still run
 outside the lock, so a slow callback cannot hold the registry lock.
+A separate mutating-handler probe showed that `RuntimeEvent`'s nominally
+immutable payload was shared mutable state: one handler changed what later
+handlers and in-memory history observed, while the durable log retained the
+original value. The event is now a frozen value object backed by canonical JSON;
+each `payload` access returns a fresh JSON-native copy. This preserves the
+existing dict/list interface without exposing mutable canonical state. A
+regression checks nested mutation across handlers, the returned event, history,
+and CRC-verified persistence.
 On this host, three-repeat median durable event publish cost was 0.667 ms for
 1 event, 0.449 ms/event over 100 events, and 0.222 ms/event over 1,000 events.
 These are local filesystem/lock/fsync measurements only; cached runs and the

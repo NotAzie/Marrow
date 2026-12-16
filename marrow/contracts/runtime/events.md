@@ -14,6 +14,8 @@
 
 **Concurrency:** Subscription registration/removal and in-memory history/dead-letter access are synchronized with event publication. Each publish snapshots the registered subscribers before releasing the lock; registrations or removals after that snapshot affect subsequent events, and callbacks execute outside the lock.
 
+**Immutability:** Event envelope fields cannot be reassigned. `payload` returns a fresh JSON-native copy on each access, so handlers may manipulate their local copy without changing what other handlers, history, or durable replay observe.
+
 **Failure modes:** Subscriber exceptions are captured into `dead_letters` rather than aborting subsequent subscribers; invalid arguments raise `ValueError`; incomplete/corrupt final durable frame or filesystem synchronization errors propagate rather than acknowledging the publish.
 
 **Invariant:** Persisted event lines include CRC-32 digests so torn/corrupt records can be detected during replay. New writes do not extend a torn tail; it requires explicit recovery before publication resumes.
