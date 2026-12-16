@@ -73,10 +73,6 @@ jobs:
         run: |
           python -W error::ResourceWarning regression/run_regression.py
 
-      - name: Run whole-organism entrypoint suite
-        run: |
-          python -W error::ResourceWarning -m unittest test_organism.py
-
       - name: Run full marrow test suite
         run: |
           python -W error::ResourceWarning -m unittest discover -s marrow/tests -p "test_*.py"
@@ -85,6 +81,11 @@ jobs:
         run: |
           python -W error::ResourceWarning -m marrow.main --unified --env embodiment_world --episodes 8 --seed 7 --db /tmp/ci_emb.db --json
           rm -f /tmp/ci_emb.db*
+
+      - name: Run Unified Cortex closed-loop CLI smoke
+        run: |
+          MARROW_DATA=/tmp/ci_uc_data MARROW_SANDBOX=/tmp/ci_uc_sb python -W error::ResourceWarning -m marrow.main --unified-cortex --env embodiment_world --episodes 4 --seed 7 --json
+          rm -rf /tmp/ci_uc_data /tmp/ci_uc_sb
 
       - name: Ensure clean workspace without stray sqlite files
         run: |

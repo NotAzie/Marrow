@@ -30,6 +30,18 @@ All reality interfaces reuse Phase 1 confinement and expose a unified schema/cap
 
 ---
 
+## 4. Phases 3–6 — Cognitive Cortices & Canonical Closed-Loop Unification
+
+[`UnifiedOrganism`](marrow/unified_organism.py) (`python -m marrow.main --unified-cortex`) couples Phases 3–6 into a single deterministic, crash-recoverable loop inside `RuntimeKernel.step_transaction`:
+- **Phase 3 Perception ([`PerceptualCortex`](marrow/perception/cortex.py)):** Decodes RGB/Audio/LiDAR/Touch/Text/Named sensors with Joseph-Kalman object permanence and precision-weighted fusion.
+- **Phase 4 Representation ([`RepresentationCortex`](marrow/representation/cortex.py)):** Encodes the perceived scene into Welford latent projections, MAP-VSA/SSP embeddings, typed semantic/causal graphs, and episodic/procedural abstractions.
+- **Phase 5 Memory ([`MemoryCortex`](marrow/memory/cortex.py)):** Logs sensory/episodic traces, performs confidence- & false-memory-screened hazard retrieval to veto known unsafe candidate actions, and runs sleep consolidation at episode end.
+- **Phase 6 Learning ([`LearningCortex`](marrow/learning/cortex.py)):** Updates contrastive/TD(λ)/Actor-Critic/causal learners online from observed transitions and runs EWC+replay continual consolidation at episode completion.
+
+See [`docs/architecture/MODULES.md`](docs/architecture/MODULES.md) and [`docs/architecture/INTEGRATION_MAP.md`](docs/architecture/INTEGRATION_MAP.md).
+
+---
+
 ## Structural Invariants
 
 Every module under `marrow/` obeys automated verification in [`marrow/tests/test_conformance.py`](marrow/tests/test_conformance.py):

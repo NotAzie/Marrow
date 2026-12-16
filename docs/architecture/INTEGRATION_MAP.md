@@ -3,9 +3,9 @@
 Audit date: 2026-11-30; citation spot-check: 2026-12-01. This document
 decomposes each research priority into capabilities and identifies reusable
 methods, the MARROW composition seam, and the remaining research gap. It
-supplements [`RESEARCH_ROADMAP.md`](./RESEARCH_ROADMAP.md), which records
+supplements [`ROADMAP.md`](../research/ROADMAP.md), which records
 implementation evidence and priority-specific hypotheses. Its
-[experimental agenda](./RESEARCH_ROADMAP.md#p0p15-experimental-agenda) gives
+[experimental agenda](../research/ROADMAP.md#p0p15-experimental-agenda) gives
 comparison baselines, challenge cases, and outcome measures for each priority;
 those are proposed designs, not results.
 
@@ -30,7 +30,7 @@ them with measured sub-capability evidence as domains and candidate projects
 are tested. A reusable component may still require an adapter, data,
 dependencies, and independent evaluation. “MARROW now” refers only to
 checked-in behavior evidenced in
-[`PROBLEM_MAP.md`](./PROBLEM_MAP.md) and [`STATUS.md`](./STATUS.md).
+[`PROBLEM_MAP.md`](../validation/PROBLEM_MAP.md) and [`STATUS.md`](../progress/STATUS.md).
 
 The integration design follows four rules: keep source evidence and evaluator
 authority outside the policy being scored; use typed, versioned records at
@@ -56,7 +56,7 @@ establish objective-to-intent alignment. Its random-control evidence is
 descriptive and no MARROW policy uses the environment yet. See the
 counterexample and bounded
 implementation note in
-[`RESEARCH_ROADMAP.md`](./RESEARCH_ROADMAP.md#p0--meaningful-task-verification).
+[`ROADMAP.md`](../research/ROADMAP.md#p0--meaningful-task-verification).
 
 | Sub-capability | Existing work to reuse (bounded) | MARROW composition seam | Residual gap |
 |---|---|---|---|
@@ -210,7 +210,7 @@ useful hypotheses, not the statistical test machinery.
 calibration; substantially less for truth adjudication.** **MARROW now:** sourced
 facts, lexical contradiction search, externally supplied resolutions, narrow
 Brier/ECE diagnostics, and targeted counterevidence. Details and limits are in
-[`RESEARCH_ROADMAP.md`](./RESEARCH_ROADMAP.md#p5--epistemology-and-uncertainty).
+[`ROADMAP.md`](../research/ROADMAP.md#p5--epistemology-and-uncertainty).
 
 | Capability | Existing work to reuse | MARROW composition seam | Residual gap |
 |---|---|---|---|

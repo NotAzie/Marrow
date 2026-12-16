@@ -254,7 +254,7 @@ class ScienceWorldOptionalDependencyTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_SCIENCEWORLD, "install requirements-scienceworld.txt")
 class ScienceWorldIntegrationTests(unittest.TestCase):
-    def test_drrn_historical_task_index_does_not_match_pinned_task_order(self):
+    def test_pinned_scienceworld_task_index_order(self):
         task = "test-conductivity-of-unknown-substances"
 
         with Episode() as episode:

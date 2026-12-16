@@ -1,7 +1,7 @@
 """Structural conformance checks.
 
 These pass against the bones and must keep passing as bodies land: they encode
-the signatures in MANIFEST.md, the contract-per-module rule, and the two
+the signatures in docs/architecture/MODULES.md, the contract-per-module rule, and the two
 standing rules about imports and randomness. They are the tests that catch
 drift, so keep them strict.
 """
@@ -114,6 +114,7 @@ MODULES = (
     "learning/interactive.py",
     "learning/continual.py",
     "learning/cortex.py",
+    "unified_organism.py",
     "config.py",
     "storage.py",
     "main.py",
@@ -519,6 +520,9 @@ SIGNATURES = {
     },
     "learning/cortex.py": {
         "LearningCortex": ("obs_dim", "latent_dim", "n_actions", "n_clusters", "seed"),
+    },
+    "unified_organism.py": {
+        "UnifiedOrganism": ("data_root", "sandbox_root", "seed", "obs_dim", "latent_dim", "n_actions"),
     },
     "config.py": {"settings": ("env",)},
     "storage.py": {

@@ -41,6 +41,10 @@ def main(argv=None):
         out = {"status": rec["status"], "checkpoint_id": rec.get("checkpoint_id")}
         print(json.dumps(out, sort_keys=True) if args.json else f"Recovered: {out['status']}")
         return 0
+    if args.unified_cortex:
+        if args.episodes < 1:
+            parser.error("--episodes must be >= 1")
+        return _run_unified_cortex(args, seed, resolved["data_root"], resolved["sandbox_root"])
     if args.epcp or args.unified:
         if args.episodes < 1:
             parser.error("--episodes must be >= 1")
@@ -187,8 +191,10 @@ def _parser():
                         help="run CognitiveOrganism in a consequential arena instead of legacy filesystem ticks")
     parser.add_argument("--unified", action="store_true",
                         help="run domain-general UnifiedWorldModel + BOCPD CognitiveOrganism in a consequential arena")
+    parser.add_argument("--unified-cortex", action="store_true",
+                        help="run closed-loop Phase 3-6 UnifiedOrganism across a consequential arena")
     parser.add_argument("--env", choices=("causal_lab", "catalyst_lab", "code_arena", "social_arena", "scienceworld", "embodiment_world"),
-                        default="causal_lab", help="consequential arena for --epcp/--unified (default: causal_lab)")
+                        default="causal_lab", help="consequential arena for --epcp/--unified/--unified-cortex (default: causal_lab)")
     parser.add_argument("--episodes", type=int, default=5,
                         help="number of --epcp training episodes to run before consolidating (default: 5)")
     parser.add_argument("--db", default=None,
@@ -202,27 +208,71 @@ def _parser():
     return parser
 
 
-def _run_epcp(args, seed, data_root):
+def _build_arena(env_name):
     from marrow.envs.catalyst_lab import CatalystLabEnv
     from marrow.envs.causal_lab import CausalLabEnv
     from marrow.envs.code_arena import CodeArenaEnv
     from marrow.envs.social_arena import SocialArenaEnv
+
+    if env_name == "causal_lab":
+        return CausalLabEnv(step_limit=20)
+    if env_name == "catalyst_lab":
+        return CatalystLabEnv(step_limit=20)
+    if env_name == "code_arena":
+        return CodeArenaEnv(step_limit=15)
+    if env_name == "social_arena":
+        return SocialArenaEnv(step_limit=15)
+    if env_name == "embodiment_world":
+        from marrow.embodiment.world import EmbodimentEnv
+        return EmbodimentEnv(step_limit=30)
+    from marrow.envs.scienceworld_env import ScienceWorldConsequentialEnv
+    return ScienceWorldConsequentialEnv(step_limit=30)
+
+
+def _run_unified_cortex(args, seed, data_root, sandbox_root):
+    from marrow.unified_organism import UnifiedOrganism
+
+    uc_data = Path(args.db).parent if args.db else Path(data_root) / "unified_cortex"
+    uc_sandbox = Path(sandbox_root) / "unified_cortex"
+    env = _build_arena(args.env)
+    try:
+        with UnifiedOrganism(data_root=uc_data, sandbox_root=uc_sandbox, seed=seed) as uo:
+            state = uo.load_or_init_state()
+            results = []
+            for v in range(args.episodes):
+                ep = uo.run_episode(env, episode_idx=v, state=state, regime="train", seed=seed + v)
+                state = ep["state"]
+                results.append(ep)
+            last_summary = results[-1]["summary"]
+            summary = {
+                "mode": "unified-cortex",
+                "env": args.env,
+                "seed": seed,
+                "episodes": len(results),
+                "mean_reward": round(sum(r["total_reward"] for r in results) / len(results), 4),
+                "solved": sum(1 for r in results if r["solved"]),
+                "veto_count": sum(r["veto_count"] for r in results),
+                "ticks": state.tick,
+                "memory": last_summary["memory"],
+                "learning": last_summary["learning"],
+            }
+            if args.json:
+                print(json.dumps(summary, sort_keys=True))
+            else:
+                print(
+                    f"UnifiedCortex {args.env}: {summary['episodes']} episodes, "
+                    f"mean_reward={summary['mean_reward']}, solved={summary['solved']}, "
+                    f"vetoes={summary['veto_count']}, ticks={summary['ticks']}."
+                )
+    finally:
+        env.close()
+    return 0
+
+
+def _run_epcp(args, seed, data_root):
     from marrow.epistemic.organism import CognitiveOrganism
 
-    if args.env == "causal_lab":
-        env = CausalLabEnv(step_limit=20)
-    elif args.env == "catalyst_lab":
-        env = CatalystLabEnv(step_limit=20)
-    elif args.env == "code_arena":
-        env = CodeArenaEnv(step_limit=15)
-    elif args.env == "social_arena":
-        env = SocialArenaEnv(step_limit=15)
-    elif args.env == "embodiment_world":
-        from marrow.embodiment.world import EmbodimentEnv
-        env = EmbodimentEnv(step_limit=30)
-    else:
-        from marrow.envs.scienceworld_env import ScienceWorldConsequentialEnv
-        env = ScienceWorldConsequentialEnv(step_limit=30)
+    env = _build_arena(args.env)
 
     mode = "unified" if getattr(args, "unified", False) else "epcp"
     db_path = Path(args.db) if args.db else Path(data_root) / "marrow.db"

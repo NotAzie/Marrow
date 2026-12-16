@@ -1,15 +1,18 @@
 # P0–P15 research map
 
-Audit date: 2026-11-30; citation spot-check: 2026-12-01. This is a research
+Audit date: 2026-11-30; citation spot-check: 2026-12-01; **Phase 6.5 Unification sync: 2026-12-16**. This is a research
 and integration map, not a claim that the cited methods are ready-made
 solutions for an unconstrained persistent organism. Implementation status
 below is limited to checked-in behavior recorded in
-[`PROBLEM_MAP.md`](./PROBLEM_MAP.md) and the capability scorecard.
-“MARROW contribution” means a testable integration hypothesis, not a novelty
+[`PROBLEM_MAP.md`](../validation/PROBLEM_MAP.md) and [`CAPABILITIES.md`](../CAPABILITIES.md).
+"MARROW contribution" means a testable integration hypothesis, not a novelty
 claim already established by publication or evaluation.
 The broader, open-ended Phase 0 foundations program is tracked separately in
-[`PHASE0_FOUNDATIONS.md`](./PHASE0_FOUNDATIONS.md); the P0–P15 map remains its
-initial MARROW capability baseline, not a complete discipline taxonomy.
+[`phase_00_foundations.md`](phase_00_foundations.md); the P0–P15 map remains its
+initial MARROW capability baseline, not a complete discipline taxonomy. Phases 0–6.5
+(Foundations, Core Runtime, Embodiment, Perception, Representation, Memory, Learning,
+and Canonical Closed-Loop [`UnifiedOrganism`](../../marrow/unified_organism.py)) are tracked
+in [`STATUS.md`](../progress/STATUS.md); Phase 7 (World Models) is next on the 26-phase roadmap.
 
 ## Using this roadmap
 
@@ -100,7 +103,7 @@ before implementation or dependency selection:
    not implement. Novelty requires evidence that reuse cannot answer the
    question; architecture novelty alone is not a contribution claim.
 
-The existing priority narratives and [capability integration map](./INTEGRATION_MAP.md)
+The existing priority narratives and [capability integration map](../architecture/INTEGRATION_MAP.md)
 are research starting points, not substitutes for current, capability-specific
 cards. The following agenda gives minimum comparison designs and outcome
 measures; it does not report experiments as already run or assert numeric

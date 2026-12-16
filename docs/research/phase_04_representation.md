@@ -5,7 +5,7 @@
 ---
 
 ## 1. Research Question
-What is the smallest mathematically unified representational substrate that bridges continuous multimodal [`ScenePercept`](../contracts/perception/cortex.md) streams with discrete compositional reasoning, causal inference, episodic retrieval, and hierarchical planning—eliminating brittle string-key silos while guaranteeing systematic algebraic generalization, invertibility, causal d-separation soundness, and bounded deterministic runtime?
+What is the smallest mathematically unified representational substrate that bridges continuous multimodal [`ScenePercept`](../../marrow/contracts/perception/cortex.md) streams with discrete compositional reasoning, causal inference, episodic retrieval, and hierarchical planning—eliminating brittle string-key silos while guaranteeing systematic algebraic generalization, invertibility, causal d-separation soundness, and bounded deterministic runtime?
 
 ---
 
@@ -31,14 +31,14 @@ Existing MARROW subsystems were audited so Phase 4 unifies and elevates rather t
 
 | Existing Module | Retained Role | Phase 4 Gap Addressed |
 | --- | --- | --- |
-| [`marrow/perception/`](../perception/__init__.py) | Multimodal `Percept`, Kalman `tracked_objects`, `SceneGraphBuilder`, `LanguageCortex` | Phase 4 consumes `ScenePercept` directly into persistent grounded `Symbol`s, VSA/SSP vectors, `Concept`s, `KnowledgeGraph`, and `EpisodicTraceStore` |
-| [`marrow/memory/episodic.py`](../memory/episodic.py), [`semantic.py`](../memory/semantic.py), [`consolidate.py`](../memory/consolidate.py) | Durable append-only log, sourced statement store, checkpointed term clustering | Extended (without breaking legacy APIs) with similarity-searchable continuous latent/VSA `EpisodicTraceStore`, typed relational `KnowledgeGraph`, and Gaussian prototype `ConceptSpace` |
-| [`marrow/epistemic/abstraction.py`](../epistemic/abstraction.py) | `MDLAbstractor`, `SkillInducer` (ground templates) | Wrapped for MDL feature selection; extended with bisimulation state-equivalence classes and typed variable-bound `ProceduralSchema` macros (`?x -> ?y`) |
-| [`marrow/epistemic/causal.py`](../epistemic/causal.py) | Interventional CMH/Fisher `CausalModel` + Z3 safety | Synced cleanly into `KnowledgeGraph` causal edges + Bayes-Ball graphical d-separation verification |
-| [`marrow/epistemic/text_grounding.py`](../epistemic/text_grounding.py) | Verb-role extraction & `ContrastiveTextGrounder` | Supplies initial action predicates & slots anchored into unified `SymbolTable` + `SchemaLibrary` |
-| [`marrow/core/rng.py`](../core/rng.py) | Single deterministic entropy boundary | Used for all Oja/random-projection initializations; symbol basis vectors derive deterministically via SHA-256 or seeded `Rng` |
+| [`marrow/perception/`](../../marrow/perception/__init__.py) | Multimodal `Percept`, Kalman `tracked_objects`, `SceneGraphBuilder`, `LanguageCortex` | Phase 4 consumes `ScenePercept` directly into persistent grounded `Symbol`s, VSA/SSP vectors, `Concept`s, `KnowledgeGraph`, and `EpisodicTraceStore` |
+| [`marrow/memory/episodic.py`](../../marrow/memory/episodic.py), [`semantic.py`](../../marrow/memory/semantic.py), [`consolidate.py`](../../marrow/memory/consolidate.py) | Durable append-only log, sourced statement store, checkpointed term clustering | Extended (without breaking legacy APIs) with similarity-searchable continuous latent/VSA `EpisodicTraceStore`, typed relational `KnowledgeGraph`, and Gaussian prototype `ConceptSpace` |
+| [`marrow/epistemic/abstraction.py`](../../marrow/epistemic/abstraction.py) | `MDLAbstractor`, `SkillInducer` (ground templates) | Wrapped for MDL feature selection; extended with bisimulation state-equivalence classes and typed variable-bound `ProceduralSchema` macros (`?x -> ?y`) |
+| [`marrow/epistemic/causal.py`](../../marrow/epistemic/causal.py) | Interventional CMH/Fisher `CausalModel` + Z3 safety | Synced cleanly into `KnowledgeGraph` causal edges + Bayes-Ball graphical d-separation verification |
+| [`marrow/epistemic/text_grounding.py`](../../marrow/epistemic/text_grounding.py) | Verb-role extraction & `ContrastiveTextGrounder` | Supplies initial action predicates & slots anchored into unified `SymbolTable` + `SchemaLibrary` |
+| [`marrow/core/rng.py`](../../marrow/core/rng.py) | Single deterministic entropy boundary | Used for all Oja/random-projection initializations; symbol basis vectors derive deterministically via SHA-256 or seeded `Rng` |
 
-**Dependency discipline:** Following [`tests/test_conformance.py`](../tests/test_conformance.py), all core runtime representation modules in `marrow/representation/` remain strictly **pure Python stdlib** + `marrow.*`, with numerical parity (`Oja/PCA`, `VSA/SSP`, `Bayes-Ball`, `cholesky/cosine`) verified directly against `numpy`/`scipy`/`networkx` in benchmarks and tests.
+**Dependency discipline:** Following [`tests/test_conformance.py`](../../marrow/tests/test_conformance.py), all core runtime representation modules in `marrow/representation/` remain strictly **pure Python stdlib** + `marrow.*`, with numerical parity (`Oja/PCA`, `VSA/SSP`, `Bayes-Ball`, `cholesky/cosine`) verified directly against `numpy`/`scipy`/`networkx` in benchmarks and tests.
 
 ---
 
@@ -95,7 +95,7 @@ cortex.py (RepresentationCortex) ──► RuntimeKernel state snapshots / Phase
 ## 8. Verification, Adversarial Audit Findings & Experimental Benchmarks (Stages 6–9)
 
 ### Independent Skeptical Audit Log (Negative Results & Resolved Defects)
-Two sequential skeptical systems audits (`0be41bc4`) probed every module and surfaced concrete mathematical, schema, and transactional bugs that were eliminated and pinned in [`marrow/tests/test_representation.py`](../tests/test_representation.py):
+Two sequential skeptical systems audits (`0be41bc4`) probed every module and surfaced concrete mathematical, schema, and transactional bugs that were eliminated and pinned in [`marrow/tests/test_representation.py`](../../marrow/tests/test_representation.py):
 1. **Rejected Oja GHA in `LatentSpace` (`spaces.py`):** Stochastic Sanger Oja lagged at `1.56 / 2.0` SVD alignment after 300 observations; replaced with scale-normalized Welford scatter covariance + 3-step simultaneous orthogonal power iteration (`1.9698 / 2.0` alignment, `ortho_err = 1.110e-16`), and added dynamic `half_d` `_cov_scale` + `load_state` shape/finite validation so `[-1e308, +1e308]` & `2e305` never overflow or poison `_W`.
 2. **`ConceptSpace`, `SymbolicSpace` & `SymbolTable` edge bugs (`spaces.py`):** Fixed `NaN`/`inf` `min_variance` acceptance, exemplar eviction & `_mahal_sq` `1e305`/`[-1e308, +1e308]` `OverflowError`, `load_state` empty `exemplars: []` crash, `bool` weights / negative `top_k` / silent `grid_steps` clamping / `_vocab` mutation in `SymbolicSpace`, and orphan alias/referent keys in `SymbolTable`.
 3. **`KnowledgeGraph`, `EpisodicTraceStore` & `StateAbstractor` (`graphs.py`):** Fixed overlapping `(xs & ys) - zs` Bayes-Ball boundary condition, atomic snapshot rollback in `sync_causal_edges`, DAG cycle enforcement in `load_state`, `reward=NaN`/`bool` vector validation in `EpisodicTraceStore`, and tuple->list JSON nativeness, mixed dict keys, `1e308` ULP bucketing, `tv_thresh=NaN` rejection, and all-pairs clique compatibility in `StateAbstractor`.
@@ -114,5 +114,5 @@ Two sequential skeptical systems audits (`0be41bc4`) probed every module and sur
 | `RepresentationCortex.encode_scene` (end-to-end) | `3.608 ms` / step | Full neuro-symbolic step + bisimulation |
 
 ### Verification Evidence
-- [`marrow/tests/test_representation.py`](../tests/test_representation.py): `7/7` comprehensive suites (`OK`).
-- [`marrow/tests/test_conformance.py`](../tests/test_conformance.py): `15/15` (`OK`) enforcing strict pure-stdlib imports, exact signatures across `representation/*.py`, contracts (`contracts/representation/*.md`), and zero unpinned randomness.
+- [`marrow/tests/test_representation.py`](../../marrow/tests/test_representation.py): `7/7` comprehensive suites (`OK`).
+- [`marrow/tests/test_conformance.py`](../../marrow/tests/test_conformance.py): `15/15` (`OK`) enforcing strict pure-stdlib imports, exact signatures across `representation/*.py`, contracts (`contracts/representation/*.md`), and zero unpinned randomness.

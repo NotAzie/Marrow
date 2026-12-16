@@ -56,7 +56,7 @@ class TestCapabilityScorecard(unittest.TestCase):
             "Intentionality": "Emerging",
             "Operational autonomous choice": "Emerging",
             "Tacit knowledge": "Absent",
-            "Autopoiesis": "Absent",
+            "Autopoiesis": "Emerging",
             "Drive conflict resolution": "Emerging",
             "Value formation": "Emerging",
             "Reflection": "Emerging",
@@ -176,6 +176,19 @@ class TestCapabilityScorecard(unittest.TestCase):
         self.assertIn("ScienceWorld", entry["evidence"])
         self.assertIn("ScienceWorld", entry["limit"])
         self.assertIn("semantic grounding remains unsolved", entry["limit"])
+
+    def test_cortex_entries_are_present_and_bounded(self):
+        from marrow.self.capabilities import scorecard
+
+        entries = {row["name"]: row for row in scorecard()}
+        for name in (
+            "Perception fusion & anomaly detection",
+            "Hierarchical structured representation",
+            "Unified closed-loop learning",
+        ):
+            self.assertIn(name, entries)
+            self.assertTrue(entries[name]["evidence"].strip())
+            self.assertTrue(entries[name]["limit"].strip())
 
 
 if __name__ == "__main__":

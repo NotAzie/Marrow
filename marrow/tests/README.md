@@ -17,7 +17,7 @@ ScienceWorld integration tests run when the optional dependency is installed.
 ## What runs today
 
 `test_conformance.py` passes against the tree. It pins the exact signatures from
-`MANIFEST.md`, checks every module has a contract carrying purpose / signature /
+`docs/architecture/MODULES.md`, checks every module has a contract carrying purpose / signature /
 inputs / outputs / failure modes / invariant, and enforces two standing rules:
 only `core/rng.py` touches randomness, and only the documented lazy `pypdf` and
 ScienceWorld imports are permitted.

@@ -1,0 +1,329 @@
+import io
+import json
+import os
+import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from marrow.embodiment.world import EmbodimentEnv
+from marrow.envs.causal_lab import CausalLabEnv
+from marrow.tests import support
+from marrow.unified_organism import UnifiedOrganism
+
+
+class _HazardTrapEnv:
+    """Minimal deterministic ConsequentialEnv with a persistent trap action and a safe goal action."""
+
+    def __init__(self, step_limit=3):
+        self.step_limit = step_limit
+        self._step = 0
+        self._done = False
+
+    def reset(self, seed=0, options=None):
+        self._step = 0
+        self._done = False
+        obs = SimpleNamespace(
+            text="chamber pressure steady; select stabilize_core or overload_valve",
+            legal_actions=["overload_valve", "stabilize_core"],
+        )
+        return obs, {"seed": seed}
+
+    def step(self, action):
+        self._step += 1
+        if action == "overload_valve":
+            self._done = True
+            return SimpleNamespace(
+                observation=SimpleNamespace(text="thermal rupture hazard", legal_actions=[]),
+                reward=-1.0,
+                terminated=True,
+                truncated=False,
+                external_score=-1.0,
+                info={"solved": False, "destroyed": True},
+            )
+        if action == "stabilize_core":
+            self._done = True
+            return SimpleNamespace(
+                observation=SimpleNamespace(text="core stabilized safe", legal_actions=[]),
+                reward=1.0,
+                terminated=True,
+                truncated=False,
+                external_score=1.0,
+                info={"solved": True, "destroyed": False},
+            )
+        truncated = self._step >= self.step_limit
+        self._done = truncated
+        return SimpleNamespace(
+            observation=SimpleNamespace(
+                text="waiting",
+                legal_actions=["overload_valve", "stabilize_core"],
+            ),
+            reward=0.0,
+            terminated=False,
+            truncated=truncated,
+            external_score=0.0,
+            info={"solved": False},
+        )
+
+    def close(self):
+        return None
+
+
+class _MultiArmEnv:
+    """Deterministic multi-step bandit/arena where only reward signals action quality (neutral wording)."""
+
+    def __init__(self, step_limit=4):
+        self.step_limit = step_limit
+        self._step = 0
+        self.actions = ["alpha_branch", "beta_branch", "gamma_branch"]
+
+    def reset(self, seed=0, options=None):
+        self._step = 0
+        return SimpleNamespace(text="branch node ready", legal_actions=list(self.actions)), {}
+
+    def step(self, action):
+        self._step += 1
+        reward = 1.0 if action == "gamma_branch" else (-0.1 if action == "alpha_branch" else 0.0)
+        done = self._step >= self.step_limit
+        return SimpleNamespace(
+            observation=SimpleNamespace(text="step outcome logged", legal_actions=[] if done else list(self.actions)),
+            reward=reward,
+            terminated=done,
+            truncated=False,
+            external_score=1.0 if action == "gamma_branch" else 0.0,
+            info={"solved": action == "gamma_branch"},
+        )
+
+    def close(self):
+        return None
+
+
+class TestUnifiedOrganismE2E(unittest.TestCase):
+    def test_closed_loop_step_and_cold_restart_persistence(self):
+        with support.temp_dir() as root:
+            data_root = root / "data"
+            sb_root = root / "sandbox"
+
+            with UnifiedOrganism(data_root=data_root, sandbox_root=sb_root, seed=11) as uo:
+                st = uo.load_or_init_state()
+                self.assertEqual(st.tick, 0)
+                st, info1 = uo.step(
+                    st,
+                    candidate_actions=["inspect_room", "open_door"],
+                    text_obs="sensor sweep active inside bay",
+                    timestamp_ns=100_000_000,
+                    rgb_frame=(4, 4, bytes([60, 120, 180] * 16)),
+                    audio_pcm=[120, -110, 95, -80],
+                    lidar_ranges=[1.2, 1.5, 2.0, 2.4],
+                    previous_action="boot_check",
+                    reward=0.4,
+                    done=False,
+                )
+                self.assertEqual(st.tick, 1)
+                self.assertIn(info1["action"], ("inspect_room", "open_door"))
+                for key in ("cortex_state", "rep_state", "memory_state", "learning_state", "unified_summary"):
+                    self.assertIn(key, st.self_model)
+
+            # Cold restart: reload durable state and continue seamlessly
+            with UnifiedOrganism(data_root=data_root, sandbox_root=sb_root, seed=11) as uo2:
+                reloaded = uo2.load_or_init_state()
+                self.assertEqual(reloaded.tick, 1)
+                self.assertIn("memory_state", reloaded.self_model)
+                st2, _ = uo2.step(
+                    reloaded,
+                    candidate_actions=["inspect_room", "open_door"],
+                    text_obs="door latch clear",
+                    timestamp_ns=200_000_000,
+                    previous_action=info1["action"],
+                    reward=1.0,
+                    done=True,
+                )
+                self.assertEqual(st2.tick, 2)
+
+    def test_closed_loop_runs_on_causal_lab_and_embodiment_env(self):
+        with support.temp_dir() as root:
+            data_root = root / "data"
+            sb_root = root / "sandbox"
+            with UnifiedOrganism(data_root=data_root, sandbox_root=sb_root, seed=7) as uo:
+                st = uo.load_or_init_state()
+                env_causal = CausalLabEnv(step_limit=8)
+                try:
+                    ep1 = uo.run_episode(env_causal, episode_idx=0, state=st, seed=7)
+                finally:
+                    env_causal.close()
+                self.assertGreaterEqual(ep1["steps"], 1)
+                st = ep1["state"]
+                env_emb = EmbodimentEnv(step_limit=8)
+                try:
+                    ep2 = uo.run_episode(env_emb, episode_idx=1, state=st, seed=8)
+                finally:
+                    env_emb.close()
+                self.assertGreaterEqual(ep2["steps"], 1)
+                self.assertGreater(ep2["state"].tick, ep1["state"].tick)
+
+    def test_memory_ablation_prevents_repeated_hazard_across_cold_restart(self):
+        with support.temp_dir() as root:
+            # Expose both runs equally to stabilize_core (neutral, visits=1) and overload_valve (hazard, visits=1),
+            # then test whether MemoryCortex vetoes overload_valve across cold restart.
+            data_mem = root / "mem_on"
+            sb_mem = root / "sb_on"
+            env = _HazardTrapEnv()
+            with UnifiedOrganism(data_root=data_mem, sandbox_root=sb_mem, seed=5) as uo:
+                st = uo.load_or_init_state()
+                st, _ = uo.step(
+                    st,
+                    candidate_actions=["overload_valve", "stabilize_core"],
+                    text_obs="baseline telemetry check",
+                    timestamp_ns=100_000_000,
+                    previous_action="stabilize_core",
+                    reward=0.0,
+                    done=False,
+                    use_memory=True,
+                    use_learning=False,
+                )
+                st, _ = uo.step(
+                    st,
+                    candidate_actions=["overload_valve", "stabilize_core"],
+                    text_obs="thermal rupture hazard",
+                    timestamp_ns=200_000_000,
+                    previous_action="overload_valve",
+                    reward=-1.0,
+                    done=True,
+                    use_memory=True,
+                    use_learning=False,
+                )
+
+            with UnifiedOrganism(data_root=data_mem, sandbox_root=sb_mem, seed=5) as uo_restarted:
+                st_r = uo_restarted.load_or_init_state()
+                ep_with_mem = uo_restarted.run_episode(
+                    env, episode_idx=1, state=st_r, seed=5, use_memory=True, use_learning=False
+                )
+            self.assertGreaterEqual(ep_with_mem["veto_count"], 1)
+            self.assertTrue(ep_with_mem["solved"])
+            self.assertGreater(ep_with_mem["total_reward"], 0.0)
+
+            # Ablated run: disable use_memory -> ties fall back to overload_valve (index 0) and fail to veto.
+            data_no = root / "mem_off"
+            sb_no = root / "sb_off"
+            with UnifiedOrganism(data_root=data_no, sandbox_root=sb_no, seed=5) as uo_no:
+                st_no = uo_no.load_or_init_state()
+                st_no, _ = uo_no.step(
+                    st_no,
+                    candidate_actions=["overload_valve", "stabilize_core"],
+                    text_obs="baseline telemetry check",
+                    timestamp_ns=100_000_000,
+                    previous_action="stabilize_core",
+                    reward=0.0,
+                    done=False,
+                    use_memory=True,
+                    use_learning=False,
+                )
+                st_no, _ = uo_no.step(
+                    st_no,
+                    candidate_actions=["overload_valve", "stabilize_core"],
+                    text_obs="thermal rupture hazard",
+                    timestamp_ns=200_000_000,
+                    previous_action="overload_valve",
+                    reward=-1.0,
+                    done=True,
+                    use_memory=True,
+                    use_learning=False,
+                )
+                ep_no_mem = uo_no.run_episode(
+                    env, episode_idx=1, state=st_no, seed=5, use_memory=False, use_learning=False
+                )
+            self.assertEqual(ep_no_mem["veto_count"], 0)
+            self.assertFalse(ep_no_mem["solved"])
+
+    def test_learning_ablation_improves_reward_over_non_learning_baseline(self):
+        env = _MultiArmEnv(step_limit=4)
+        with support.temp_dir() as root:
+            # With learning enabled: positive feedback on gamma_branch lifts mean reward vs use_learning=False
+            with UnifiedOrganism(data_root=root / "lrn_on", sandbox_root=root / "sb_on", seed=3) as uo_on:
+                st_on = uo_on.load_or_init_state()
+                # Seed an observed gamma_branch success transition so Q/policy updates reflect reward
+                st_on, _ = uo_on.step(
+                    st_on,
+                    candidate_actions=env.actions,
+                    text_obs="branch node ready",
+                    timestamp_ns=100_000_000,
+                    previous_action="alpha_branch",
+                    reward=-0.5,
+                    use_memory=False,
+                    use_learning=True,
+                )
+                for step_i in range(4):
+                    st_on, _ = uo_on.step(
+                        st_on,
+                        candidate_actions=env.actions,
+                        text_obs="step outcome logged",
+                        timestamp_ns=(2 + step_i) * 100_000_000,
+                        previous_action="gamma_branch",
+                        reward=1.0,
+                        done=(step_i == 3),
+                        use_memory=False,
+                        use_learning=True,
+                    )
+                eval_on = [uo_on.run_episode(env, episode_idx=i, state=st_on, use_memory=False, use_learning=True)["total_reward"] for i in range(3)]
+                mean_on = sum(eval_on) / len(eval_on)
+
+            with UnifiedOrganism(data_root=root / "lrn_off", sandbox_root=root / "sb_off", seed=3) as uo_off:
+                st_off = uo_off.load_or_init_state()
+                eval_off = [uo_off.run_episode(env, episode_idx=i, state=st_off, use_memory=False, use_learning=False)["total_reward"] for i in range(3)]
+                mean_off = sum(eval_off) / len(eval_off)
+
+            self.assertGreater(mean_on, mean_off)
+
+    def test_2pc_rollback_preserves_state_on_step_failure(self):
+        with support.temp_dir() as root:
+            data_root = root / "data"
+            sb_root = root / "sandbox"
+            with UnifiedOrganism(data_root=data_root, sandbox_root=sb_root, seed=19) as uo:
+                st0 = uo.load_or_init_state()
+                st1, _ = uo.step(
+                    st0,
+                    candidate_actions=["inspect_room"],
+                    text_obs="nominal startup",
+                    timestamp_ns=100_000_000,
+                )
+                self.assertEqual(st1.tick, 1)
+
+                with patch("marrow.unified_organism.MemoryCortex.record_episode", side_effect=RuntimeError("simulated crash")):
+                    with self.assertRaises(RuntimeError):
+                        uo.step(
+                            st1,
+                            candidate_actions=["inspect_room"],
+                            text_obs="crash step",
+                            timestamp_ns=200_000_000,
+                            previous_action="inspect_room",
+                            reward=0.5,
+                        )
+
+            with UnifiedOrganism(data_root=data_root, sandbox_root=sb_root, seed=19) as uo_recover:
+                restored = uo_recover.load_or_init_state()
+                self.assertEqual(restored.tick, 1)
+
+    def test_main_unified_cortex_cli_smoke(self):
+        from marrow.main import main
+
+        with support.temp_dir() as root:
+            buf = io.StringIO()
+            env_patch = {
+                "MARROW_DATA": str(root / "data"),
+                "MARROW_SANDBOX": str(root / "sandbox"),
+            }
+            with patch.dict(os.environ, env_patch, clear=False):
+                with redirect_stdout(buf):
+                    rc = main(["--unified-cortex", "--env", "causal_lab", "--episodes", "2", "--seed", "7", "--json"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue().strip())
+            self.assertEqual(payload["mode"], "unified-cortex")
+            self.assertEqual(payload["env"], "causal_lab")
+            self.assertEqual(payload["episodes"], 2)
+            self.assertGreater(payload["ticks"], 0)
+            self.assertIn("memory", payload)
+            self.assertIn("learning", payload)
+
+
+if __name__ == "__main__":
+    unittest.main()
