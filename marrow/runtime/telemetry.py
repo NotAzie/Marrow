@@ -5,11 +5,12 @@ import hashlib
 import json
 import math
 import os
+import threading
 import time
 from collections import deque
 from pathlib import Path
 
-from marrow.storage import fsync_directory, mkdir_durable
+from marrow.storage import advisory_file_lock, fsync_directory, mkdir_durable
 
 _LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
 
@@ -32,6 +33,7 @@ class StructuredLogger:
         self.redact_keys = frozenset(k.lower() for k in redact_keys)
         self._seq = 0
         self._ring = deque(maxlen=self.ring_size)
+        self._write_lock = threading.RLock()
 
     def _redact(self, value):
         if isinstance(value, dict):
@@ -51,41 +53,113 @@ class StructuredLogger:
         lvl = str(level).upper()
         if lvl not in _LEVELS:
             raise ValueError(f"level must be one of {_LEVELS}, got {level!r}")
-        self._seq += 1
-        rec = {
-            "seq": self._seq,
+        with self._write_lock:
+            if self.log_path is None:
+                next_sequence = self._seq + 1
+                rec = self._record(
+                    next_sequence, lvl, subsystem, message, trace_id, span_id, fields, ts
+                )
+                self._seq = next_sequence
+            else:
+                lock_path = self.log_path.with_name(self.log_path.name + ".lock")
+                with advisory_file_lock(lock_path):
+                    next_sequence = max(
+                        self._seq, self._latest_file_sequence()
+                    ) + 1
+                    rec = self._record(
+                        next_sequence,
+                        lvl,
+                        subsystem,
+                        message,
+                        trace_id,
+                        span_id,
+                        fields,
+                        ts,
+                    )
+                    self._rotate_if_needed()
+                    line = json.dumps(rec, sort_keys=True, allow_nan=False) + "\n"
+                    with self.log_path.open("a", encoding="utf-8") as handle:
+                        handle.write(line)
+                        handle.flush()
+                    self._seq = next_sequence
+            self._ring.append(rec)
+        return dict(rec)
+
+    def _record(self, seq, level, subsystem, message, trace_id, span_id, fields, ts):
+        return {
+            "seq": seq,
             "ts": float(time.time() if ts is None else ts),
-            "level": lvl,
+            "level": level,
             "subsystem": str(subsystem),
             "message": str(message),
             "trace_id": str(trace_id),
             "span_id": str(span_id),
             "fields": self._redact(fields or {}),
         }
-        self._ring.append(rec)
-        if self.log_path is not None:
-            mkdir_durable(self.log_path.parent)
-            if self.log_path.is_file() and self.log_path.stat().st_size >= self.max_bytes:
-                for idx in range(2, 0, -1):
-                    src = self.log_path.with_name(f"{self.log_path.name}.{idx}")
-                    if src.is_file():
-                        os.replace(src, self.log_path.with_name(f"{self.log_path.name}.{idx + 1}"))
-                rotated = self.log_path.with_name(self.log_path.name + ".1")
-                os.replace(self.log_path, rotated)
-                fsync_directory(self.log_path.parent)
-            line = json.dumps(rec, sort_keys=True, allow_nan=False) + "\n"
-            with self.log_path.open("a", encoding="utf-8") as handle:
-                handle.write(line)
-                handle.flush()
-        return dict(rec)
+
+    def _latest_file_sequence(self):
+        sequences = [
+            self._last_record_sequence(path)
+            for path in (
+                self.log_path,
+                self.log_path.with_name(self.log_path.name + ".1"),
+                self.log_path.with_name(self.log_path.name + ".2"),
+                self.log_path.with_name(self.log_path.name + ".3"),
+            )
+        ]
+        return max(sequences, default=0)
+
+    @staticmethod
+    def _last_record_sequence(path):
+        if not path.is_file():
+            return 0
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            remaining = handle.tell()
+            if remaining == 0:
+                return 0
+            handle.seek(remaining - 1)
+            if handle.read(1) != b"\n":
+                raise RuntimeError(f"telemetry log {path} ends in an incomplete record")
+
+            chunks = []
+            while remaining:
+                size = min(8192, remaining)
+                remaining -= size
+                handle.seek(remaining)
+                chunks.insert(0, handle.read(size))
+                lines = [line for line in b"".join(chunks).splitlines() if line.strip()]
+                if remaining == 0 or len(lines) >= 2:
+                    break
+
+        try:
+            record = json.loads(lines[-1])
+            sequence = record["seq"]
+            if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
+                raise ValueError("invalid sequence")
+            return sequence
+        except (IndexError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"telemetry log {path} has a corrupt final record: {exc}") from exc
+
+    def _rotate_if_needed(self):
+        mkdir_durable(self.log_path.parent)
+        if self.log_path.is_file() and self.log_path.stat().st_size >= self.max_bytes:
+            for idx in range(2, 0, -1):
+                src = self.log_path.with_name(f"{self.log_path.name}.{idx}")
+                if src.is_file():
+                    os.replace(src, self.log_path.with_name(f"{self.log_path.name}.{idx + 1}"))
+            rotated = self.log_path.with_name(self.log_path.name + ".1")
+            os.replace(self.log_path, rotated)
+            fsync_directory(self.log_path.parent)
 
     def tail(self, n=50, level=None):
         """Return latest `n` ring entries, optionally filtered by exact severity."""
-        rows = list(self._ring)
-        if level is not None:
-            lvl = str(level).upper()
-            rows = [r for r in rows if r["level"] == lvl]
-        return [dict(r) for r in rows[-n:]]
+        with self._write_lock:
+            rows = list(self._ring)
+            if level is not None:
+                lvl = str(level).upper()
+                rows = [r for r in rows if r["level"] == lvl]
+            return [dict(r) for r in rows[-n:]]
 
 
 class MetricsRegistry:

@@ -81,6 +81,81 @@ class TestVersioningAndState(unittest.TestCase):
 
 
 class TestEventBusAndTelemetry(unittest.TestCase):
+    def test_concurrent_process_loggers_preserve_records_and_unique_sequences(self):
+        script = (
+            "import sys\n"
+            "from marrow.runtime.telemetry import StructuredLogger\n"
+            "logger = StructuredLogger(log_path=sys.argv[1], max_bytes=10_000_000)\n"
+            "worker = int(sys.argv[2])\n"
+            "for index in range(8):\n"
+            "    logger.log('INFO', 'stress', f'{worker}-{index}')\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "runtime.jsonl"
+            processes = [
+                subprocess.Popen(
+                    [sys.executable, "-c", script, str(log_path), str(worker)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for worker in range(8)
+            ]
+            results = [process.communicate(timeout=30) for process in processes]
+            failures = [
+                (process.returncode, stderr)
+                for process, (_, stderr) in zip(processes, results)
+                if process.returncode != 0
+            ]
+            records = [
+                json.loads(line)
+                for line in log_path.read_text(encoding="utf-8").splitlines()
+            ]
+
+        sequences = [record["seq"] for record in records]
+        self.assertEqual(failures, [])
+        self.assertEqual(len(records), 64)
+        self.assertEqual(sequences, list(range(1, 65)))
+
+    def test_concurrent_process_loggers_keep_rotated_sequences_monotonic(self):
+        script = (
+            "import sys\n"
+            "from marrow.runtime.telemetry import StructuredLogger\n"
+            "logger = StructuredLogger(log_path=sys.argv[1], max_bytes=512)\n"
+            "worker = int(sys.argv[2])\n"
+            "for index in range(8):\n"
+            "    logger.log('INFO', 'stress', f'{worker}-{index}', fields={'payload': 'x' * 40})\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "runtime.jsonl"
+            processes = [
+                subprocess.Popen(
+                    [sys.executable, "-c", script, str(log_path), str(worker)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for worker in range(8)
+            ]
+            results = [process.communicate(timeout=30) for process in processes]
+            failures = [
+                (process.returncode, stderr)
+                for process, (_, stderr) in zip(processes, results)
+                if process.returncode != 0
+            ]
+            records = [
+                json.loads(line)
+                for suffix in ("", ".1", ".2", ".3")
+                for path in [Path(f"{log_path}{suffix}")]
+                if path.is_file()
+                for line in path.read_text(encoding="utf-8").splitlines()
+            ]
+
+        sequences = sorted(record["seq"] for record in records)
+        self.assertEqual(failures, [])
+        self.assertEqual(sequences[-1], 64)
+        self.assertEqual(sequences, list(range(sequences[0], 65)))
+
     def test_concurrent_process_publishers_preserve_unique_ordered_sequences(self):
         script = (
             "import sys\n"

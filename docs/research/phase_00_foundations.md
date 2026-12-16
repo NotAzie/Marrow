@@ -1054,6 +1054,11 @@ frame before assigning the next sequence. Eight concurrent processes produced
 64 valid, consecutive, non-duplicated records. A torn final frame is now
 explicitly rejected rather than silently extended into a malformed record;
 repair/recovery of that tail remains an operator/recovery concern.
+Structured telemetry had the same per-instance sequence race and additionally
+rotated files without cross-process coordination. Eight concurrent logger
+processes now retain unique ordered sequences through rotation. The telemetry
+sink flushes but does not fsync each record, so it remains diagnostic output,
+not a durable journal.
 The actual `os._exit` test establishes recovery after process termination when
 the OS remains running; it does not establish survival across kernel crash or
 power loss.
