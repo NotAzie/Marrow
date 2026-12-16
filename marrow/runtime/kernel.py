@@ -13,6 +13,7 @@ from marrow.epistemic.beliefs_v2 import BOCPDTrustEngine
 from marrow.hands import checkpoint
 from marrow.memory.sqlite_store import open_store
 from marrow.perception.cortex import PerceptualCortex
+from marrow.representation.cortex import RepresentationCortex
 from marrow.runtime.events import EventBus
 from marrow.runtime.isolation import SandboxQuota
 from marrow.runtime.plugins import PluginManager
@@ -65,6 +66,7 @@ class RuntimeKernel:
         self._anti_delusion_enabled = True
         self._reflection_enabled = True
         self.cortex = PerceptualCortex()
+        self.rep = RepresentationCortex(seed=self.seed)
         self._plugin_heal_attempts = {}
         self._maint_cfg = {
             "max_sandbox_bytes": 64 * 1024 * 1024,
@@ -166,7 +168,25 @@ class RuntimeKernel:
             payload = json.loads(self._state_path.read_text(encoding="utf-8"))
             loaded = migrate_state_payload(payload)
             if isinstance(loaded.self_model.get("cortex_state"), dict):
-                self.cortex.load_state(loaded.self_model["cortex_state"])
+                try:
+                    self.cortex.load_state(loaded.self_model["cortex_state"])
+                except (ValueError, TypeError, KeyError) as exc:
+                    self.logger.log("WARN", "kernel", "Corrupt cortex_state quarantined and reinitialized", fields={"error": str(exc)})
+                    self.cortex = PerceptualCortex()
+                    loaded.self_model.pop("cortex_state", None)
+                    loaded.self_model.pop("perception_summary", None)
+                    self._write_state(loaded)
+                    self.events.publish("runtime.cortex_healed", {"error": str(exc)})
+            if isinstance(loaded.self_model.get("rep_state"), dict):
+                try:
+                    self.rep.load_state(loaded.self_model["rep_state"])
+                except (ValueError, TypeError, KeyError) as exc:
+                    self.logger.log("WARN", "kernel", "Corrupt rep_state quarantined and reinitialized", fields={"error": str(exc)})
+                    self.rep = RepresentationCortex(seed=self.seed)
+                    loaded.self_model["rep_state"] = self.rep.export_state()
+                    loaded.self_model.pop("representation_summary", None)
+                    self._write_state(loaded)
+                    self.events.publish("runtime.rep_healed", {"error": str(exc)})
             return loaded
         drives = dict(default_drives or {"curiosity": 0.6, "safety": 0.9, "energy": 0.4})
         state = State(drives=drives, memory_ref=f"mem:{self.seed}", self_model={}, goal_queue=[], tick=0, seed=self.seed)
@@ -1861,7 +1881,18 @@ class RuntimeKernel:
             new_sm = dict(cur_st.self_model)
             if text is not None:
                 self._apply_text_perception(cur_st, new_sm, text)
+            rep = RepresentationCortex(
+                latent_dim=self.rep.latent_dim,
+                vsa_dim=self.rep.symbolic.dim,
+                seed=self.rep.symbolic.seed,
+                max_traces=self.rep.episodes.max_traces,
+            )
+            if isinstance(cur_st.self_model.get("rep_state"), dict):
+                rep.load_state(cur_st.self_model["rep_state"])
+            rep_info = rep.encode_scene(scene)
+            scene["representation"] = rep_info
             new_sm["cortex_state"] = cx.export_state()
+            new_sm["rep_state"] = rep.export_state()
             new_sm["perception_summary"] = {
                 "step": scene["step"],
                 "tracked_count": len(scene["tracked_objects"]),
@@ -1870,7 +1901,16 @@ class RuntimeKernel:
                 "event_count": len(scene["events"]),
                 "fused": scene["fused"],
             }
+            new_sm["representation_summary"] = {
+                "step": rep_info["step"],
+                "recon_error": rep_info["recon_error"],
+                "abstract_state": rep_info["abstract_state"],
+                "symbol_count": rep_info["symbol_count"],
+                "node_count": rep_info["node_count"],
+                "edge_count": rep_info["edge_count"],
+            }
             result_box["cx"] = cx
+            result_box["rep"] = rep
             result_box["scene"] = scene
             return State(
                 drives=cur_st.drives,
@@ -1883,6 +1923,7 @@ class RuntimeKernel:
 
         next_state = self.step_transaction(state, _mm_work, name="perceive_multimodal")
         self.cortex = result_box["cx"]
+        self.rep = result_box["rep"]
         scene = result_box["scene"]
         if text is not None:
             if next_state.self_model.get("spontaneous_recollections"):
@@ -1896,6 +1937,82 @@ class RuntimeKernel:
         if scene["events"]:
             self.events.publish("perception.events", {"tick": state.tick, "count": len(scene["events"])})
         return next_state, scene
+
+    def ingest_episode_rep(self, state, episode_id, steps, outcome="unknown", solved=False, timestamp_ns=0, causal_edges=None):
+        """Record episode trajectory, induce lifted procedures, and sync causal edges inside a single 2PC transaction."""
+        out_box = {}
+
+        def _rep_ep_work(cur_st, _ctx):
+            rep = RepresentationCortex(
+                latent_dim=self.rep.latent_dim,
+                vsa_dim=self.rep.symbolic.dim,
+                seed=self.rep.symbolic.seed,
+                max_traces=self.rep.episodes.max_traces,
+            )
+            if isinstance(cur_st.self_model.get("rep_state"), dict):
+                rep.load_state(cur_st.self_model["rep_state"])
+            res = rep.ingest_episode(
+                episode_id=episode_id,
+                steps=steps,
+                outcome=outcome,
+                solved=solved,
+                timestamp_ns=timestamp_ns,
+                causal_edges=causal_edges,
+            )
+            new_sm = dict(cur_st.self_model)
+            new_sm["rep_state"] = rep.export_state()
+            new_sm["representation_summary"] = {
+                "step": rep._step_count,
+                "symbol_count": len(rep.symbols.all_names()),
+                "node_count": len(rep.graph._nodes),
+                "edge_count": len(rep.graph._edges),
+                "procedure_count": len(rep._procedures),
+                "trace_count": len(rep.episodes.all_traces()),
+            }
+            out_box["rep"] = rep
+            out_box["res"] = res
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        next_state = self.step_transaction(state, _rep_ep_work, name="ingest_episode_rep")
+        self.rep = out_box["rep"]
+        return next_state, out_box["res"]
+
+    def register_schema_rep(self, state, schema):
+        """Durably register a `FrameSchema` inside `RepresentationCortex` via a single 2PC transaction."""
+        out_box = {}
+
+        def _rep_schema_work(cur_st, _ctx):
+            rep = RepresentationCortex(
+                latent_dim=self.rep.latent_dim,
+                vsa_dim=self.rep.symbolic.dim,
+                seed=self.rep.symbolic.seed,
+                max_traces=self.rep.episodes.max_traces,
+            )
+            if isinstance(cur_st.self_model.get("rep_state"), dict):
+                rep.load_state(cur_st.self_model["rep_state"])
+            rep.schemas.register(schema)
+            new_sm = dict(cur_st.self_model)
+            new_sm["rep_state"] = rep.export_state()
+            out_box["rep"] = rep
+            return State(
+                drives=cur_st.drives,
+                memory_ref=cur_st.memory_ref,
+                self_model=new_sm,
+                goal_queue=cur_st.goal_queue,
+                tick=cur_st.tick + 1,
+                seed=cur_st.seed,
+            )
+
+        next_state = self.step_transaction(state, _rep_schema_work, name="register_schema_rep")
+        self.rep = out_box["rep"]
+        return next_state
 
     def remember_fact(self, state, statement, source="experience", confidence=1.0, metadata=None):
         """Durably commit an atomic tick-stamped declarative fact into persistent store + 2PC state."""

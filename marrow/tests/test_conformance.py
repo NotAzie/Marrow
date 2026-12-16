@@ -102,6 +102,10 @@ MODULES = (
     "perception/temporal_tracking.py",
     "perception/scene.py",
     "perception/cortex.py",
+    "representation/spaces.py",
+    "representation/graphs.py",
+    "representation/schemas.py",
+    "representation/cortex.py",
     "config.py",
     "storage.py",
     "main.py",
@@ -429,6 +433,26 @@ SIGNATURES = {
     },
     "perception/cortex.py": {
         "PerceptualCortex": ("bandwidth_budget", "reach_radius", "safe_clearance"),
+    },
+    "representation/spaces.py": {
+        "LatentSpace": ("input_dim", "latent_dim", "lr"),
+        "SymbolicSpace": ("dim", "seed"),
+        "SymbolTable": (),
+        "ConceptSpace": ("latent_dim", "min_variance"),
+    },
+    "representation/graphs.py": {
+        "KnowledgeGraph": (),
+        "EpisodicTraceStore": ("max_traces",),
+        "StateAbstractor": ("bucket_width",),
+    },
+    "representation/schemas.py": {
+        "FrameSchema": ("name", "slots", "defaults", "constraints", "preconditions", "effects"),
+        "SchemaLibrary": (),
+        "ProceduralSchema": ("name", "params", "preconditions", "steps", "effects", "support", "successes"),
+        "ProcedureInducer": ("min_support",),
+    },
+    "representation/cortex.py": {
+        "RepresentationCortex": ("latent_dim", "vsa_dim", "seed", "max_traces"),
     },
     "config.py": {"settings": ("env",)},
     "storage.py": {
