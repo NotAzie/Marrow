@@ -17,7 +17,7 @@
 
 **Buffer isolation:** `StructuredLogger.log` and `tail`, and `Tracer.spans`, return detached copies; caller mutation cannot rewrite retained records. Span attributes are copied on input and when a span is retained.
 
-**Failure modes:** Invalid severity levels or non-finite metric samples raise `ValueError`; incomplete/corrupt log tails and filesystem failures propagate.
+**Failure modes:** Invalid severity levels, negative/non-finite counter increments or overflowing counter totals, and non-finite gauge/histogram samples raise `ValueError`; incomplete/corrupt log tails and filesystem failures propagate.
 
 **Invariant:** Sensitive keys (`password`, `token`, `secret`, `api_key`, `authorization`) are redacted before storage; span IDs use deterministic hashing without nondeterministic RNG APIs; retained persisted records have ordered unique sequence numbers among local writers.
 

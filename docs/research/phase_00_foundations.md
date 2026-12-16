@@ -1136,6 +1136,14 @@ verifies all 32,000 increments and takes concurrent snapshots while 32
 per-worker gauge/histogram entries are created. This does not aggregate metrics
 across processes, and the added serialization has not been benchmarked under
 production load.
+Counter validation had a separate numeric-validity hole: NaN and infinity
+increments produced a permanently non-finite counter, and two finite `1e308`
+increments overflowed the accumulated total to infinity. Counter input
+conversion now rejects non-finite and unrepresentable values, and accumulation
+checks the proposed total before mutation. Regressions verify rejected inputs
+leave state unchanged and an overflowing increment preserves the last finite
+total. Counters remain floating-point values, so exact integer behavior beyond
+the float precision range is not guaranteed.
 `Tracer` had an analogous context leak: a second thread's root span inherited
 the first thread's active span as its parent. Span nesting now uses
 `contextvars`, while global ID allocation and the retained-span deque are

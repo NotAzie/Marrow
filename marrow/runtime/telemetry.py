@@ -176,11 +176,20 @@ class MetricsRegistry:
 
     def inc(self, name, value=1):
         """Increment integer/float counter."""
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError("counter increment must be >= 0")
+        try:
+            increment = float(value)
+        except OverflowError as exc:
+            raise ValueError("counter increment must be finite") from exc
+        if not math.isfinite(increment) or increment < 0:
+            raise ValueError("counter increment must be finite and >= 0")
         with self._lock:
-            self._counters[name] = self._counters.get(name, 0.0) + float(value)
-            return self._counters[name]
+            updated = self._counters.get(name, 0.0) + increment
+            if not math.isfinite(updated):
+                raise ValueError("counter total must remain finite")
+            self._counters[name] = updated
+            return updated
 
     def set_gauge(self, name, value):
         """Set gauge value."""
