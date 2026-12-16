@@ -336,7 +336,16 @@ class UnifiedOrganism:
                 f"unresolved actions require reconciliation before a new episode: {ids}"
             )
         ep_seed = self.seed + int(episode_idx) if seed is None else int(seed)
-        obs, _ = env.reset(seed=ep_seed, options={"variation": episode_idx, "regime": regime})
+        reset_receipt = self.kernel.actions.execute(
+            f"unified:{self.seed}:{episode_idx}:{st.tick}:reset",
+            adapter.adapter_id,
+            {
+                "operation": "reset",
+                "seed": ep_seed,
+                "options": {"variation": episode_idx, "regime": regime},
+            },
+        )
+        obs, _ = decode_environment_result(reset_receipt.result)
         prev_act = None
         last_rew = 0.0
         total_rew = 0.0

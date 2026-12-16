@@ -178,6 +178,127 @@ class TestActionExecutor(unittest.TestCase):
                 executor.execute("env-1", adapter.adapter_id, {"action": "move"})
             self.assertEqual(environment.steps, 1)
 
+    def test_environment_reset_result_is_persisted_and_acknowledgement_not_replayed(self):
+        from marrow.envs.base import Observation
+
+        class Environment:
+            env_id = "reset-test"
+
+            def __init__(self):
+                self.resets = 0
+
+            def reset(self, seed=None, options=None):
+                self.resets += 1
+                return Observation(
+                    self.env_id, options["variation"], 0, "ready", {}, (), ("move",), {}
+                ), {"seed": seed}
+
+        with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
+            executor = ActionExecutor(store)
+            environment = Environment()
+            adapter = EnvironmentActionAdapter(environment)
+            executor.register(adapter)
+            request = {
+                "operation": "reset",
+                "seed": 19,
+                "options": {"variation": 3},
+            }
+
+            receipt = executor.execute("reset-1", adapter.adapter_id, request)
+            observation, info = decode_environment_result(receipt.result)
+            self.assertEqual(observation.text, "ready")
+            self.assertEqual(observation.variation, 3)
+            self.assertEqual(info, {"seed": 19})
+            with self.assertRaises(ActionRecoveryRequired):
+                executor.execute("reset-1", adapter.adapter_id, request)
+            self.assertEqual(environment.resets, 1)
+
+    def test_malformed_step_result_is_never_recorded_as_acknowledged(self):
+        from types import SimpleNamespace
+
+        class Environment:
+            env_id = "malformed-result-test"
+
+            def step(self, _action):
+                return SimpleNamespace(
+                    observation={"untyped": "observation"},
+                    reward=1.0,
+                    external_score=1.0,
+                    terminated=True,
+                    truncated=False,
+                    info={},
+                )
+
+        with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
+            executor = ActionExecutor(store)
+            adapter = EnvironmentActionAdapter(Environment())
+            executor.register(adapter)
+            with self.assertRaises(ActionOutcomeUnknown):
+                executor.execute(
+                    "malformed-step",
+                    adapter.adapter_id,
+                    {"action": "mutate"},
+                )
+            self.assertEqual(
+                store.get_action_intent("malformed-step")["status"],
+                "UNKNOWN",
+            )
+
+    def test_environment_reset_unknown_requires_reconciliation_before_retry(self):
+        from marrow.envs.base import Observation
+
+        class Environment:
+            env_id = "reset-reconcile-test"
+
+            def __init__(self):
+                self.resets = 0
+
+            def reset(self, seed=None, options=None):
+                self.resets += 1
+                if self.resets == 1:
+                    raise TimeoutError("reset acknowledgement lost")
+                return Observation(self.env_id, 0, 0, "ready", {}, (), (), {}), {}
+
+            def reconcile_reset(self, seed, options, action_id):
+                return ActionReconciliation(
+                    "not_applied",
+                    {"device_query": "reset was not applied", "action_id": action_id},
+                )
+
+        with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
+            executor = ActionExecutor(store)
+            environment = Environment()
+            adapter = EnvironmentActionAdapter(environment)
+            executor.register(adapter)
+            request = {"operation": "reset", "seed": 7, "options": {}}
+            with self.assertRaises(ActionOutcomeUnknown):
+                executor.execute("reset-unknown", adapter.adapter_id, request)
+            self.assertEqual(store.get_action_intent("reset-unknown")["status"], "UNKNOWN")
+            reconciled = executor.reconcile("reset-unknown")
+            self.assertEqual(reconciled.status, "RECONCILED_NOT_APPLIED")
+            retried = executor.execute("reset-unknown", adapter.adapter_id, request)
+            self.assertEqual(retried.status, "ACKNOWLEDGED")
+            self.assertEqual(environment.resets, 2)
+
+    def test_thousand_acknowledged_actions_preserve_journal_integrity(self):
+        with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
+            executor = ActionExecutor(store)
+            adapter = _Adapter()
+            executor.register(adapter)
+
+            for index in range(1000):
+                executor.execute(
+                    f"stress-{index}",
+                    adapter.adapter_id,
+                    {"value": index},
+                )
+
+            intents = store.list_action_intents(limit=1000)
+            self.assertEqual(len(intents), 1000)
+            self.assertTrue(all(row["status"] == "ACKNOWLEDGED" for row in intents))
+            self.assertEqual(len(adapter.dispatches), 1000)
+            self.assertTrue(store.integrity_check()["ok"])
+
     def test_reusing_action_id_for_different_request_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp, open_store(Path(tmp) / "actions.db") as store:
             executor = ActionExecutor(store)

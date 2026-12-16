@@ -504,7 +504,15 @@ class CognitiveOrganism:
             raise RuntimeError(
                 f"unresolved actions require reconciliation before a new episode: {ids}"
             )
-        env.reset(seed=self.seed, options={"variation": variation, "regime": regime})
+        self.actions.execute(
+            f"{episode_id}:reset",
+            adapter.adapter_id,
+            {
+                "operation": "reset",
+                "seed": self.seed,
+                "options": {"variation": variation, "regime": regime},
+            },
+        )
         obs = env.observe()
         prop_id = f"{env.env_id}:v{variation}:t{self.tick}:target"
 

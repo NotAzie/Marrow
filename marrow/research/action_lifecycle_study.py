@@ -45,15 +45,27 @@ def run_study(action_counts=(1, 100, 1000), repeats=3):
                 store = open_store(db_path)
                 executor = ActionExecutor(store)
                 executor.register(_NoopAdapter())
-                started = time.perf_counter()
-                for index in range(action_count):
-                    executor.execute(
-                        f"study-{repeat}-{index}",
-                        "benchmark.noop.v1",
-                        {"index": index},
-                    )
-                elapsed.append(time.perf_counter() - started)
-                store.close()
+                try:
+                    started = time.perf_counter()
+                    for index in range(action_count):
+                        executor.execute(
+                            f"study-{repeat}-{index}",
+                            "benchmark.noop.v1",
+                            {"index": index},
+                        )
+                    elapsed.append(time.perf_counter() - started)
+                    intents = store.list_action_intents(limit=action_count)
+                    integrity = store.integrity_check()
+                    if (
+                        len(intents) != action_count
+                        or any(row["status"] != "ACKNOWLEDGED" for row in intents)
+                        or not integrity["ok"]
+                    ):
+                        raise RuntimeError(
+                            "benchmark workload failed action-status or SQLite integrity checks"
+                        )
+                finally:
+                    store.close()
                 sizes.append(_file_bytes(db_path))
         rows.append({
             "actions": action_count,
@@ -62,6 +74,8 @@ def run_study(action_counts=(1, 100, 1000), repeats=3):
                 1000.0 * statistics.median(elapsed) / action_count
             ),
             "median_database_and_wal_bytes": int(statistics.median(sizes)),
+            "verified_acknowledged_actions": action_count,
+            "sqlite_integrity": "ok",
             "samples_seconds": elapsed,
         })
     return {

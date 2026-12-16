@@ -1736,7 +1736,10 @@ restorable cognitive database: a later internal 2PC abort cannot erase evidence
 that a tool already acted. Targeted coverage exercises acknowledgement loss,
 process exit while dispatching, request-ID collisions, required reconciliation,
 unverified adapter guarantees, environment result replay protection, and action
-journal survival across kernel rollback. Existing version-1 databases are
+journal survival across kernel rollback. Reset outcomes are journaled and
+replay-protected; lost reset acknowledgements require adapter reconciliation,
+and malformed step results remain `UNKNOWN` rather than looking acknowledged.
+Existing version-1 databases are
 verified to migrate to schema v3. Environment results with partial observation
 objects are normalized using conservative defaults instead of failing after a
 successful external step.
@@ -1746,32 +1749,38 @@ results on this host were:
 
 | Actions | Median elapsed | Median per action | Median DB + WAL size |
 |---:|---:|---:|---:|
-| 1 | 0.975 ms | 0.975 ms | 176,128 bytes |
-| 100 | 60.6 ms | 0.606 ms | 229,376 bytes |
-| 1,000 | 640.5 ms | 0.641 ms | 720,896 bytes |
+| 1 | 0.329 ms | 0.329 ms | 176,128 bytes |
+| 100 | 12.60 ms | 0.126 ms | 229,376 bytes |
+| 1,000 | 130.0 ms | 0.130 ms | 720,896 bytes |
 
 This measures local serialization, SQLite commits, and journal writes, not
-adapter/device latency; observed 1,000-action samples ranged from 0.396 to
-0.765 seconds. The selected regression runs passed: 147 action/hands/core tests,
-36 runtime/whole-organism/unified-organism tests, and 10 embodiment tests
-(193 test executions across these commands). The runtime suite now advances its
-synthetic schema migration from v3 rather than assuming an obsolete v1 starting
-schema. Compile checks and `git diff --check` passed. The full suite was not run;
-an earlier full-suite attempt exceeded 300 seconds without completing.
+adapter/device latency; the 1,000-action samples ranged from 0.123 to 0.139
+seconds. Every benchmark repetition verified the expected number of acknowledged
+intents and passed SQLite integrity checking. A separate 1,000-action stress
+test also passed with all actions acknowledged and the database intact. The
+selected regression runs passed: 150 action/hands/core tests, 80
+runtime/whole-organism/unified-organism/epistemic tests, and 10 embodiment
+tests (241 test executions across these commands). The runtime suite advances
+its synthetic schema migration from v3 rather than assuming an obsolete v1
+starting schema. Compile checks and `git diff --check` passed. The full suite
+was not run; an earlier full-suite attempt exceeded 300 seconds without
+completing.
 
 **Limitations and next work.** This does not create distributed transactions
 or prove physical power-loss behavior. Existing environment and embodiment
 adapters do not yet all provide authoritative reconciliation hooks; an
 unresolved effect can therefore remain safely blocked pending operator or
-adapter evidence. Environment resets, environment state snapshots, and
+adapter evidence. `CognitiveOrganism` and `UnifiedOrganism` now journal reset
+requests and results through the same executor as steps; acknowledged reset
+replays require environment resynchronization, while unknown reset outcomes
+remain blocked until reconciliation. Environment state snapshots and
 episode-level action-scope completion are not yet integrated with the journal,
 so a crash after a known acknowledgement but before the episode is committed
 still requires recovery work rather than automatic continuation. Some
 non-organism evaluation/research code calls environment APIs directly; these
-experimental paths are not yet unified with the production action journal.
-Organism episode resets are also still direct calls, and no durable episode
-scope currently links reset, step, and episode commit. The workflow snapshot
-coordinator, adapter registration lifecycle, action-journal retention,
-single-owner recovery assumption, physical failure testing, broader stress
-benchmarks, and migration of all direct calls remain open. No exactly-once or
-whole-repository single-pipeline claim is justified yet.
+experimental paths are not yet unified with the production action journal. The
+workflow snapshot coordinator, adapter registration lifecycle,
+action-journal retention, single-owner recovery assumption, physical failure
+testing, broader stress benchmarks, and migration of all direct calls remain
+open. No exactly-once or whole-repository single-pipeline claim is justified
+yet.

@@ -16,3 +16,10 @@
 **Failure modes:** Illegal action strings, invalid seeds/variations, or stepped terminated episodes raise `ValueError` or `RuntimeError`.
 
 **Invariant:** `Observation` contains zero hidden ground-truth labels; the external verifier (`external_score`, `terminated`) is strictly authoritative and unspoofable by the agent.
+
+**Action lifecycle:** Organism-driven resets and steps pass through
+`EnvironmentActionAdapter` and the durable action executor. Environments may
+implement `reconcile_reset(seed, options, action_id)` and
+`reconcile_action(action, action_id)` to provide authoritative recovery
+evidence. Missing hooks leave an uncertain external outcome blocked; they do
+not authorize a retry or establish exactly-once execution.

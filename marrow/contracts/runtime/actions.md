@@ -10,8 +10,8 @@ lifecycle for planner-proposed actions executed by registered adapters.
   `recover_incomplete()`, and `pending_reconciliation()`
 - `ActionAdapter` implements `dispatch(ActionRequest)` and, when available,
   `reconcile(ActionRequest) -> ActionReconciliation`
-- `EnvironmentActionAdapter(environment)` adapts environment `step_result`
-  or Gymnasium `step` responses.
+- `EnvironmentActionAdapter(environment)` adapts consequential environment
+  `reset`, `step_result`, or Gymnasium `step` responses.
 
 **Lifecycle:** `PREPARED -> DISPATCHING -> ACKNOWLEDGED`; pre-dispatch intents
 may be cancelled. A persisted `DISPATCHING` record without a durable
@@ -40,7 +40,11 @@ operator or external reconciliation workflow.
 outside checkpoint-restored roots so internal rollback cannot erase evidence
 of an external effect. The journal and an external device/service cannot
 participate in one atomic transaction; exactly-once execution is not promised.
-`recover_incomplete()` must only run during startup/recovery when the previous
-dispatcher is no longer authoritative. Current environment and embodiment
-adapters do not all implement reconciliation; such unresolved actions fail
-closed rather than being retried.
+Organism environment resets and steps are journaled, but are not yet bound to a
+durable episode scope or atomic with episode learning commits. A reset is
+reconciled only through an environment `reconcile_reset(seed, options,
+action_id)` hook; a step uses `reconcile_action(action, action_id)`. Current
+environment and embodiment adapters do not all implement reconciliation; such
+unresolved actions fail closed rather than being retried. `recover_incomplete()`
+must only run during startup/recovery when the previous dispatcher is no longer
+authoritative.

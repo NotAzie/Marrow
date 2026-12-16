@@ -13,8 +13,10 @@
 
 **Invariant:** Planner-selected environment actions dispatch through the
 `RuntimeKernel` canonical action executor; uncertain or unreconciled outcomes
-block further dispatch. Internal 2PC protects only kernel state and checkpointed
-files; it does not roll back external effects. Pure Python stdlib +
+block further dispatch. Environment reset outcomes are journaled through the
+same executor, but reset, steps, and the episode's learned state are not yet
+one durable episode transaction. Internal 2PC protects only kernel state and
+checkpointed files; it does not roll back external effects. Pure Python stdlib +
 `marrow.*`, atomic multi-cortex 2PC rollback, memory-screened hazard vetoes
 fail closed when no candidate remains, and zero `random` imports.
 Memory-based hazard screening is heuristic, not a certified safety guarantee.

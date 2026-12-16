@@ -104,6 +104,23 @@ class EnvironmentActionAdapter:
         )
 
     def dispatch(self, request):
+        operation = request.payload.get("operation", "step")
+        if operation == "reset":
+            reset_result = self.environment.reset(
+                seed=request.payload.get("seed"),
+                options=request.payload.get("options"),
+            )
+            if isinstance(reset_result, tuple) and len(reset_result) == 2:
+                observation, info = reset_result
+            else:
+                observation, info = reset_result, {}
+            return {
+                "kind": "reset_result",
+                "observation": _serialize_observation(observation, self.environment),
+                "info": _json_compatible(info),
+            }
+        if operation != "step":
+            raise ValueError(f"unsupported environment operation {operation!r}")
         action = request.payload["action"]
         if callable(getattr(self.environment, "step_result", None)):
             result = self.environment.step_result(action)
@@ -111,72 +128,127 @@ class EnvironmentActionAdapter:
             result = self.environment.step(action)
         if hasattr(result, "observation") and hasattr(result, "reward"):
             observation = result.observation
-            env_id = getattr(
-                observation,
-                "env_id",
-                getattr(self.environment, "env_id", type(self.environment).__name__),
+            serialized_observation = _serialize_observation(
+                observation, self.environment
             )
+            if serialized_observation["kind"] != "consequential":
+                raise TypeError(
+                    "StepResult observation must expose the ConsequentialEnv observation fields"
+                )
             return {
                 "kind": "step_result",
-                "observation": {
-                    "env_id": env_id,
-                    "variation": getattr(observation, "variation", 0),
-                    "step": getattr(observation, "step", 0),
-                    "text": getattr(observation, "text", ""),
-                    "entities": getattr(observation, "entities", {}),
-                    "predicates": getattr(observation, "predicates", ()),
-                    "legal_actions": getattr(observation, "legal_actions", ()),
-                    "metadata": getattr(observation, "metadata", {}),
-                },
-                "reward": result.reward,
-                "external_score": result.external_score,
-                "terminated": result.terminated,
-                "truncated": result.truncated,
-                "info": result.info,
+                "observation": serialized_observation["value"],
+                "reward": _json_compatible(result.reward),
+                "external_score": _json_compatible(result.external_score),
+                "terminated": _json_compatible(result.terminated),
+                "truncated": _json_compatible(result.truncated),
+                "info": _json_compatible(result.info),
             }
         if isinstance(result, tuple) and len(result) == 5:
             observation, reward, terminated, truncated, info = result
-            if hasattr(observation, "tolist"):
-                observation = observation.tolist()
             return {
                 "kind": "gymnasium_step",
-                "observation": observation,
-                "reward": reward,
-                "terminated": terminated,
-                "truncated": truncated,
-                "info": info,
+                "observation": _json_compatible(observation),
+                "reward": _json_compatible(reward),
+                "terminated": _json_compatible(terminated),
+                "truncated": _json_compatible(truncated),
+                "info": _json_compatible(info),
             }
         raise TypeError("environment action must return StepResult or a Gymnasium 5-tuple")
 
     def reconcile(self, request):
         reconcile_fn = getattr(self.environment, "reconcile_action", None)
-        if not callable(reconcile_fn):
-            raise RuntimeError(
-                f"environment adapter {self.adapter_id!r} cannot reconcile actions"
+        operation = request.payload.get("operation", "step")
+        if operation == "reset":
+            reconcile_reset_fn = getattr(self.environment, "reconcile_reset", None)
+            if not callable(reconcile_reset_fn):
+                raise RuntimeError(
+                    f"environment adapter {self.adapter_id!r} cannot reconcile resets"
+                )
+            outcome = reconcile_reset_fn(
+                request.payload.get("seed"),
+                request.payload.get("options"),
+                request.action_id,
             )
-        outcome = reconcile_fn(request.payload["action"], request.action_id)
+        else:
+            if not callable(reconcile_fn):
+                raise RuntimeError(
+                    f"environment adapter {self.adapter_id!r} cannot reconcile actions"
+                )
+            outcome = reconcile_fn(request.payload["action"], request.action_id)
         if not isinstance(outcome, ActionReconciliation):
             raise TypeError("environment reconcile_action must return ActionReconciliation")
         return outcome
 
 
+def _json_compatible(value):
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, dict):
+        return {key: _json_compatible(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_json_compatible(item) for item in value]
+    tolist = getattr(value, "tolist", None)
+    if callable(tolist):
+        return _json_compatible(tolist())
+    raise TypeError(f"environment result contains unsupported value {type(value).__name__}")
+
+
+def _serialize_observation(observation, environment):
+    if any(hasattr(observation, key) for key in ("env_id", "text", "legal_actions")):
+        return {
+            "kind": "consequential",
+            "value": {
+                "env_id": getattr(
+                    observation,
+                    "env_id",
+                    getattr(environment, "env_id", type(environment).__name__),
+                ),
+                "variation": getattr(observation, "variation", 0),
+                "step": getattr(observation, "step", 0),
+                "text": getattr(observation, "text", ""),
+                "entities": _json_compatible(getattr(observation, "entities", {})),
+                "predicates": _json_compatible(getattr(observation, "predicates", ())),
+                "legal_actions": _json_compatible(getattr(observation, "legal_actions", ())),
+                "metadata": _json_compatible(getattr(observation, "metadata", {})),
+            },
+        }
+    return {"kind": "raw", "value": _json_compatible(observation)}
+
+
+def _deserialize_observation(serialized):
+    if serialized["kind"] == "raw":
+        return serialized["value"]
+    if serialized["kind"] == "consequential":
+        from marrow.envs.base import Observation
+
+        value = serialized["value"]
+        return Observation(
+            env_id=value["env_id"],
+            variation=value["variation"],
+            step=value["step"],
+            text=value["text"],
+            entities=value["entities"],
+            predicates=tuple(value["predicates"]),
+            legal_actions=tuple(value["legal_actions"]),
+            metadata=value["metadata"],
+        )
+    raise ValueError(f"unsupported persisted observation kind {serialized['kind']!r}")
+
+
 def decode_environment_result(value):
     """Rebuild the environment result structure stored in an action receipt."""
+    if value.get("kind") == "reset_result":
+        return _deserialize_observation(value["observation"]), value["info"]
     if value.get("kind") == "step_result":
         from marrow.envs.base import Observation, StepResult
 
         observation = value["observation"]
         return StepResult(
-            observation=Observation(
-                env_id=observation["env_id"],
-                variation=observation["variation"],
-                step=observation["step"],
-                text=observation["text"],
-                entities=observation["entities"],
-                predicates=tuple(observation["predicates"]),
-                legal_actions=tuple(observation["legal_actions"]),
-                metadata=observation["metadata"],
-            ),
+            observation=_deserialize_observation({
+                "kind": "consequential",
+                "value": observation,
+            }),
             reward=value["reward"],
             external_score=value["external_score"],
             terminated=value["terminated"],
