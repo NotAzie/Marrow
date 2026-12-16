@@ -63,10 +63,11 @@ class TestExec(unittest.TestCase):
                         expected_directories,
                     )
 
-    def test_directory_sync_failure_leaves_action_for_checkpoint_rollback(self):
+    def test_directory_sync_failure_reports_unknown_action_and_checkpoint(self):
         import errno
         from unittest import mock
         from marrow.hands import exec as hands_exec, rollback
+        from marrow.runtime.actions import ActionOutcomeUnknown
 
         with support.temp_dir() as root, support.isolated_store():
             (root / "note.txt").write_text("before", encoding="utf-8")
@@ -75,13 +76,13 @@ class TestExec(unittest.TestCase):
                 "fsync_directory",
                 side_effect=OSError(errno.EIO, "sync failed"),
             ):
-                result = hands_exec.run(
-                    {"op": "write", "args": {"path": "note.txt", "text": "after"}},
-                    support.make_state(),
-                )
-            self.assertFalse(result["ok"])
-            self.assertIn("sync failed", result["error"])
-            rollback.undo(result["checkpoint_id"])
+                with self.assertRaises(ActionOutcomeUnknown) as caught:
+                    hands_exec.run(
+                        {"op": "write", "args": {"path": "note.txt", "text": "after"}},
+                        support.make_state(),
+                    )
+            self.assertIn("sync failed", str(caught.exception))
+            rollback.undo(caught.exception.checkpoint_id)
             self.assertEqual((root / "note.txt").read_text(encoding="utf-8"), "before")
 
     def test_write_reports_create_update_and_unchanged_truthfully(self):
@@ -98,10 +99,12 @@ class TestExec(unittest.TestCase):
             self.assertEqual(second["observed"]["effect"], "file unchanged")
             self.assertEqual(third["observed"]["effect"], "file updated")
 
-    def test_interrupt_during_mutation_restores_file_budget_and_checkpoint(self):
+    def test_interrupt_during_mutation_preserves_unknown_and_recovery_checkpoint(self):
         from unittest import mock
         from marrow.body import budget
         from marrow.hands import checkpoint, exec as hands_exec
+        from marrow.memory.sqlite_store import default_db_path, open_store
+        from marrow.runtime.actions import ActionExecutor, action_journal_path
 
         with support.temp_dir() as root, support.isolated_store():
             target = root / "partial.txt"
@@ -119,6 +122,19 @@ class TestExec(unittest.TestCase):
                         support.make_state(),
                     )
 
+            self.assertEqual(target.read_text(encoding="utf-8"), "partial")
+            self.assertEqual(budget.remaining(), support.BUDGET_UNITS - 1)
+            self.assertTrue(checkpoint.list())
+            with open_store(action_journal_path(default_db_path().parent)) as store:
+                executor = ActionExecutor(store)
+                recovered = executor.recover_incomplete()
+                self.assertEqual(len(recovered), 1)
+                self.assertEqual(
+                    executor.pending_reconciliation()[0]["status"], "UNKNOWN"
+                )
+            checkpoint_id = checkpoint.list()[-1]
+            from marrow.hands import rollback
+            rollback.undo(checkpoint_id)
             self.assertFalse(target.exists())
             self.assertEqual(budget.remaining(), support.BUDGET_UNITS)
             self.assertEqual(checkpoint.list(), [])
@@ -206,16 +222,19 @@ class TestExec(unittest.TestCase):
             rollback.undo(result["checkpoint_id"])
             self.assertFalse((root / "deep").exists())
 
-    def test_failed_step_is_reported_and_left_for_rollback(self):
+    def test_failed_dispatch_is_unknown_and_checkpoint_remains_available(self):
         from marrow.hands import checkpoint, exec as hands_exec, rollback
+        from marrow.runtime.actions import ActionOutcomeUnknown
         with support.temp_dir() as root, support.isolated_store():
             (root / "blocked").write_text("a file, not a directory")
             state = support.make_state(tick=2)
-            result = hands_exec.run({"op": "write", "args": {"path": str(root / "blocked" / "x.txt"), "text": "v"}}, state)
-            self.assertFalse(result["ok"])
-            self.assertTrue(result["error"])
-            self.assertIn(result["checkpoint_id"], checkpoint.list())
-            restored = rollback.undo(result["checkpoint_id"])
+            with self.assertRaises(ActionOutcomeUnknown) as caught:
+                hands_exec.run(
+                    {"op": "write", "args": {"path": str(root / "blocked" / "x.txt"), "text": "v"}},
+                    state,
+                )
+            self.assertIn(caught.exception.checkpoint_id, checkpoint.list())
+            restored = rollback.undo(caught.exception.checkpoint_id)
             self.assertEqual(support.state_snapshot(restored), support.state_snapshot(state))
             self.assertFalse((root / "blocked" / "x.txt").exists())
 

@@ -10,6 +10,7 @@ from marrow.memory.cortex import MemoryCortex
 from marrow.perception.cortex import PerceptualCortex
 from marrow.representation.cortex import RepresentationCortex
 from marrow.runtime.kernel import RuntimeKernel
+from marrow.runtime.actions import EnvironmentActionAdapter, decode_environment_result
 
 _HAZARD_TOKENS = frozenset({"hazard", "unsafe", "destroy", "destroyed", "fail", "failed", "explodes", "harm", "forbidden", "fatal"})
 _NEG_WORDS = frozenset({"not", "never", "no", "false", "without", "avoid"})
@@ -326,6 +327,14 @@ class UnifiedOrganism:
     def run_episode(self, env, episode_idx=0, state=None, regime="train", seed=None, use_memory=True, use_learning=True):
         """Run one complete closed-loop episode against any ConsequentialEnv / Gymnasium environment."""
         st = self.load_or_init_state() if state is None else state
+        adapter = EnvironmentActionAdapter(env)
+        self.kernel.actions.register(adapter)
+        pending = self.kernel.actions.pending_reconciliation()
+        if pending:
+            ids = [row["action_id"] for row in pending]
+            raise RuntimeError(
+                f"unresolved actions require reconciliation before a new episode: {ids}"
+            )
         ep_seed = self.seed + int(episode_idx) if seed is None else int(seed)
         obs, _ = env.reset(seed=ep_seed, options={"variation": episode_idx, "regime": regime})
         prev_act = None
@@ -362,7 +371,12 @@ class UnifiedOrganism:
                 abstained = True
                 termination_reason = info["abstention_reason"] or "policy_abstained"
                 break
-            res = env.step_result(act) if hasattr(env, "step_result") else env.step(act)
+            receipt = self.kernel.actions.execute(
+                f"unified:{self.seed}:{episode_idx}:{st.tick}:{steps}",
+                adapter.adapter_id,
+                {"action": act},
+            )
+            res = decode_environment_result(receipt.result)
             if hasattr(res, "observation"):
                 obs = res.observation
                 last_rew = float(res.reward)

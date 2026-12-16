@@ -11,6 +11,7 @@ not the other way round.
 import json
 import os
 import re
+import shutil
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -185,6 +186,10 @@ def isolated_store():
         try:
             yield Path(path)
         finally:
+            from marrow.runtime.actions import action_journal_path
+            action_root = action_journal_path(path).parent
+            if action_root.exists():
+                shutil.rmtree(action_root)
             if previous is None:
                 os.environ.pop("MARROW_DATA", None)
             else:

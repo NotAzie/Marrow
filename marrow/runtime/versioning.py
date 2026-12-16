@@ -8,7 +8,7 @@ from marrow.core.state import State
 
 RUNTIME_VERSION = "1.0.0"
 STATE_SCHEMA_VERSION = 1
-DB_SCHEMA_VERSION = 1
+DB_SCHEMA_VERSION = 3
 
 _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _FIELDS = ("drives", "memory_ref", "self_model", "goal_queue", "tick", "seed")

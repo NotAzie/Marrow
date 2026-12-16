@@ -17,6 +17,7 @@ from marrow.memory.sqlite_store import open_store
 from marrow.perception.cortex import PerceptualCortex
 from marrow.representation.cortex import RepresentationCortex
 from marrow.runtime.events import EventBus
+from marrow.runtime.actions import ActionExecutor, action_journal_path
 from marrow.runtime.isolation import SandboxQuota
 from marrow.runtime.plugins import PluginManager
 from marrow.runtime.scheduler import Scheduler, SimulatedClock, split_seed
@@ -51,6 +52,9 @@ class RuntimeKernel:
         self.scheduler = Scheduler(clock=self.clock)
         self.plugins = PluginManager(allowed_permissions=allowed_permissions)
         self.store = open_store(self.data_root / "marrow.db")
+        self.action_store = open_store(action_journal_path(self.data_root))
+        self.actions = ActionExecutor(self.action_store)
+        self._recovered_actions = self.actions.recover_incomplete()
         self.coordinator = TransactionCoordinator(self.data_root, self.sandbox_root, store=self.store)
         self._state_path = self.data_root / "state.json"
         self._spontaneous_recall_enabled = True
@@ -87,6 +91,7 @@ class RuntimeKernel:
 
     def close(self):
         self.store.close()
+        self.action_store.close()
 
     def self_heal(self):
         """Detect and repair broken internal components (corrupt/missing state.json, desynced FTS5 indexes, quarantined plugins) without prompt."""
@@ -164,6 +169,19 @@ class RuntimeKernel:
     def load_or_init_state(self, default_drives=None):
         """Recover any incomplete 2PC transaction, self-heal corrupt state, then load or initialize durable `State`."""
         rec = self.coordinator.recover(state_writer=self._write_state)
+        recovered_actions = self._recovered_actions
+        self._recovered_actions = []
+        if recovered_actions:
+            self.logger.log(
+                "WARN",
+                "actions",
+                "Unacknowledged dispatched actions require reconciliation",
+                fields={"action_ids": recovered_actions},
+            )
+            self.events.publish(
+                "runtime.actions.unknown",
+                {"action_ids": recovered_actions},
+            )
         if rec["status"] != "clean":
             self.logger.log("WARN", "kernel", f"Crash recovery executed: {rec['status']}", fields={"status": rec["status"]})
             self.events.publish("runtime.recovered", {"status": rec["status"]})
@@ -2447,7 +2465,7 @@ class RuntimeKernel:
         """Execute core MARROW `run_tick(state)` inside this kernel's isolated roots, 2PC, events, and spans."""
         def _exec_tick(cur_state, _ctx):
             with _root_env(self.data_root, self.sandbox_root):
-                return run_tick(cur_state)
+                return run_tick(cur_state, action_executor=self.actions)
 
         return self.step_transaction(state, _exec_tick, name="legacy_tick")
 
@@ -2458,6 +2476,7 @@ class RuntimeKernel:
             "sandbox_root": str(self.sandbox_root),
             "db_schema_version": self.store.schema_version(),
             "db_integrity": self.store.integrity_check()["ok"],
+            "unknown_actions": len(self.actions.pending_reconciliation()),
             "scheduler": self.scheduler.status(),
             "plugins": self.plugins.status(),
             "dead_letters": len(self.events.dead_letters()),

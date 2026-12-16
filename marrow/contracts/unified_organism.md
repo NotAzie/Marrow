@@ -11,4 +11,10 @@
 
 **Failure modes:** Invalid dimensions or empty action lists raise `ValueError`; aborted 2PC transactions roll back all four cortices with zero mutation leakage. If memory vetoes every candidate, the state transition is persisted as an abstention and `run_episode` stops without calling the environment's action step.
 
-**Invariant:** Pure Python stdlib + `marrow.*`, atomic multi-cortex 2PC rollback, memory-screened hazard vetoes fail closed when no candidate remains, and zero `random` imports. Memory-based hazard screening is heuristic, not a certified safety guarantee.
+**Invariant:** Planner-selected environment actions dispatch through the
+`RuntimeKernel` canonical action executor; uncertain or unreconciled outcomes
+block further dispatch. Internal 2PC protects only kernel state and checkpointed
+files; it does not roll back external effects. Pure Python stdlib +
+`marrow.*`, atomic multi-cortex 2PC rollback, memory-screened hazard vetoes
+fail closed when no candidate remains, and zero `random` imports.
+Memory-based hazard screening is heuristic, not a certified safety guarantee.

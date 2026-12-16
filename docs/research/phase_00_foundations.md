@@ -1697,3 +1697,81 @@ filesystem/VFS misbehavior. External environment actions also cannot be rolled
 back by the SQLite transaction; only their completed record and the organism's
 derived checkpoint are grouped. A cross-system intent/acknowledgement protocol
 remains open for non-transactional real-world actuators.
+
+### Phase 6.5 canonical action lifecycle — implementation in progress
+
+**Research comparison and decision.** The transactional outbox literature
+addresses the dual-write problem by durably recording work with local state,
+then relaying it; at-least-once delivery still requires idempotent consumers
+([AWS Prescriptive Guidance](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html),
+[microservices.io](https://microservices.io/patterns/data/transactional-outbox.html)).
+Stripe's idempotency keys demonstrate that safe retries are service-specific,
+parameter-bound, and subject to key-retention semantics
+([Stripe API](https://docs.stripe.com/api/idempotent_requests)). Temporal
+similarly recommends idempotent activities rather than assuming workflow
+retries make arbitrary effects exactly once
+([Temporal Activity Definition](https://docs.temporal.io/activity-definition)).
+These systems provide useful durable orchestration and retry patterns, not a
+generic guarantee that an arbitrary physical actuator or remote service can be
+atomically coordinated with MARROW's local state. No additional orchestration
+dependency is justified for this single-process SQLite runtime. The chosen
+design is a small durable action journal plus adapter-specific reconciliation;
+effects default to irreversible and unknown outcomes never retry automatically.
+
+**Implemented evidence.** SQLite schema v3 adds immutable action intents and
+append-only transition events in a dedicated journal outside the runtime's
+checkpoint-restored roots. `ActionExecutor` durably writes `PREPARED`, then
+`DISPATCHING` before adapter invocation, then `ACKNOWLEDGED`; recovery turns
+unacknowledged dispatches into `UNKNOWN`. Action IDs bind request payloads,
+concurrent dispatch is serialized, and an unresolved action blocks later
+dispatch. Adapter declarations of idempotency or compensation require persisted
+JSON evidence. Reconciliation can be adapter-driven or explicitly recorded
+with reconciler identity and evidence. Environment adapters refuse to replay a
+previously acknowledged result until the environment has been resynchronized.
+
+The kernel tick, `hands.exec`, mutating `EmbodimentToolBus` tools, and
+planner-selected environment steps in `CognitiveOrganism` and `UnifiedOrganism`
+now use the shared executor. The action journal is separate from the kernel's
+restorable cognitive database: a later internal 2PC abort cannot erase evidence
+that a tool already acted. Targeted coverage exercises acknowledgement loss,
+process exit while dispatching, request-ID collisions, required reconciliation,
+unverified adapter guarantees, environment result replay protection, and action
+journal survival across kernel rollback. Existing version-1 databases are
+verified to migrate to schema v3. Environment results with partial observation
+objects are normalized using conservative defaults instead of failing after a
+successful external step.
+
+The bounded no-op-adapter study ran 3 repetitions at each action count. Median
+results on this host were:
+
+| Actions | Median elapsed | Median per action | Median DB + WAL size |
+|---:|---:|---:|---:|
+| 1 | 0.975 ms | 0.975 ms | 176,128 bytes |
+| 100 | 60.6 ms | 0.606 ms | 229,376 bytes |
+| 1,000 | 640.5 ms | 0.641 ms | 720,896 bytes |
+
+This measures local serialization, SQLite commits, and journal writes, not
+adapter/device latency; observed 1,000-action samples ranged from 0.396 to
+0.765 seconds. The selected regression runs passed: 147 action/hands/core tests,
+36 runtime/whole-organism/unified-organism tests, and 10 embodiment tests
+(193 test executions across these commands). The runtime suite now advances its
+synthetic schema migration from v3 rather than assuming an obsolete v1 starting
+schema. Compile checks and `git diff --check` passed. The full suite was not run;
+an earlier full-suite attempt exceeded 300 seconds without completing.
+
+**Limitations and next work.** This does not create distributed transactions
+or prove physical power-loss behavior. Existing environment and embodiment
+adapters do not yet all provide authoritative reconciliation hooks; an
+unresolved effect can therefore remain safely blocked pending operator or
+adapter evidence. Environment resets, environment state snapshots, and
+episode-level action-scope completion are not yet integrated with the journal,
+so a crash after a known acknowledgement but before the episode is committed
+still requires recovery work rather than automatic continuation. Some
+non-organism evaluation/research code calls environment APIs directly; these
+experimental paths are not yet unified with the production action journal.
+Organism episode resets are also still direct calls, and no durable episode
+scope currently links reset, step, and episode commit. The workflow snapshot
+coordinator, adapter registration lifecycle, action-journal retention,
+single-owner recovery assumption, physical failure testing, broader stress
+benchmarks, and migration of all direct calls remain open. No exactly-once or
+whole-repository single-pipeline claim is justified yet.

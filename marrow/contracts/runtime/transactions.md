@@ -12,3 +12,9 @@
 **Failure modes:** Starting a new transaction while an unrecovered `txn_intent.json` exists raises `RuntimeError`.
 
 **Invariant:** `post_state` persistence runs under `phase="prepared"` before `unprotect` and intent cleanup, so crashes roll back both SQLite (`dbcp-N`) and filesystem/sandbox (`cp-N`) cleanly.
+
+This coordinator only provides rollback for its internal SQLite and
+checkpointed filesystem/state participants. It cannot undo or establish the
+outcome of a hardware, network, or other external action. Canonical external
+actions are journaled separately by `runtime/actions.py`; never erase that
+journal as part of this coordinator's abort or restore path.

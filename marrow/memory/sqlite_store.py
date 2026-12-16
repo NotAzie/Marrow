@@ -13,7 +13,7 @@ from marrow.storage import mkdir_durable
 
 _FTS_TOKEN = re.compile(r"[a-z0-9_]+")
 _MAX_DB_CHECKPOINTS = 32
-DB_SCHEMA_VERSION = 1
+DB_SCHEMA_VERSION = 3
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS episodes (
@@ -148,6 +148,37 @@ AFTER DELETE ON memory_facts
 BEGIN
     DELETE FROM memory_facts_fts WHERE id = OLD.id;
 END;
+
+CREATE TABLE IF NOT EXISTS action_intents (
+    action_id TEXT PRIMARY KEY,
+    adapter_id TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    effect_guarantee TEXT NOT NULL CHECK (effect_guarantee IN ('irreversible', 'idempotent', 'compensatable')),
+    guarantee_evidence_json TEXT NOT NULL DEFAULT '{}',
+    idempotency_key TEXT,
+    status TEXT NOT NULL CHECK (status IN (
+        'PREPARED', 'DISPATCHING', 'ACKNOWLEDGED', 'UNKNOWN', 'CANCELLED',
+        'RECONCILED_APPLIED', 'RECONCILED_NOT_APPLIED',
+        'RECONCILED_PARTIAL', 'RECONCILED_INDETERMINATE'
+    )),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    result_json TEXT,
+    error TEXT,
+    resolution_json TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_action_intents_status ON action_intents(status, created_at);
+CREATE TABLE IF NOT EXISTS action_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    action_id TEXT NOT NULL REFERENCES action_intents(action_id),
+    from_status TEXT,
+    to_status TEXT NOT NULL,
+    details_json TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_action_events_action ON action_events(action_id, seq);
 """
 
 
@@ -183,8 +214,21 @@ class CognitiveStore:
             raise ValueError(
                 f"CognitiveStore schema version {cur_ver} exceeds supported {DB_SCHEMA_VERSION}"
             )
-        if cur_ver < DB_SCHEMA_VERSION:
-            self._conn.execute(f"PRAGMA user_version = {DB_SCHEMA_VERSION}")
+        if cur_ver < 2:
+            cur_ver = 2
+            self._conn.execute("PRAGMA user_version = 2")
+        if cur_ver < 3:
+            columns = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(action_intents)")
+            }
+            if "guarantee_evidence_json" not in columns:
+                self._conn.execute(
+                    "ALTER TABLE action_intents ADD COLUMN "
+                    "guarantee_evidence_json TEXT NOT NULL DEFAULT '{}'"
+                )
+            cur_ver = 3
+            self._conn.execute("PRAGMA user_version = 3")
 
     def schema_version(self):
         """Return active SQLite PRAGMA user_version schema number."""
@@ -227,6 +271,164 @@ class CognitiveStore:
             raise ValueError(f"invalid WAL checkpoint mode {mode!r}")
         row = self._conn.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
         return {"busy": int(row[0]), "log_frames": int(row[1]), "checkpointed_frames": int(row[2])}
+
+    def create_action_intent(
+        self, action_id, adapter_id, payload_digest, payload_json,
+        effect_guarantee, idempotency_key=None, guarantee_evidence_json="{}",
+    ):
+        """Durably create or retrieve an immutable action intent."""
+        now = time.time()
+        with self.transaction(durable=True):
+            row = self._conn.execute(
+                "SELECT * FROM action_intents WHERE action_id=?", (action_id,)
+            ).fetchone()
+            if row is not None:
+                existing = dict(row)
+                expected = (
+                    adapter_id, payload_digest, payload_json,
+                    effect_guarantee, guarantee_evidence_json, idempotency_key,
+                )
+                actual = tuple(existing[key] for key in (
+                    "adapter_id", "payload_digest", "payload_json",
+                    "effect_guarantee", "guarantee_evidence_json", "idempotency_key",
+                ))
+                if actual != expected:
+                    raise ValueError(f"action_id {action_id!r} was reused with different request data")
+                return existing
+            self._conn.execute(
+                """INSERT INTO action_intents (
+                    action_id, adapter_id, payload_digest, payload_json,
+                    effect_guarantee, guarantee_evidence_json,
+                    idempotency_key, status, attempts,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PREPARED', 0, ?, ?)""",
+                (
+                    action_id, adapter_id, payload_digest, payload_json,
+                    effect_guarantee, guarantee_evidence_json,
+                    idempotency_key, now, now,
+                ),
+            )
+            self._conn.execute(
+                """INSERT INTO action_events
+                   (action_id, from_status, to_status, details_json, created_at)
+                   VALUES (?, NULL, 'PREPARED', '{}', ?)""",
+                (action_id, now),
+            )
+            return dict(self._conn.execute(
+                "SELECT * FROM action_intents WHERE action_id=?", (action_id,)
+            ).fetchone())
+
+    def get_action_intent(self, action_id):
+        row = self._conn.execute(
+            "SELECT * FROM action_intents WHERE action_id=?", (action_id,)
+        ).fetchone()
+        return None if row is None else dict(row)
+
+    def list_action_intents(self, statuses=None, limit=1000):
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be an integer >= 1")
+        if statuses is None:
+            rows = self._conn.execute(
+                "SELECT * FROM action_intents ORDER BY created_at, action_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        else:
+            status_list = tuple(statuses)
+            if not status_list:
+                return []
+            placeholders = ",".join("?" for _ in status_list)
+            rows = self._conn.execute(
+                f"SELECT * FROM action_intents WHERE status IN ({placeholders}) "
+                "ORDER BY created_at, action_id LIMIT ?",
+                (*status_list, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def transition_action_intent(
+        self, action_id, expected_status, target_status, *,
+        result_json=None, error=None, resolution_json=None,
+    ):
+        """Atomically transition one action and append its durable audit event."""
+        allowed = {
+            "PREPARED": {"DISPATCHING", "CANCELLED"},
+            "DISPATCHING": {"ACKNOWLEDGED", "UNKNOWN"},
+            "UNKNOWN": {
+                "RECONCILED_APPLIED", "RECONCILED_NOT_APPLIED",
+                "RECONCILED_PARTIAL", "RECONCILED_INDETERMINATE",
+            },
+            "ACKNOWLEDGED": {
+                "RECONCILED_APPLIED", "RECONCILED_NOT_APPLIED",
+                "RECONCILED_PARTIAL", "RECONCILED_INDETERMINATE",
+            },
+            "RECONCILED_PARTIAL": {
+                "RECONCILED_APPLIED", "RECONCILED_NOT_APPLIED",
+                "RECONCILED_PARTIAL", "RECONCILED_INDETERMINATE",
+            },
+            "RECONCILED_INDETERMINATE": {
+                "RECONCILED_APPLIED", "RECONCILED_NOT_APPLIED",
+                "RECONCILED_PARTIAL", "RECONCILED_INDETERMINATE",
+            },
+            "RECONCILED_NOT_APPLIED": {"DISPATCHING"},
+        }
+        if target_status not in allowed.get(expected_status, set()):
+            raise ValueError(f"invalid action transition {expected_status!r} -> {target_status!r}")
+        now = time.time()
+        with self.transaction(durable=True):
+            if target_status == "DISPATCHING":
+                unresolved = self._conn.execute(
+                    """SELECT action_id FROM action_intents
+                       WHERE status IN (
+                           'DISPATCHING', 'UNKNOWN', 'RECONCILED_PARTIAL',
+                           'RECONCILED_INDETERMINATE'
+                       )
+                         AND action_id != ?
+                       ORDER BY created_at, action_id LIMIT 1""",
+                    (action_id,),
+                ).fetchone()
+                if unresolved is not None:
+                    raise RuntimeError(
+                        f"action {unresolved['action_id']!r} must be reconciled "
+                        "before another action can dispatch"
+                    )
+            cursor = self._conn.execute(
+                """UPDATE action_intents
+                   SET status=?, attempts=attempts + ?, result_json=?, error=?,
+                       resolution_json=?, updated_at=?
+                   WHERE action_id=? AND status=?""",
+                (
+                    target_status,
+                    1 if target_status == "DISPATCHING" else 0,
+                    result_json,
+                    error,
+                    resolution_json,
+                    now,
+                    action_id,
+                    expected_status,
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError(
+                    f"action {action_id!r} was not in expected state {expected_status!r}"
+                )
+            details = json.dumps(
+                {"error": error, "resolution": resolution_json},
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+            self._conn.execute(
+                """INSERT INTO action_events
+                   (action_id, from_status, to_status, details_json, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (action_id, expected_status, target_status, details, now),
+            )
+        return self.get_action_intent(action_id)
+
+    def action_event_history(self, action_id):
+        rows = self._conn.execute(
+            "SELECT * FROM action_events WHERE action_id=? ORDER BY seq", (action_id,)
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     def _connect(self):
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)

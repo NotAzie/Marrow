@@ -1,7 +1,10 @@
 """Unified Capability-Gated, Schema-Validated, Transactional Reality Tool Bus covering all Phase 2 modalities. Contract: contracts/embodiment/tools.md"""
 
 import math
+import base64
+import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 from marrow.embodiment.desktop import DesktopSession, probe_desktop_capabilities
 from marrow.embodiment.filesystem import FilesystemSession
@@ -17,6 +20,26 @@ from marrow.embodiment.sensors import (
 )
 from marrow.embodiment.terminal import TerminalSession
 from marrow.core.state import State
+from marrow.memory.sqlite_store import open_store
+from marrow.runtime.actions import ActionExecutor, ActionRequest, action_journal_path
+
+
+class _EmbodimentActionAdapter:
+    adapter_id = "marrow.embodiment.tools.v1"
+    effect_guarantee = "irreversible"
+
+    def __init__(self, tool_bus):
+        self.tool_bus = tool_bus
+
+    def dispatch(self, request: ActionRequest):
+        tool_name = request.payload["tool"]
+        spec, fn = self.tool_bus._tools[tool_name]
+        if not spec.mutating:
+            raise ValueError(f"read-only tool {tool_name!r} cannot use mutation dispatch")
+        args = dict(request.payload["args"])
+        if "data_base64" in args:
+            args["data"] = base64.b64decode(args.pop("data_base64"), validate=True)
+        return fn(args)
 
 
 @dataclass(frozen=True)
@@ -41,8 +64,22 @@ class EmbodimentToolBus:
         allow_private_net=False,
         allowed_capabilities=None,
     ):
+        data_path = Path(data_root)
+        self._owns_action_store = kernel is None
+        self._action_store = (
+            open_store(action_journal_path(data_path))
+            if self._owns_action_store else None
+        )
+        self.actions = kernel.actions if kernel is not None else ActionExecutor(self._action_store)
+        self._action_adapter = _EmbodimentActionAdapter(self)
+        self.actions.register(self._action_adapter)
         self.fs = FilesystemSession(sandbox_root)
-        self.cloud = CloudStorageClient(data_root / "cloud" if hasattr(data_root, "__truediv__") else str(data_root) + "_cloud")
+        cloud_root = (
+            data_root / "cloud"
+            if hasattr(data_root, "__truediv__")
+            else str(data_root) + "_cloud"
+        )
+        self.cloud = CloudStorageClient(cloud_root)
         self.http = HttpClient(allow_private=allow_private_net)
         self.desktop = DesktopSession(sandbox_root, mode="sandbox_gui")
         self.audio = AudioSensor()
@@ -122,7 +159,7 @@ class EmbodimentToolBus:
             for spec, _ in sorted(self._tools.values(), key=lambda kv: kv[0].name)
         ]
 
-    def call(self, name, args=None, state=None, dry_run=False):
+    def call(self, name, args=None, state=None, dry_run=False, action_id=None, idempotency_key=None):
         """Validate schema + capability, optionally wrap mutation inside `RuntimeKernel` 2PC transaction, and invoke."""
         if name not in self._tools:
             raise KeyError(f"unknown embodiment tool {name!r}")
@@ -136,22 +173,47 @@ class EmbodimentToolBus:
         if dry_run:
             return {"ok": True, "dry_run": True, "tool": name, "capability": spec.capability, "args": call_args}
 
-        if self.kernel is not None and spec.mutating and isinstance(state, State):
-            box = {}
-
-            def _txn_work(cur_st, _ctx):
-                box["result"] = fn(call_args)
-                return State(
-                    cur_st.drives,
-                    cur_st.memory_ref,
-                    {**cur_st.self_model, "last_tool": name},
-                    cur_st.goal_queue,
-                    cur_st.tick + 1,
-                    cur_st.seed,
-                )
-
-            next_state = self.kernel.step_transaction(state, _txn_work, name=f"tool_{name.replace('.', '_')}")
-            return {"ok": True, "tool": name, "result": box["result"], "state": next_state}
+        if spec.mutating:
+            resolved_action_id = uuid.uuid4().hex if action_id is None else action_id
+            journal_args = dict(call_args)
+            if isinstance(journal_args.get("data"), bytes):
+                journal_args["data_base64"] = base64.b64encode(
+                    journal_args.pop("data")
+                ).decode("ascii")
+            receipt = self.actions.execute(
+                resolved_action_id,
+                self._action_adapter.adapter_id,
+                {"tool": name, "args": journal_args},
+                idempotency_key=idempotency_key,
+            )
+            result = receipt.result
+            next_state = state
+            if self.kernel is not None and isinstance(state, State):
+                try:
+                    next_state = self.kernel.step_transaction(
+                        state,
+                        lambda cur_st, _ctx: State(
+                            cur_st.drives,
+                            cur_st.memory_ref,
+                            {**cur_st.self_model, "last_tool": name},
+                            cur_st.goal_queue,
+                            cur_st.tick + 1,
+                            cur_st.seed,
+                        ),
+                        name=f"tool_{name.replace('.', '_')}",
+                    )
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"action {resolved_action_id!r} was acknowledged, "
+                        "but the corresponding runtime state transaction failed"
+                    ) from exc
+            return {
+                "ok": True,
+                "tool": name,
+                "action_id": resolved_action_id,
+                "result": result,
+                "state": next_state,
+            }
 
         return {"ok": True, "tool": name, "result": fn(call_args), "state": state}
 
@@ -159,6 +221,8 @@ class EmbodimentToolBus:
         if self._terminal is not None:
             self._terminal.close()
             self._terminal = None
+        if self._owns_action_store:
+            self._action_store.close()
 
     def __enter__(self):
         return self

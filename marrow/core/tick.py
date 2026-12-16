@@ -62,7 +62,7 @@ _TASK_CRITERION_KINDS = {
 
 
 # Contract signature: run_tick(state) -> state
-def run_tick(state):
+def run_tick(state, action_executor=None):
     """Run one full cycle and return the successor state."""
     if watchdog._stop is not None:
         raise RuntimeError(
@@ -152,7 +152,16 @@ def run_tick(state):
                 before_world = world_model.capture(step)
             except PermissionError:
                 before_world = {"capture": "outside_sandbox"}
-            result = hands_exec.run(step, state)
+            if action_executor is None:
+                result = hands_exec.run(step, state)
+            else:
+                action_id = f"tick:{state.seed}:{state.tick}:{index}"
+                result = hands_exec.run(
+                    step,
+                    state,
+                    action_executor=action_executor,
+                    action_id=action_id,
+                )
             if result["checkpoint_id"] is not None:
                 if result["ok"] or index < 3:
                     checkpoints.append(result["checkpoint_id"])

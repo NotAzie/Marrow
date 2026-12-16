@@ -4,9 +4,17 @@ import difflib
 import os
 import re
 import shlex
+import uuid
 
 from marrow.body import budget
-from marrow.hands import checkpoint, rollback, sandbox
+from marrow.hands import checkpoint, sandbox
+from marrow.memory.sqlite_store import default_db_path, open_store
+from marrow.runtime.actions import (
+    ActionExecutor,
+    ActionOutcomeUnknown,
+    ActionRequest,
+    action_journal_path,
+)
 from marrow.storage import fsync_directory, mkdir_durable
 
 _CHARGED_OPS = frozenset({
@@ -16,7 +24,22 @@ _CHARGED_OPS = frozenset({
 
 # Ops that change the world, so each one is checkpointed before it runs.
 # Contract signature: run(step, state) -> result
-def run(step, state):
+class _HandsActionAdapter:
+    adapter_id = "marrow.hands.exec.v1"
+    effect_guarantee = "irreversible"
+
+    def __init__(self, step, state):
+        self.step = step
+        self.state = state
+
+    def dispatch(self, _request: ActionRequest):
+        op, args = _parse(self.step)
+        if op in _CHARGED_OPS:
+            budget.spend(1)
+        return _perform(op, args, self.state)
+
+
+def run(step, state, action_executor=None, action_id=None):
     """Checkpoint, then perform one step inside the sandbox; never act unguarded."""
     op, args = _parse(step)
 
@@ -29,23 +52,41 @@ def run(step, state):
     except OSError as exc:
         raise RuntimeError("checkpoint could not be written; the step did not run") from exc
 
+    resolved_action_id = uuid.uuid4().hex if action_id is None else action_id
+    owns_executor = action_executor is None
+    action_store = None
     try:
-        if op in _CHARGED_OPS:
-            budget.spend(1)
-        observed = _perform(op, args, state)
-    except BaseException as exc:
-        if not isinstance(exc, Exception):
-            try:
-                rollback.undo(checkpoint_id)
-            except Exception as rollback_error:
-                raise RuntimeError(
-                    f"interrupted step rollback failed for {checkpoint_id}: {rollback_error}"
-                ) from exc
-            raise
-        # Ordinary failures remain for hands/rollback.py; no failed step is
-        # reported as successful. Interruptions use the path above.
-        return _result(checkpoint_id, {"op": op}, error=f"{type(exc).__name__}: {exc}")
-    return _result(checkpoint_id, observed)
+        if owns_executor:
+            action_store = open_store(action_journal_path(default_db_path().parent))
+            action_executor = ActionExecutor(action_store)
+        adapter = _HandsActionAdapter(step, state)
+        action_executor.register(adapter)
+        receipt = action_executor.execute(
+            resolved_action_id,
+            adapter.adapter_id,
+            {"op": op, "args": args},
+        )
+    except Exception as exc:
+        if isinstance(exc, ActionOutcomeUnknown):
+            raise ActionOutcomeUnknown(
+                resolved_action_id,
+                str(exc.__cause__ or exc),
+                checkpoint_id=checkpoint_id,
+            ) from exc
+        return _result(
+            checkpoint_id,
+            {"op": op},
+            error=f"{type(exc).__name__}: {exc}",
+            action_id=resolved_action_id,
+        )
+    finally:
+        if action_store is not None:
+            action_store.close()
+    return _result(
+        checkpoint_id,
+        receipt.result,
+        action_id=receipt.action_id,
+    )
 
 
 def _parse(step):
@@ -257,10 +298,11 @@ def _perform(op, args, state):
     return {"op": op, "path": str(path), "effect": effect, "bytes": len(data)}
 
 
-def _result(checkpoint_id, observed, error=None):
+def _result(checkpoint_id, observed, error=None, action_id=None):
     return {
         "ok": error is None,
         "checkpoint_id": checkpoint_id,
+        "action_id": action_id,
         "observed": observed,
         "error": error,
     }

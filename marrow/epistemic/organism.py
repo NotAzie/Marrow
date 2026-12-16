@@ -22,6 +22,11 @@ from marrow.epistemic.text_grounding import (
 from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
 from marrow.epistemic.unified_world import UnifiedWorldModel
 from marrow.memory.sqlite_store import open_store
+from marrow.runtime.actions import (
+    ActionExecutor,
+    EnvironmentActionAdapter,
+    decode_environment_result,
+)
 
 _MOVE_TO_RE = re.compile(r"you move (?:through the door )?to the ([^.\n]+)\.", re.IGNORECASE)
 _FOCUS_MSG_RE = re.compile(r"you focus on (?:the )?([^.\n]+)\.", re.IGNORECASE)
@@ -74,6 +79,13 @@ class CognitiveOrganism:
         self.planner_mode = planner_mode
         self.use_bayesian_trust = bool(use_bayesian_trust)
         self.store = open_store(db_path)
+        self.action_store = open_store(
+            self.store.db_path.with_name(
+                f"{self.store.db_path.stem}.actions.db"
+            )
+        )
+        self.actions = ActionExecutor(self.action_store)
+        self.actions.recover_incomplete()
 
         self.world_model = UnifiedWorldModel(mdl_kappa=mdl_kappa, min_interventions=3)
         self.hypotheses = self.world_model.hypotheses if planner_mode == "unified" else HypothesisEngine()
@@ -112,6 +124,12 @@ class CognitiveOrganism:
     def close(self):
         """Close underlying SQLite store."""
         self.store.close()
+        self.action_store.close()
+
+    def reconcile_action(self, env, action_id):
+        """Reconcile an unresolved action through its originating environment adapter."""
+        self.actions.register(EnvironmentActionAdapter(env))
+        return self.actions.reconcile(action_id)
 
     def snapshot(self):
         """Create transactional SQLite checkpoint."""
@@ -474,12 +492,20 @@ class CognitiveOrganism:
 
     def run_episode(self, env, variation=0, regime="train", learn=True, step_limit=20):
         """Run one episode; persist learned experience and state before returning."""
-        env.reset(seed=self.seed, options={"variation": variation, "regime": regime})
-        obs = env.observe()
         next_experience_id = self.store.latest_experience_id(self.planner_mode) + 1
         episode_id = (
             f"{env.env_id}:{self.session_id}:v{variation}:t{self.tick}:e{next_experience_id}"
         )
+        adapter = EnvironmentActionAdapter(env)
+        self.actions.register(adapter)
+        pending = self.actions.pending_reconciliation()
+        if pending:
+            ids = [row["action_id"] for row in pending]
+            raise RuntimeError(
+                f"unresolved actions require reconciliation before a new episode: {ids}"
+            )
+        env.reset(seed=self.seed, options={"variation": variation, "regime": regime})
+        obs = env.observe()
         prop_id = f"{env.env_id}:v{variation}:t{self.tick}:target"
 
         trajectory = []
@@ -546,7 +572,12 @@ class CognitiveOrganism:
                 pre_feats = extract_factored_features(obs, target_entity=target)
                 episode_state_actions.add((action, tuple(sorted(pre_feats.items()))))
 
-            step_res = env.step_result(action)
+            receipt = self.actions.execute(
+                f"{episode_id}:step:{len(trajectory)}",
+                adapter.adapter_id,
+                {"action": action},
+            )
+            step_res = decode_environment_result(receipt.result)
             last_result = step_res
             next_obs = step_res.observation
             episode_actions.append(action)
