@@ -94,6 +94,21 @@ class TestEventBusAndTelemetry(unittest.TestCase):
             registry.inc("large", 1e308)
         self.assertEqual(registry.snapshot()["counters"]["large"], 1e308)
 
+    def test_metric_gauges_and_histograms_reject_unrepresentable_integers(self):
+        registry = MetricsRegistry()
+        for operation, name in (
+            (registry.set_gauge, "gauge value"),
+            (registry.observe, "histogram sample"),
+        ):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaisesRegex(ValueError, name):
+                    operation("large", 10**1000)
+        self.assertEqual(registry.snapshot(), {
+            "counters": {},
+            "gauges": {},
+            "histograms": {},
+        })
+
     def test_integer_metric_counters_remain_exact_above_float_precision(self):
         registry = MetricsRegistry()
         expected = 2**53

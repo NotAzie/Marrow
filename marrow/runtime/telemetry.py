@@ -17,6 +17,18 @@ from marrow.storage import advisory_file_lock, fsync_directory, mkdir_durable
 _LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
 
 
+def _finite_metric_float(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a finite number")
+    try:
+        normalized = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{label} must be a finite number") from exc
+    if not math.isfinite(normalized):
+        raise ValueError(f"{label} must be a finite number")
+    return normalized
+
+
 class StructuredLogger:
     """Ring-buffered, redacting, size-rotating JSONL structured logger."""
 
@@ -195,19 +207,17 @@ class MetricsRegistry:
 
     def set_gauge(self, name, value):
         """Set gauge value."""
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-            raise ValueError("gauge value must be a finite number")
+        normalized = _finite_metric_float(value, "gauge value")
         with self._lock:
-            self._gauges[name] = float(value)
+            self._gauges[name] = normalized
             return self._gauges[name]
 
     def observe(self, name, value):
         """Record a finite numeric measurement into histogram `name`."""
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-            raise ValueError("histogram sample must be a finite number")
+        normalized = _finite_metric_float(value, "histogram sample")
         with self._lock:
             buf = self._histograms.setdefault(name, deque(maxlen=self._max_samples))
-            buf.append(float(value))
+            buf.append(normalized)
 
     @staticmethod
     def _quantiles(values):

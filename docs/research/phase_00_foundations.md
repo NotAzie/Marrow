@@ -1145,6 +1145,10 @@ leave state unchanged and an overflowing increment preserves the last finite
 total. Integer-only increments now remain Python integers, preserving exact
 counts above `2**53`; fractional increments use floating-point arithmetic and
 therefore retain its precision limits.
+The same boundary probe showed that `set_gauge` and `observe` raised raw
+`OverflowError` for an integer too large to convert to their float storage
+format. Both now convert through shared finite-float validation and report
+`ValueError` without creating or changing a metric on failure.
 `Tracer` had an analogous context leak: a second thread's root span inherited
 the first thread's active span as its parent. Span nesting now uses
 `contextvars`, while global ID allocation and the retained-span deque are
