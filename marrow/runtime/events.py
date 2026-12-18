@@ -280,6 +280,16 @@ class EventBus:
 
     def replay(self, handler, pattern="*", from_seq=1):
         """Deterministically replay persisted or buffered events >= `from_seq` matching `pattern`."""
+        if not callable(handler):
+            raise ValueError("replay handler must be callable")
+        if not isinstance(pattern, str) or not pattern:
+            raise ValueError("replay pattern must be a non-empty string")
+        if (
+            isinstance(from_seq, bool)
+            or not isinstance(from_seq, int)
+            or from_seq < 0
+        ):
+            raise ValueError("from_seq must be a non-negative integer")
         if self.log_path is not None and self.log_path.is_file():
             records, _ = self.read_log()
         else:

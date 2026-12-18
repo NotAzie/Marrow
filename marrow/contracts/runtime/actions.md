@@ -18,6 +18,10 @@ lifecycle for planner-proposed actions executed by registered adapters.
 - `EnvironmentActionAdapter(environment)` adapts consequential environment
   `reset`, `step_result`, or Gymnasium `step` responses.
 
+**Inputs:** `ActionExecutor(store, reconciliation_authorizer=None)`, adapter objects implementing `ActionAdapter`, JSON-serializable action payloads with deterministic `action_id`, optional `idempotency_key`, and optional `episode_scope_id`.
+
+**Outputs:** Durable `ActionReceipt(action_id, status, result)` records, episode-scope metadata dicts, and pending-reconciliation / lifecycle-status inspection rows.
+
 **Lifecycle:** `PREPARED -> DISPATCHING -> ACKNOWLEDGED`; pre-dispatch intents
 may be cancelled. A persisted `DISPATCHING` record without a durable
 acknowledgement recovers to `UNKNOWN`. `UNKNOWN` cannot be replayed until an
@@ -26,7 +30,7 @@ as applied, not applied, partial, or indeterminate. Only reconciled
 not-applied actions may be dispatched again. Partial and indeterminate
 outcomes block new dispatch until further reconciliation.
 
-**Safety invariants:** The durable dispatching marker is committed before an
+**Safety invariants &** **Invariant:** The durable dispatching marker is committed before an
 adapter is invoked. A timeout, exception, process death, or lost acknowledgement
 never implies that an effect did not happen. Action IDs bind immutable request
 payloads; reusing one for different input is rejected. Dispatch is serialized

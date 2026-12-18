@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -288,6 +289,23 @@ class ActionExecutor:
         self.store = store
         self.reconciliation_authorizer = reconciliation_authorizer
         self._adapters = {}
+        self._seq_lock = threading.Lock()
+        self._scope_seq = 0
+        self._action_seq = 0
+
+    def next_scope_id(self, prefix="scope"):
+        """Return deterministic monotonically increasing scope id."""
+        with self._seq_lock:
+            existing = len(self.store.list_episode_scopes(limit=1_000_000))
+            self._scope_seq = max(self._scope_seq, existing) + 1
+            return f"{prefix}:{self._scope_seq:08d}"
+
+    def next_action_id(self, prefix="act"):
+        """Return deterministic monotonically increasing action id."""
+        with self._seq_lock:
+            existing = len(self.store.list_action_intents(limit=1_000_000))
+            self._action_seq = max(self._action_seq, existing) + 1
+            return f"{prefix}:{self._action_seq:08d}"
 
     def register(self, adapter):
         adapter_id = getattr(adapter, "adapter_id", None)

@@ -30,13 +30,14 @@ All reality interfaces reuse Phase 1 confinement and expose a unified schema/cap
 
 ---
 
-## 4. Phases 3–6 — Cognitive Cortices & Canonical Closed-Loop Unification
+## 4. Converged Cognitive Organism Architecture ([`marrow/unified_organism.py`](marrow/unified_organism.py))
 
-[`UnifiedOrganism`](marrow/unified_organism.py) (`python -m marrow.main --unified-cortex`) couples Phases 3–6 into a single deterministic, crash-recoverable loop inside `RuntimeKernel.step_transaction`:
-- **Phase 3 Perception ([`PerceptualCortex`](marrow/perception/cortex.py)):** Decodes RGB/Audio/LiDAR/Touch/Text/Named sensors with Joseph-Kalman object permanence and precision-weighted fusion.
-- **Phase 4 Representation ([`RepresentationCortex`](marrow/representation/cortex.py)):** Encodes the perceived scene into Welford latent projections, MAP-VSA/SSP embeddings, typed semantic/causal graphs, and episodic/procedural abstractions.
-- **Phase 5 Memory ([`MemoryCortex`](marrow/memory/cortex.py)):** Logs sensory/episodic traces, performs confidence- & false-memory-screened hazard retrieval to veto known unsafe candidate actions, and runs sleep consolidation at episode end.
-- **Phase 6 Learning ([`LearningCortex`](marrow/learning/cortex.py)):** Updates contrastive/TD(λ)/Actor-Critic/causal learners online from observed transitions and runs EWC+replay continual consolidation at episode completion.
+[`UnifiedOrganism`](marrow/unified_organism.py) (`python -m marrow.main --unified` / `--unified-cortex`) fuses MARROW's perception, representation, memory, epistemic world modeling, causal/counterfactual inference, continual RL, and 2PC runtime into **one closed-loop adaptive system**:
+- **Perception ([`PerceptualCortex`](marrow/perception/cortex.py)):** Decodes RGB/Audio/LiDAR/Touch/Text/Named sensors with Joseph-Kalman object permanence and precision-weighted fusion; grounds multimodal clearances/anomalies into the unified state when domain schemas are absent.
+- **Representation ([`RepresentationCortex`](marrow/representation/cortex.py) + [`ContrastiveTextGrounder`](marrow/epistemic/text_grounding.py)):** Maintains Welford continuous latent vectors, MAP-VSA/SSP embeddings, factored symbolic predicates, and causal/semantic `KnowledgeGraph` structure.
+- **Memory ([`MemoryCortex`](marrow/memory/cortex.py)):** Stores verified episodic/semantic/autobiographical records (chronological temporal-safe contradiction screening cleanly separates evolving episodic observations from static semantic conflicts), enforces precondition-aware causal/episodic hazard vetoes (`state_sig` + Z3 safety), and runs CLS sleep replay consolidation.
+- **Epistemic World Model & Continual RL ([`UnifiedWorldModel`](marrow/epistemic/unified_world.py), [`UnifiedActiveInferencePlanner`](marrow/epistemic/unified_planner.py), [`LearningCortex`](marrow/learning/cortex.py)):** Unifies Horizon-6 BFS operator search, Markov-blanket sensor MI, CMH/Z3 causal hazard laws, `BOCPD` source trust, and lifted skills (`SkillInducer`) with `TD(lambda)` / `ActorCritic` / `CPC` / `EWC` continual policy adaptation in stateless/reward-driven regimes, using deterministic candidate-string tie sorting.
+- **Runtime Substrate ([`RuntimeKernel`](marrow/runtime/kernel.py) + [`ActionExecutor`](marrow/runtime/actions.py) + [`EpistemicConstitutionMixin`](marrow/epistemic/constitution.py)):** Separates core OS durability (`TransactionCoordinator` 2PC, `ActionExecutor` outbox with deterministic monotonic scopes/action IDs, `EventBus`, `Scheduler`, `Telemetry`) from Tier-0/1 statistical calibration primitives, committing episodes atomically with zero per-step cortex bloat (`7/8` solved on `EmbodimentEnv`, `87.85` mean score, `0` collisions).
 
 See [`docs/architecture/MODULES.md`](docs/architecture/MODULES.md) and [`docs/architecture/INTEGRATION_MAP.md`](docs/architecture/INTEGRATION_MAP.md).
 

@@ -95,6 +95,24 @@ class TestEventBusAndTelemetry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "topic_pattern"):
             bus.history(topic_pattern=None)
 
+    def test_event_replay_validates_handler_pattern_and_sequence_before_read(self):
+        bus = EventBus()
+        bus.publish("replay.event")
+        for from_seq in (-1, True, 1.5, "1"):
+            with self.subTest(from_seq=from_seq):
+                with self.assertRaisesRegex(ValueError, "from_seq"):
+                    bus.replay(lambda _event: None, from_seq=from_seq)
+        with self.assertRaisesRegex(ValueError, "pattern"):
+            bus.replay(lambda _event: None, pattern=None)
+        for handler in (None, "not-callable"):
+            with self.subTest(handler=handler):
+                with self.assertRaisesRegex(ValueError, "handler"):
+                    bus.replay(handler)
+
+        seen = []
+        self.assertEqual(bus.replay(lambda event: seen.append(event.seq), from_seq=0), 1)
+        self.assertEqual(seen, [1])
+
     def test_logger_and_tracer_limits_handle_zero_and_reject_invalid_types(self):
         logger = StructuredLogger()
         logger.log("INFO", "limits", "record")

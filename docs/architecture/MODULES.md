@@ -27,7 +27,7 @@ marrow/
 ├── config.py            settings
 ├── storage.py           shared durable filesystem writes
 ├── main.py              main (--ticks, --epcp, --unified, --unified-cortex, --recover, --*-bench)
-├── unified_organism.py  canonical closed-loop Phase 3-6 + Phase 1 RuntimeKernel organism
+├── unified_organism.py  converged single closed-loop organism (Perception+Rep+Memory+UnifiedWorldModel+ActiveInference+Learning+RuntimeKernel 2PC)
 ├── core/
 │   ├── __init__.py
 │   ├── state.py          State(drives, memory_ref, self_model, goal_queue, tick, seed)

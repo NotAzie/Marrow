@@ -12,6 +12,8 @@
 
 `history(topic_pattern="*", limit=200)` returns the most recent matching records; the limit is a non-negative integer, and zero returns an empty list.
 
+`replay(handler, pattern="*", from_seq=1)` requires a callable handler, non-empty string pattern, and non-negative integer starting sequence; zero replays from the beginning.
+
 **Store:** When `log_path` is set, sequence allocation, append, and log reads are serialized by a local advisory lock at `<log_path>.lock`; each publisher derives its next sequence from the last CRC-verified durable frame while holding that lock. An incomplete or corrupt final frame makes `publish` fail closed with `RuntimeError` rather than appending to a torn record or reusing an uncertain sequence. `read_log` also excludes CRC-valid records with invalid or non-increasing sequence numbers and counts them as corrupt. This protects local threads/processes, not writers on remote hosts or filesystems with unsupported lock semantics.
 
 **Concurrency:** Subscription registration/removal and in-memory history/dead-letter access are synchronized with event publication. Each publish snapshots the registered subscribers before releasing the registry lock; registrations or removals after that snapshot affect subsequent events. Concurrent calls to `publish` on one bus instance serialize callback dispatch in event-sequence order. Callbacks run outside the registry lock, but a slow callback delays other publisher calls on that instance. A recursive publish persists and returns its event immediately, while its callbacks are queued until every subscriber of the current event has been called; the pending reentrant queue is bounded by `max_queue`, and further recursive publishes fail before persistence.

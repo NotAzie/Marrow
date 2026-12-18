@@ -4,7 +4,6 @@ import difflib
 import os
 import re
 import shlex
-import uuid
 
 from marrow.body import budget
 from marrow.hands import checkpoint, sandbox
@@ -52,13 +51,15 @@ def run(step, state, action_executor=None, action_id=None):
     except OSError as exc:
         raise RuntimeError("checkpoint could not be written; the step did not run") from exc
 
-    resolved_action_id = uuid.uuid4().hex if action_id is None else action_id
     owns_executor = action_executor is None
     action_store = None
+    resolved_action_id = action_id
     try:
         if owns_executor:
             action_store = open_store(action_journal_path(default_db_path().parent))
             action_executor = ActionExecutor(action_store)
+        if resolved_action_id is None:
+            resolved_action_id = action_executor.next_action_id(f"hands:{op}")
         adapter = _HandsActionAdapter(step, state)
         action_executor.register(adapter)
         receipt = action_executor.execute(

@@ -80,7 +80,7 @@ jobs:
       - name: Run Unified Active Inference across EmbodimentWorld
         run: |
           python -W error::ResourceWarning -m marrow.main --unified --env embodiment_world --episodes 8 --seed 7 --db /tmp/ci_emb.db --json
-          rm -f /tmp/ci_emb.db*
+          rm -rf /tmp/ci_emb.db*
 
       - name: Run Unified Cortex closed-loop CLI smoke
         run: |

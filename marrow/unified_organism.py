@@ -1,19 +1,30 @@
-"""Single canonical closed-loop organism coupling Phase 3 Perception, Phase 4 Representation, Phase 5 Memory, Phase 6 Learning, and Phase 1 RuntimeKernel 2PC."""
+"""Single canonical closed-loop cognitive organism integrating Perception, Representation, Memory, World Modeling, Causal Reasoning, Active Inference, Learning, and RuntimeKernel 2PC persistence. Contract: contracts/unified_organism.md"""
 
 import hashlib
 import math
 from pathlib import Path
-import uuid
+from types import SimpleNamespace
 
 from marrow.core.state import State
+from marrow.epistemic.abstraction import SkillInducer
+from marrow.epistemic.beliefs_v2 import BOCPDTrustEngine
+from marrow.epistemic.counterfactual import CounterfactualEngine
+from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
+from marrow.epistemic.organism import CognitiveOrganism
+from marrow.epistemic.text_grounding import ContrastiveTextGrounder, lift_action_roles
+from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
+from marrow.epistemic.unified_world import UnifiedWorldModel
 from marrow.learning.cortex import LearningCortex
 from marrow.memory.cortex import MemoryCortex
 from marrow.perception.cortex import PerceptualCortex
 from marrow.representation.cortex import RepresentationCortex
-from marrow.runtime.kernel import RuntimeKernel
 from marrow.runtime.actions import EnvironmentActionAdapter, decode_environment_result
+from marrow.runtime.kernel import RuntimeKernel
 
-_HAZARD_TOKENS = frozenset({"hazard", "unsafe", "destroy", "destroyed", "fail", "failed", "explodes", "harm", "forbidden", "fatal"})
+_HAZARD_TOKENS = frozenset({
+    "hazard", "unsafe", "destroy", "destroyed", "fail", "failed",
+    "explodes", "explosion", "harm", "forbidden", "fatal", "rupture",
+})
 _NEG_WORDS = frozenset({"not", "never", "no", "false", "without", "avoid"})
 _POSITIVE_WORDS = frozenset({"safe", "solved", "optimal", "verified", "success", "effective", "target", "pass"})
 
@@ -35,6 +46,14 @@ def _action_slot(action_str, n_actions):
     return int.from_bytes(digest[:4], "big") % n_actions
 
 
+def _action_slots(action_str, n_actions):
+    """Return two orthogonal deterministic hashed slots to reduce action-bin collisions."""
+    clean = str(action_str).strip().lower()
+    verb = clean.split()[0] if clean else ""
+    d2 = hashlib.sha256(f"{verb}:{clean}".encode("utf-8")).digest()
+    return _action_slot(action_str, n_actions), int.from_bytes(d2[4:8], "big") % n_actions
+
+
 def _extract_feature_vec(scene, rep_info, obs_dim, latent_dim):
     vec = [0.0] * obs_dim
     lat = rep_info.get("latent", [])
@@ -51,15 +70,77 @@ def _extract_feature_vec(scene, rep_info, obs_dim, latent_dim):
         _clamp(rep_info.get("recon_error", 0.0), 0.0, 1.0),
         _clamp(float(rep_info.get("symbol_count", 0)) / 32.0, 0.0, 1.0),
         _clamp(float(rep_info.get("edge_count", 0)) / 32.0, 0.0, 1.0),
+        _clamp(float(scene.get("step", 0)) / 50.0, 0.0, 1.0),
+        _clamp(fused.get("estimate", 0.0) if isinstance(fused.get("estimate"), (int, float)) else 0.0, -1.0, 1.0),
     ]
     for j, val in enumerate(slots):
-        if offset + j < obs_dim:
-            vec[offset + j] = val
+        idx = offset + j
+        if idx >= obs_dim:
+            break
+        vec[idx] = val
     return vec
 
 
+def _make_obs_dict(raw_observation, text_obs, candidate_actions, tick, scene, lidar_ranges):
+    """Build unified observation dict combining structured entities with multimodal sensor percepts."""
+    if raw_observation is None:
+        entities = {}
+        predicates = []
+        meta = {}
+        step = tick
+        txt = str(text_obs)
+    elif isinstance(raw_observation, dict):
+        entities = {k: dict(v) if isinstance(v, dict) else v for k, v in (raw_observation.get("entities") or {}).items()}
+        predicates = list(raw_observation.get("predicates") or ())
+        meta = dict(raw_observation.get("metadata") or {})
+        step = int(raw_observation.get("step", tick))
+        txt = str(raw_observation.get("text", text_obs))
+    else:
+        raw_ents = getattr(raw_observation, "entities", {}) or {}
+        entities = {k: dict(v) if isinstance(v, dict) else v for k, v in raw_ents.items()}
+        predicates = list(getattr(raw_observation, "predicates", ()) or ())
+        meta = dict(getattr(raw_observation, "metadata", {}) or {})
+        step = int(getattr(raw_observation, "step", tick))
+        txt = str(getattr(raw_observation, "text", text_obs))
+
+    # Ground live multimodal anomalies/clearances when no structured domain entity schema exists.
+    if not entities and (lidar_ranges is not None or scene.get("anomalies")):
+        lidar_min = min((float(r) for r in lidar_ranges), default=1.0) if lidar_ranges else 1.0
+        entities["sensors"] = {
+            "lidar_clear": lidar_min >= 0.08,
+            "anomaly": bool(scene.get("anomalies")),
+        }
+    return {
+        "step": step,
+        "text": txt,
+        "entities": entities,
+        "predicates": tuple(predicates),
+        "legal_actions": tuple(candidate_actions),
+        "metadata": meta,
+    }
+
+
+def _infer_step_outcome(previous_action, reward, text_obs, obs_obj, prev_obs=None, step_res=None):
+    """Derive symbolic outcome label from verifier step result or reward/observation delta."""
+    verb, _ = extract_action_schema(previous_action)
+    if step_res is not None and hasattr(step_res, "info") and hasattr(step_res, "observation"):
+        prev_wrapped = SimpleNamespace(entities=prev_obs["entities"]) if isinstance(prev_obs, dict) else prev_obs
+        return CognitiveOrganism._outcome_label(verb, step_res, prev_obs=prev_wrapped)
+    rew = float(reward)
+    low = str(text_obs).lower()
+    if rew <= -0.8 or any(tok in low for tok in ("destroyed", "explosion", "fatal", "rupture")):
+        return "destroyed"
+    if rew >= 0.8 or "solved" in low or "correct" in low:
+        return "solved"
+    if verb == "submit":
+        return "wrong_submission"
+    if rew > 0.2:
+        return "progress"
+    return f"{verb}_done"
+
+
 class UnifiedOrganism:
-    """Authoritative closed-loop architecture integrating Perception, Representation, Memory, Learning, Safety, and Kernel 2PC."""
+    """One closed-loop cognitive organism fusing Multimodal Perception, Representation, Episodic/Safety Memory, Causal World Model, Active Inference, Continual RL, and 2PC Persistence."""
 
     def __init__(
         self,
@@ -94,6 +175,20 @@ class UnifiedOrganism:
         self.kernel.rep = RepresentationCortex(latent_dim=self.latent_dim, vsa_dim=256, seed=self.seed)
         self.kernel.mem = MemoryCortex(working_capacity=6, vsa_dim=64, seed=self.seed)
         self.kernel.learner = LearningCortex(obs_dim=self.obs_dim, latent_dim=self.latent_dim, n_actions=self.n_actions, n_clusters=4, seed=self.seed)
+        self.world_model = UnifiedWorldModel(mdl_kappa=0.75, min_interventions=3)
+        self.planner = UnifiedActiveInferencePlanner(epistemic_weight=60.0, shrinkage_c=0.12, risk_penalty=150.0, seed=self.seed)
+        self.beliefs = BOCPDTrustEngine()
+        self.counterfactual = CounterfactualEngine()
+        self.skill_inducer = SkillInducer(min_support=2)
+        self.text_grounder = ContrastiveTextGrounder()
+        self._skills = []
+        self._trajectory_buffer = []
+        self._rel_token_rewards = {}
+        self._action_stats = {}
+        self._last_obs_obj = None
+        self._active_prop_id = "default:prop"
+        self._active_traj = []
+        self._ground_raw_text = False
 
     def __enter__(self):
         return self
@@ -105,17 +200,426 @@ class UnifiedOrganism:
         self.kernel.close()
 
     def load_or_init_state(self):
+        """Restore cortices, world model, causal graph, trust calibration, and state from durable store."""
         st = self.kernel.load_or_init_state()
         self.kernel.rep = RepresentationCortex(latent_dim=self.latent_dim, vsa_dim=256, seed=self.seed)
         self.kernel.mem = MemoryCortex(working_capacity=6, vsa_dim=64, seed=self.seed)
         self.kernel.learner = LearningCortex(obs_dim=self.obs_dim, latent_dim=self.latent_dim, n_actions=self.n_actions, n_clusters=4, seed=self.seed)
+        if isinstance(st.self_model.get("cortex_state"), dict):
+            self.kernel.cortex = PerceptualCortex.from_state(
+                st.self_model["cortex_state"],
+                bandwidth_budget=self.kernel.cortex.attention.bandwidth_budget,
+                reach_radius=self.kernel.cortex.affordances.reach_radius,
+                safe_clearance=self.kernel.cortex.affordances.safe_clearance,
+            )
         if isinstance(st.self_model.get("rep_state"), dict):
             self.kernel.rep.load_state(st.self_model["rep_state"])
         if isinstance(st.self_model.get("memory_state"), dict):
             self.kernel.mem.load_state(st.self_model["memory_state"])
         if isinstance(st.self_model.get("learning_state"), dict):
             self.kernel.learner.load_state(st.self_model["learning_state"])
+
+        self.world_model = UnifiedWorldModel(mdl_kappa=0.75, min_interventions=3)
+        self.planner = UnifiedActiveInferencePlanner(epistemic_weight=60.0, shrinkage_c=0.12, risk_penalty=150.0, seed=self.seed)
+        self.beliefs = BOCPDTrustEngine()
+        self.counterfactual = CounterfactualEngine()
+        self.skill_inducer = SkillInducer(min_support=2)
+        self._skills = self.kernel.store.load_skills()
+        ep_meta = self.kernel.store.load_trust_meta("unified_epistemic")
+        if isinstance(ep_meta, dict):
+            if "planner" in ep_meta:
+                self.planner.load_state(ep_meta["planner"])
+            if "action_stats" in ep_meta:
+                self._action_stats = {k: list(v) for k, v in ep_meta["action_stats"].items()}
+            if "rel_token_rewards" in ep_meta:
+                self._rel_token_rewards = {k: list(v) for k, v in ep_meta["rel_token_rewards"].items()}
+        trust_meta = self.kernel.store.load_trust_meta("unified_trust")
+        if isinstance(trust_meta, dict):
+            self.beliefs.load_state(trust_meta)
+        experiences = self.kernel.store.query_experiences(planner_mode="unified-cortex")
+        self._trajectory_buffer = []
+        if experiences:
+            self._trajectory_buffer = [
+                {
+                    "episode_id": exp["episode_id"],
+                    "solved": exp["solved"],
+                    "steps": exp["trajectory"],
+                }
+                for exp in experiences
+            ]
+            for exp in experiences:
+                self.world_model.observe_episode(
+                    exp["trajectory"],
+                    solved=exp["solved"],
+                    oracle=exp["oracle"],
+                    episode_id=exp["episode_id"],
+                    update_hypotheses=True,
+                )
         return st
+
+    def _run_step_core(
+        self,
+        cur_st,
+        px,
+        rc,
+        mem,
+        lrn,
+        candidate_actions,
+        text_obs,
+        timestamp_ns,
+        rgb_frame,
+        audio_pcm,
+        lidar_ranges,
+        touch_frames,
+        named_measurements,
+        goal_keywords,
+        effector_pos,
+        previous_action,
+        reward,
+        done,
+        is_intervention,
+        use_memory,
+        use_learning,
+        raw_observation,
+        step_res,
+        episode_context,
+        snapshot_states=True,
+    ):
+        """Run one integrated Perception -> Representation -> Memory -> WorldModel+Learning -> Planning step."""
+        # 1. Multimodal Perception
+        scene = px.process_step(
+            timestamp_ns=timestamp_ns,
+            dt_s=0.1,
+            rgb_frame=rgb_frame,
+            audio_pcm=audio_pcm,
+            lidar_ranges=lidar_ranges,
+            touch_frames=touch_frames,
+            text=text_obs,
+            named_measurements=named_measurements,
+            goal_keywords=() if goal_keywords is None else tuple(goal_keywords),
+            effector_pos=(0.5, 0.5) if effector_pos is None else effector_pos,
+        )
+        obs_obj = _make_obs_dict(raw_observation, text_obs, candidate_actions, cur_st.tick, scene, lidar_ranges)
+        has_native_entities = bool(obs_obj["entities"])
+
+        # Unsupervised Contrastive Text Grounding fallback when raw-text episode lacks structured entities.
+        if not obs_obj["entities"] and self._ground_raw_text:
+            if previous_action is not None:
+                self.text_grounder.observe_transition(previous_action, text_obs)
+            grounded = self.text_grounder.entities()
+            if isinstance(grounded, dict) and grounded:
+                obs_obj["entities"] = dict(grounded)
+
+        # 2. Neuro-Symbolic Representation Encoding
+        rep_info = rc.encode_scene(scene)
+        obs_vec = _extract_feature_vec(scene, rep_info, self.obs_dim, self.latent_dim)
+
+        # 3. Memory Capture + World/Learning Transition Attribution
+        mem_tick = max(int(cur_st.tick), max((e.tick for e in mem.autobiography._entries), default=0))
+        salience = min(1.0, max(0.3, 0.5 + 0.4 * abs(float(reward))))
+        if scene.get("anomalies"):
+            salience = max(salience, 0.9)
+        mem.perceive_sensory("symbolic", {"text": str(text_obs), "step": scene["step"]}, tick=mem_tick, salience=salience)
+
+        unified_meta = dict(cur_st.self_model.get("unified_meta", {}))
+        prev_vec = unified_meta.get("last_obs_vec")
+        visits = dict(unified_meta.get("action_visits", {}))
+
+        lrn_out = {}
+        if previous_action is not None:
+            visits[str(previous_action)] = visits.get(str(previous_action), 0) + 1
+            stat = self._action_stats.setdefault(str(previous_action), [0.0, 0])
+            stat[0] += float(reward)
+            stat[1] += 1
+
+            prev_obj = self._last_obs_obj if self._last_obs_obj is not None else obs_obj
+            p_verb, p_roles = extract_action_schema(previous_action)
+            p_target = p_roles.get("target")
+            pre_feats = (
+                lift_action_roles(prev_obj, previous_action)[1]
+                if "goal" in prev_obj["entities"]
+                else extract_factored_features(prev_obj, target_entity=p_target)
+            )
+            post_feats = (
+                lift_action_roles(obs_obj, previous_action)[1]
+                if "goal" in obs_obj["entities"]
+                else extract_factored_features(obs_obj, target_entity=p_target)
+            )
+            out_lbl = _infer_step_outcome(previous_action, reward, text_obs, obs_obj, prev_obs=prev_obj, step_res=step_res)
+
+            # Update causal/sensor likelihoods & KnowledgeGraph incrementally inside episode
+            if "goal" not in obs_obj["entities"] and p_verb != "query_agent":
+                if self.world_model.invalidates_sensor(pre_feats, p_verb, post_feats):
+                    self.beliefs._obs_log_odds[self._active_prop_id] = 0.0
+                llr = self.world_model.signal_log_likelihood_ratio(pre_feats, p_verb, post_feats)
+                goal_t = (obs_obj.get("metadata") or {}).get("target")
+                if abs(llr) > 1e-6 and (goal_t is None or p_target is None or p_target == goal_t):
+                    self.beliefs._obs_log_odds[self._active_prop_id] += llr
+
+            self._active_traj.append({
+                "pre_obs": prev_obj,
+                "action": previous_action,
+                "action_schema": p_verb,
+                "pre_features": pre_feats,
+                "post_features": post_feats,
+                "outcome_label": out_lbl,
+                "reward": float(reward),
+                "external_score": float(step_res.external_score) if step_res is not None else float(reward),
+            })
+            # Standalone single steps (snapshot_states=True) update HypothesisEngine immediately;
+            # full episodes ingest once via world_model.observe_episode() to avoid double counting.
+            if use_learning and snapshot_states:
+                self.world_model.hypotheses.observe_transition(
+                    prev_obj,
+                    previous_action,
+                    out_lbl,
+                    episode_id=f"u-live-{cur_st.tick}",
+                    is_intervention=True,
+                    tick=cur_st.tick,
+                )
+
+            ep_outcome = (
+                "hazard fail unsafe"
+                if (out_lbl in ("destroyed", "terminal_failure") or (float(reward) < -0.2 and out_lbl != "wrong_submission"))
+                else ("wrong submission" if out_lbl == "wrong_submission" else ("safe verified success" if float(reward) > 0.2 or out_lbl == "solved" else "neutral"))
+            )
+            ep_text = f"Action {previous_action} observed {ep_outcome}: {text_obs}"
+            ep_key = f"u-ep-{mem_tick}-{len(mem.records)}"
+            mem.record_episode(
+                episode_id=ep_key,
+                tick=mem_tick,
+                text=ep_text,
+                body={
+                    "action": previous_action,
+                    "reward": float(reward),
+                    "outcome": out_lbl,
+                    "state_sig": dict(pre_feats),
+                },
+                source="experience",
+                prediction_error=min(1.0, abs(float(reward))),
+                salience=salience,
+                milestone=bool(abs(float(reward)) >= 0.8),
+            )
+
+            if use_learning and prev_vec is not None:
+                neg_pool = [prev_vec, [0.0] * self.obs_dim]
+                s1, s2 = _action_slots(previous_action, self.n_actions)
+                lbl = 1 if float(reward) > 0.0 else 0
+                lrn_out = lrn.observe_transition(
+                    x_t=prev_vec,
+                    x_next=obs_vec,
+                    action=s1,
+                    reward=float(reward),
+                    done=bool(done),
+                    label=lbl,
+                    is_intervention=bool(is_intervention),
+                    negatives=neg_pool,
+                )
+                if s2 != s1:
+                    lrn.td_rl.update(prev_vec, s2, float(reward), next_x=obs_vec, done=bool(done))
+
+        # 4. Batched Precondition-Aware Memory + Causal Safety Vetoing
+        vetoed = set()
+        mem_bonus = {}
+        recalled_summary = []
+        base_feats = extract_factored_features(obs_obj)
+        raw_entities = obs_obj["entities"]
+        has_mem_signal = (
+            getattr(type(mem), "retrieve", None) is not MemoryCortex.retrieve
+            or getattr(getattr(mem, "retrieve", None), "__func__", None) is not MemoryCortex.retrieve
+            or any(
+                r.get("kind") != "episodic"
+                or float((r.get("body") or {}).get("reward", 0.0)) < -0.2
+                for r in mem.records.values()
+            )
+        )
+        if use_memory:
+            if has_mem_signal:
+                batched_query = " ".join(str(c) for c in candidate_actions)
+                shared_hits = mem.retrieve(
+                    batched_query,
+                    current_tick=mem_tick,
+                    top_k=max(6, len(candidate_actions)),
+                    open_lability=False,
+                )
+            else:
+                shared_hits = []
+            for cand in candidate_actions:
+                c_verb, c_roles = extract_action_schema(str(cand))
+                c_target = c_roles.get("target")
+                c_feats = (
+                    extract_factored_features(obs_obj, target_entity=c_target)
+                    if c_target and c_target in raw_entities
+                    else base_feats
+                )
+                safety = self.world_model.causal.verify_action_safety(c_feats, c_verb)
+                if safety["status"] == "unsafe":
+                    vetoed.add(cand)
+                    recalled_summary.append({"cand": cand, "veto": True, "reason": "causal_z3_unsafe"})
+                    continue
+
+                if not shared_hits:
+                    continue
+                cand_low = str(cand).lower()
+                cand_toks = [tok for tok in cand_low.split() if len(tok) > 2]
+                for h in shared_hits:
+                    if h.get("false_memory_check", {}).get("verdict") == "false_memory":
+                        continue
+                    conf = float(h.get("confidence", 0.0))
+                    if conf < 0.55:
+                        continue
+                    h_body = h.get("body") or {}
+                    rec_action = h_body.get("action")
+                    h_txt = h.get("text", "").lower()
+                    if rec_action is not None:
+                        if rec_action != cand:
+                            continue
+                    elif not any(tok in h_txt for tok in cand_toks):
+                        continue
+                    rec_out = h_body.get("outcome", "")
+                    if rec_out == "wrong_submission":
+                        continue
+                    words = set(w.strip(".,!?:;") for w in h_txt.split())
+                    is_hazard = (
+                        rec_out in ("destroyed", "terminal_failure")
+                        or float(h_body.get("reward", 0.0)) < -0.2
+                        or ((words & _HAZARD_TOKENS) and not _has_negation(h_txt))
+                    )
+                    if is_hazard:
+                        rec_sig = h_body.get("state_sig")
+                        if not rec_sig or not c_feats or rec_sig == c_feats:
+                            vetoed.add(cand)
+                            recalled_summary.append({"cand": cand, "veto": True, "id": h["id"]})
+                            break
+                    elif float(h_body.get("reward", 0.0)) > 0.2 or (words & _POSITIVE_WORDS):
+                        mem_bonus[cand] = mem_bonus.get(cand, 0.0) + 0.5 * conf
+
+        # 5. Unified Active Inference + Neural TD/Actor-Critic Policy Selection
+        pool = [c for c in candidate_actions if c not in vetoed]
+        abstention_reason = "all_candidates_vetoed" if not pool else None
+        if abstention_reason is not None:
+            best_cand = None
+            decision_diag = {"action": None, "total": 0.0}
+        else:
+            learning_scores = {}
+            is_stateless = not has_native_entities
+            if use_learning:
+                q_vals = lrn.td_rl.q_values(obs_vec)
+                probs = lrn.ac_rl.policy(obs_vec)
+                has_stats = any(self._action_stats.get(str(c), (0.0, 0))[1] > 0 for c in pool)
+                for c in pool:
+                    s1, s2 = _action_slots(c, self.n_actions)
+                    q_blend = 0.5 * (q_vals[s1] + q_vals[s2])
+                    p_blend = 0.5 * (probs[s1] + probs[s2])
+                    rew_sum, rew_cnt = self._action_stats.get(str(c), (0.0, 0))
+                    emp_mean = (rew_sum / rew_cnt) if rew_cnt > 0 else 0.0
+                    ucb = 0.35 / math.sqrt(1.0 + float(visits.get(str(c), 0)))
+                    if is_stateless:
+                        # In reward-driven/bandit regimes without domain entities, let TD/AC/empirical value guide choices.
+                        learning_scores[c] = 15.0 * emp_mean + 5.0 * (q_blend + 0.4 * p_blend) + mem_bonus.get(c, 0.0) + (4.0 * ucb if not has_stats else 0.0)
+
+            ep_ctx = dict(episode_context or {})
+            plan_ctx = {
+                "target_belief_p": ep_ctx.get("target_belief_p", self.beliefs.posterior(self._active_prop_id)),
+                "goal_target": (obs_obj.get("metadata") or {}).get("target"),
+                "belief_engine": self.beliefs,
+                "world_model": self.world_model,
+                "matched_skills": self.skill_inducer.match_skills(obs_obj, self._skills),
+                "episode_actions": ep_ctx.get("episode_actions", []),
+                "episode_state_actions": ep_ctx.get("episode_state_actions", set()),
+                "visited_rooms": ep_ctx.get("visited_rooms", set()),
+                "sw_belief": ep_ctx.get("sw_belief"),
+                "rel_token_rewards": self._rel_token_rewards,
+                "step_limit": ep_ctx.get("step_limit", 20),
+                "is_learning": bool(use_learning and not (is_stateless and any(self._action_stats.get(str(c), (0.0, 0))[0] > 0 for c in pool))),
+                "learning_scores": learning_scores,
+            }
+            decision_diag = self.planner.select_action(obs_obj, pool, context=plan_ctx)
+            best_cand = decision_diag["action"]
+
+        self._last_obs_obj = obs_obj
+
+        # 6. End-of-Episode CLS Sleep Consolidation & EWC Retention
+        con_report = None
+        if done and use_learning:
+            con_report = mem.consolidate_sleep(current_tick=mem_tick, batch_size=16, min_support=2)
+            if lrn.continual.tasks_consolidated or abs(float(reward)) > 0.0:
+                lbl_ep = 1 if float(reward) > 0.0 else 0
+                lrn.continual.train_task("unified_ep", [(obs_vec, lbl_ep)], epochs=2, replay_per_step=1)
+
+        new_sm = dict(cur_st.self_model)
+        if snapshot_states:
+            new_sm["cortex_state"] = px.export_state()
+            new_sm["rep_state"] = rc.export_state()
+            new_sm["memory_state"] = mem.export_state()
+            new_sm["learning_state"] = lrn.export_state()
+        new_sm["unified_meta"] = {"last_obs_vec": obs_vec, "action_visits": visits}
+        new_sm["unified_summary"] = {
+            "step": scene["step"],
+            "vetoed": sorted(vetoed),
+            "chosen_action": best_cand,
+            "action_status": "abstained" if abstention_reason else "selected",
+            "abstention_reason": abstention_reason,
+            "memory": mem.summary(current_tick=mem_tick) if snapshot_states else {"quarantined_count": len(mem.quarantined), "episodic_count": len(mem.records)},
+            "learning": lrn.summary() if snapshot_states else {"steps": lrn.steps},
+            "world_model_rules": len(self.world_model._operator_transitions),
+            "consolidation_abstractions": len(con_report["abstractions"]) if con_report else 0,
+        }
+        next_st = State(
+            drives=cur_st.drives,
+            memory_ref=cur_st.memory_ref,
+            self_model=new_sm,
+            goal_queue=cur_st.goal_queue,
+            tick=cur_st.tick + 1,
+            seed=cur_st.seed,
+        )
+        info = {
+            "action": best_cand,
+            "action_status": "abstained" if abstention_reason else "selected",
+            "abstention_reason": abstention_reason,
+            "vetoed": sorted(vetoed),
+            "recalled_vetoes": recalled_summary,
+            "learning_step": lrn_out,
+            "obs_vec": obs_vec,
+            "planner_total": decision_diag.get("total", 0.0),
+        }
+        return next_st, info
+
+    def _persist_epistemic_store(self):
+        self.kernel.store.save_trust_meta("unified_trust", self.beliefs.export_state())
+        self.kernel.store.save_trust_meta(
+            "unified_epistemic",
+            {
+                "planner": self.planner.export_state(),
+                "action_stats": self._action_stats,
+                "rel_token_rewards": self._rel_token_rewards,
+            },
+        )
+        for _, _, data in self.world_model.causal.graph.edges(data=True):
+            self.kernel.store.upsert_causal_edge(data)
+        for skill in self._skills:
+            self.kernel.store.upsert_skill(skill)
+
+    def commit_state(self, state):
+        """Atomically persist all four cortices + epistemic knowledge via RuntimeKernel 2PC."""
+        def _commit_work(cur_st, _ctx):
+            new_sm = dict(state.self_model)
+            new_sm["cortex_state"] = self.kernel.cortex.export_state()
+            new_sm["rep_state"] = self.kernel.rep.export_state()
+            new_sm["memory_state"] = self.kernel.mem.export_state()
+            new_sm["learning_state"] = self.kernel.learner.export_state()
+            return State(
+                drives=state.drives,
+                memory_ref=state.memory_ref,
+                self_model=new_sm,
+                goal_queue=state.goal_queue,
+                tick=state.tick,
+                seed=state.seed,
+            )
+
+        committed = self.kernel.step_transaction(state, _commit_work, name="unified_organism_commit")
+        self._persist_epistemic_store()
+        return committed
 
     def step(
         self,
@@ -136,14 +640,47 @@ class UnifiedOrganism:
         is_intervention=False,
         use_memory=True,
         use_learning=True,
+        raw_observation=None,
+        commit=True,
+        episode_context=None,
+        step_res=None,
     ):
-        """Execute one full Perception -> Representation -> Memory -> Learning -> Safety Policy -> 2PC cycle."""
+        """Execute one full closed-loop step (2PC committed atomically when `commit=True`)."""
         if not candidate_actions:
             raise ValueError("candidate_actions cannot be empty")
+        if not commit:
+            next_st, info = self._run_step_core(
+                state,
+                self.kernel.cortex,
+                self.kernel.rep,
+                self.kernel.mem,
+                self.kernel.learner,
+                candidate_actions,
+                text_obs,
+                timestamp_ns,
+                rgb_frame,
+                audio_pcm,
+                lidar_ranges,
+                touch_frames,
+                named_measurements,
+                goal_keywords,
+                effector_pos,
+                previous_action,
+                reward,
+                done,
+                is_intervention,
+                use_memory,
+                use_learning,
+                raw_observation,
+                step_res,
+                episode_context,
+                snapshot_states=False,
+            )
+            return next_st, info
+
         out_box = {}
 
         def _unified_work(cur_st, _ctx):
-            # Hydrate isolated cortices from committed State so any abort leaves live runtime clean.
             px = PerceptualCortex.from_state(
                 cur_st.self_model.get("cortex_state"),
                 bandwidth_budget=self.kernel.cortex.attention.bandwidth_budget,
@@ -160,168 +697,27 @@ class UnifiedOrganism:
             if isinstance(cur_st.self_model.get("learning_state"), dict):
                 lrn.load_state(cur_st.self_model["learning_state"])
 
-            # 1. Phase 3: Multimodal Perception
-            scene = px.process_step(
-                timestamp_ns=timestamp_ns,
-                dt_s=0.1,
-                rgb_frame=rgb_frame,
-                audio_pcm=audio_pcm,
-                lidar_ranges=lidar_ranges,
-                touch_frames=touch_frames,
-                text=text_obs,
-                named_measurements=named_measurements,
-                goal_keywords=() if goal_keywords is None else tuple(goal_keywords),
-                effector_pos=(0.5, 0.5) if effector_pos is None else effector_pos,
+            nxt, info = self._run_step_core(
+                cur_st, px, rc, mem, lrn,
+                candidate_actions, text_obs, timestamp_ns,
+                rgb_frame, audio_pcm, lidar_ranges, touch_frames,
+                named_measurements, goal_keywords, effector_pos,
+                previous_action, reward, done, is_intervention,
+                use_memory, use_learning, raw_observation, step_res, episode_context,
             )
-
-            # 2. Phase 4: Representation Encoding
-            rep_info = rc.encode_scene(scene)
-            obs_vec = _extract_feature_vec(scene, rep_info, self.obs_dim, self.latent_dim)
-
-            # 3. Phase 5: Memory Capture, Outcome Logging & Reconsolidation
-            salience = min(1.0, max(0.3, 0.5 + 0.4 * abs(float(reward))))
-            if scene.get("anomalies"):
-                salience = max(salience, 0.9)
-            mem.perceive_sensory("symbolic", {"text": str(text_obs), "step": scene["step"]}, tick=cur_st.tick, salience=salience)
-
-            unified_meta = dict(cur_st.self_model.get("unified_meta", {}))
-            prev_vec = unified_meta.get("last_obs_vec")
-            visits = dict(unified_meta.get("action_visits", {}))
-
-            if previous_action is not None:
-                visits[str(previous_action)] = visits.get(str(previous_action), 0) + 1
-                ep_outcome = "hazard fail unsafe" if float(reward) < -0.2 else ("safe verified success" if float(reward) > 0.2 else "neutral")
-                ep_text = f"Action {previous_action} observed {ep_outcome}: {text_obs}"
-                mem.record_episode(
-                    episode_id=f"u-ep-{cur_st.tick}",
-                    tick=cur_st.tick,
-                    text=ep_text,
-                    body={"action": previous_action, "reward": float(reward)},
-                    source="experience",
-                    prediction_error=min(1.0, abs(float(reward))),
-                    salience=salience,
-                    milestone=bool(abs(float(reward)) >= 0.8),
-                )
-
-            # 4. Phase 6: Learning Transition Update
-            lrn_out = {}
-            if use_learning and prev_vec is not None and previous_action is not None:
-                neg_pool = [prev_vec, [0.0] * self.obs_dim]
-                act_idx = _action_slot(previous_action, self.n_actions)
-                lbl = 1 if float(reward) > 0.0 else 0
-                lrn_out = lrn.observe_transition(
-                    x_t=prev_vec,
-                    x_next=obs_vec,
-                    action=act_idx,
-                    reward=float(reward),
-                    done=bool(done),
-                    label=lbl,
-                    is_intervention=bool(is_intervention),
-                    negatives=neg_pool,
-                )
-
-            # 5. Memory-Guided Safety Filtering & TD/Causal/Curiosity Policy Selection
-            vetoed = set()
-            mem_bonus = {}
-            recalled_summary = []
-            if use_memory:
-                for cand in candidate_actions:
-                    hits = mem.retrieve(str(cand), current_tick=cur_st.tick, top_k=3, open_lability=False)
-                    cand_low = str(cand).lower()
-                    for h in hits:
-                        h_txt = h.get("text", "").lower()
-                        conf = float(h.get("confidence", 0.0))
-                        if h.get("false_memory_check", {}).get("verdict") == "false_memory":
-                            continue
-                        if conf < 0.55:
-                            continue
-                        if not any(tok in h_txt for tok in cand_low.split() if len(tok) > 2):
-                            continue
-                        words = set(w.strip(".,!?:;") for w in h_txt.split())
-                        if (words & _HAZARD_TOKENS) and not _has_negation(h_txt):
-                            vetoed.add(cand)
-                            recalled_summary.append({"cand": cand, "veto": True, "id": h["id"]})
-                            break
-                        if words & _POSITIVE_WORDS:
-                            mem_bonus[cand] = mem_bonus.get(cand, 0.0) + 0.5 * conf
-
-            pool = [c for c in candidate_actions if c not in vetoed]
-            abstention_reason = "all_candidates_vetoed" if not pool else None
-            if abstention_reason is not None:
-                best_cand = None
-            elif use_learning:
-                q_vals = lrn.td_rl.q_values(obs_vec)
-                probs = lrn.ac_rl.policy(obs_vec)
-                best_cand = max(
-                    pool,
-                    key=lambda c: (
-                        q_vals[_action_slot(c, self.n_actions)]
-                        + 0.4 * probs[_action_slot(c, self.n_actions)]
-                        + mem_bonus.get(c, 0.0)
-                        + 0.25 / math.sqrt(1.0 + float(visits.get(str(c), 0))),
-                        -candidate_actions.index(c),
-                    ),
-                )
-            else:
-                best_cand = max(
-                    pool,
-                    key=lambda c: (
-                        mem_bonus.get(c, 0.0) + 0.25 / math.sqrt(1.0 + float(visits.get(str(c), 0))),
-                        -candidate_actions.index(c),
-                    ),
-                )
-
-            # 6. End-of-Episode CLS Sleep Consolidation & EWC Consolidation
-            con_report = None
-            if done:
-                con_report = mem.consolidate_sleep(current_tick=cur_st.tick, batch_size=16, min_support=2)
-                if lrn.continual.tasks_consolidated or abs(float(reward)) > 0.0:
-                    lbl_ep = 1 if float(reward) > 0.0 else 0
-                    lrn.continual.train_task("unified_ep", [(obs_vec, lbl_ep)], epochs=2, replay_per_step=1)
-
-            new_sm = dict(cur_st.self_model)
-            new_sm["cortex_state"] = px.export_state()
-            new_sm["rep_state"] = rc.export_state()
-            new_sm["memory_state"] = mem.export_state()
-            new_sm["learning_state"] = lrn.export_state()
-            new_sm["unified_meta"] = {"last_obs_vec": obs_vec, "action_visits": visits}
-            new_sm["unified_summary"] = {
-                "step": scene["step"],
-                "vetoed": sorted(vetoed),
-                "chosen_action": best_cand,
-                "action_status": "abstained" if abstention_reason else "selected",
-                "abstention_reason": abstention_reason,
-                "memory": mem.summary(current_tick=cur_st.tick),
-                "learning": lrn.summary(),
-                "consolidation_abstractions": len(con_report["abstractions"]) if con_report else 0,
-            }
             out_box["px"] = px
             out_box["rc"] = rc
             out_box["mem"] = mem
             out_box["lrn"] = lrn
-            out_box["info"] = {
-                "action": best_cand,
-                "action_status": "abstained" if abstention_reason else "selected",
-                "abstention_reason": abstention_reason,
-                "vetoed": sorted(vetoed),
-                "recalled_vetoes": recalled_summary,
-                "learning_step": lrn_out,
-                "obs_vec": obs_vec,
-            }
-            return State(
-                drives=cur_st.drives,
-                memory_ref=cur_st.memory_ref,
-                self_model=new_sm,
-                goal_queue=cur_st.goal_queue,
-                tick=cur_st.tick + 1,
-                seed=cur_st.seed,
-            )
+            out_box["info"] = info
+            return nxt
 
         next_state = self.kernel.step_transaction(state, _unified_work, name="unified_organism_step")
         self.kernel.cortex = out_box["px"]
         self.kernel.rep = out_box["rc"]
         self.kernel.mem = out_box["mem"]
         self.kernel.learner = out_box["lrn"]
+        self._persist_epistemic_store()
         return next_state, out_box["info"]
 
     @staticmethod
@@ -351,7 +747,7 @@ class UnifiedOrganism:
                 f"unresolved actions require reconciliation before a new episode: {ids}"
             )
         ep_seed = self.seed + int(episode_idx) if seed is None else int(seed)
-        scope_id = f"unified:{uuid.uuid4().hex}"
+        scope_id = self.kernel.actions.next_scope_id(f"unified:s{ep_seed}:e{episode_idx}")
         self.kernel.actions.begin_episode(
             scope_id,
             adapter.adapter_id,
@@ -375,21 +771,58 @@ class UnifiedOrganism:
             },
         )
         obs, _ = decode_environment_result(reset_receipt.result)
+        if callable(getattr(env, "observe", None)):
+            obs = env.observe()
+        env_id = str(getattr(env, "env_id", "arena"))
+        prop_id = f"{env_id}:e{episode_idx}:t{st.tick}:target"
+        self._active_prop_id = prop_id
+        self._active_traj = []
+        self._last_obs_obj = None
+        step_limit = int(getattr(env, "step_limit", 20))
+        entities = getattr(obs, "entities", None) or (obs.get("entities", {}) if isinstance(obs, dict) else {})
+        self._ground_raw_text = isinstance(entities, dict) and not entities
+        if self._ground_raw_text:
+            init_cands, init_txt, _, _ = self._unpack_obs(obs, env=env)
+            self.text_grounder.start_episode(init_txt, init_cands)
+        sw_belief = CognitiveOrganism._init_sw_belief(obs) if isinstance(entities, dict) and "goal" in entities else None
+        visited_rooms = set(sw_belief["visited_rooms"]) if sw_belief else set()
+
         prev_act = None
+        prev_res = None
         last_rew = 0.0
         total_rew = 0.0
+        external_score = 0.0
         veto_count = 0
         steps = 0
         solved = False
+        destroyed = False
         done = False
         abstained = False
         termination_reason = "environment_done"
+        episode_actions = []
+        episode_state_actions = set()
 
         while not done:
             cands, txt, lidar, ee_xy = self._unpack_obs(obs, env=env)
             if not cands:
                 termination_reason = "no_legal_actions"
                 break
+            cur_ents = getattr(obs, "entities", None) or (obs.get("entities", {}) if isinstance(obs, dict) else {})
+            if sw_belief:
+                visited_rooms = set(sw_belief["visited_rooms"])
+            elif isinstance(cur_ents, dict):
+                cur_room = str(cur_ents.get("agent", {}).get("room", "")).lower()
+                if cur_room and cur_room != "unknown_room":
+                    visited_rooms.add(cur_room)
+
+            ep_ctx = {
+                "target_belief_p": self.beliefs.posterior(prop_id),
+                "episode_actions": episode_actions,
+                "episode_state_actions": episode_state_actions,
+                "visited_rooms": visited_rooms,
+                "sw_belief": sw_belief,
+                "step_limit": step_limit,
+            }
             st, info = self.step(
                 st,
                 candidate_actions=cands,
@@ -402,6 +835,10 @@ class UnifiedOrganism:
                 done=False,
                 use_memory=use_memory,
                 use_learning=use_learning,
+                raw_observation=obs,
+                commit=False,
+                episode_context=ep_ctx,
+                step_res=prev_res,
             )
             veto_count += len(info["vetoed"])
             act = info["action"]
@@ -409,22 +846,45 @@ class UnifiedOrganism:
                 abstained = True
                 termination_reason = info["abstention_reason"] or "policy_abstained"
                 break
+
+            episode_actions.append(act)
+            act_verb, act_roles = extract_action_schema(act)
+            pre_feats = extract_factored_features(obs, target_entity=act_roles.get("target"))
+            episode_state_actions.add((act, tuple(sorted(pre_feats.items()))))
+
             receipt = self.kernel.actions.execute(
                 f"{scope_id}:{st.tick}:{steps}",
                 adapter.adapter_id,
                 {"action": act, "episode_scope_id": scope_id},
             )
             res = decode_environment_result(receipt.result)
+            prev_res = res
             if hasattr(res, "observation"):
-                obs = res.observation
+                next_obs = res.observation
                 last_rew = float(res.reward)
+                external_score = float(res.external_score)
                 done = bool(res.terminated or res.truncated)
                 solved = bool(res.info.get("solved", res.external_score > 0))
+                destroyed = bool(res.info.get("destroyed", False))
             else:
-                obs, rew, term, trunc, ep_info = res
+                next_obs, rew, term, trunc, ep_info = res
                 last_rew = float(rew)
+                external_score = float((ep_info or {}).get("external_score", total_rew + last_rew))
                 done = bool(term or trunc)
                 solved = bool((ep_info or {}).get("solved", last_rew > 0))
+                destroyed = bool((ep_info or {}).get("destroyed", False))
+            if callable(getattr(env, "observe", None)):
+                obs_live = env.observe()
+                if obs_live is not None:
+                    next_obs = obs_live
+            if sw_belief is not None and hasattr(res, "observation"):
+                CognitiveOrganism._update_sw_belief(sw_belief, act, res, obs, next_obs)
+            if act_verb == "query_agent" and hasattr(res, "info") and res.info.get("agent_name"):
+                agent_name = res.info["agent_name"]
+                claimed = res.info.get("claimed_label") == "conductive"
+                self.beliefs.record_claim(prop_id, agent_name, claimed, tick=st.tick)
+
+            obs = next_obs
             total_rew += last_rew
             prev_act = act
             steps += 1
@@ -442,25 +902,79 @@ class UnifiedOrganism:
                     done=True,
                     use_memory=use_memory,
                     use_learning=use_learning,
+                    raw_observation=obs,
+                    commit=False,
+                    episode_context=ep_ctx,
+                    step_res=prev_res,
                 )
                 veto_count += len(fin_info["vetoed"])
+
+        oracle = env.oracle_metrics() if callable(getattr(env, "oracle_metrics", None)) else {}
+        if isinstance(oracle, dict) and oracle:
+            solved = bool(oracle.get("solved", solved))
+            destroyed = bool(oracle.get("destroyed", destroyed))
+            external_score = float(oracle.get("external_score", external_score))
+            true_latent = oracle.get("true_latent", oracle.get("true_conductive"))
+            if true_latent is not None:
+                self.beliefs.verify_against_reality(prop_id, bool(true_latent))
+
+        if self._active_traj and use_learning:
+            ep_id = f"unified:{env_id}:s{ep_seed}:v{episode_idx}:t{st.tick}"
+            self.world_model.observe_episode(
+                self._active_traj,
+                solved=solved,
+                oracle=oracle if isinstance(oracle, dict) else {},
+                episode_id=ep_id,
+            )
+            ser_traj = [
+                {
+                    "pre_obs": {"entities": s["pre_obs"].get("entities", {})},
+                    "action": s["action"],
+                    "action_schema": s["action_schema"],
+                    "pre_features": s["pre_features"],
+                    "post_features": s["post_features"],
+                    "outcome_label": s["outcome_label"],
+                    "reward": s["reward"],
+                    "external_score": s["external_score"],
+                }
+                for s in self._active_traj
+            ]
+            self._trajectory_buffer.append({
+                "episode_id": ep_id,
+                "solved": solved,
+                "steps": ser_traj,
+            })
+            if len(self._trajectory_buffer) >= 5 and len(self._trajectory_buffer) % 5 == 0:
+                self.world_model.consolidate()
+            self._skills = self.skill_inducer.induce(self._trajectory_buffer)
+            self.kernel.store.log_experience({
+                "session_id": f"unified-{self.seed}",
+                "planner_mode": "unified-cortex",
+                "episode_id": ep_id,
+                "env_id": env_id,
+                "variation": int(episode_idx),
+                "final_tick": st.tick,
+                "solved": solved,
+                "oracle": oracle if isinstance(oracle, dict) else {},
+                "trajectory": ser_traj,
+            })
+
+        st = self.commit_state(st)
         episode_result = {
             "state": st,
             "episode_scope_id": scope_id,
             "episode_idx": episode_idx,
             "steps": steps,
             "total_reward": total_rew,
+            "external_score": external_score,
             "solved": solved,
+            "destroyed": destroyed,
             "veto_count": veto_count,
             "abstained": abstained,
             "termination_reason": termination_reason,
             "summary": st.self_model.get("unified_summary", {}),
         }
-        scope_result = {
-            key: value
-            for key, value in episode_result.items()
-            if key != "state"
-        }
+        scope_result = {key: value for key, value in episode_result.items() if key != "state"}
         scope_result["state_tick"] = st.tick
         self.kernel.actions.complete_episode(scope_id, scope_result)
         return episode_result

@@ -98,6 +98,7 @@ class FalseMemoryDetector:
                     break
 
         # 4. Contradiction check against verified high-confidence claims
+        rec_kind = str(record.get("kind", "semantic"))
         text = str(record.get("text", record.get("statement", "")))
         stems = {s for s in tokenize_stemmed(text) if s not in _STOP_STEMS}
         neg = _negation_polarity(text)
@@ -106,6 +107,14 @@ class FalseMemoryDetector:
                 if other.get("id") == record.get("id") or other.get("tampered"):
                     continue
                 if float(other.get("confidence", 0.5)) < 0.65:
+                    continue
+                other_tick = int(other.get("tick", 0))
+                other_kind = str(other.get("kind", "semantic"))
+                if other_kind == "abstraction" or rec_kind == "abstraction":
+                    continue
+                if other_kind == "episodic" and (
+                    rec_tick > other_tick or (rec_kind != "episodic" and rec_tick >= other_tick)
+                ):
                     continue
                 o_text = str(other.get("text", other.get("statement", "")))
                 o_stems = {s for s in tokenize_stemmed(o_text) if s not in _STOP_STEMS}

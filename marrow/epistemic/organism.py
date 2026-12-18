@@ -4,7 +4,6 @@ import hashlib
 import json
 import math
 import re
-import uuid
 from collections import defaultdict
 
 from marrow.core import drives as core_drives
@@ -501,7 +500,7 @@ class CognitiveOrganism:
         episode_id = (
             f"{env.env_id}:{self.session_id}:v{variation}:t{self.tick}:e{next_experience_id}"
         )
-        scope_id = f"cognitive:{uuid.uuid4().hex}"
+        scope_id = self.actions.next_scope_id(f"cognitive:s{self.seed}:v{variation}")
         adapter = EnvironmentActionAdapter(env)
         self.actions.register(adapter)
         pending = self.actions.pending_reconciliation()

@@ -1120,9 +1120,10 @@ class CognitiveStore:
         clean = " ".join(_FTS_TOKEN.findall(str(text).lower()))
         if not clean:
             return []
-        self._conn.execute("DELETE FROM temp._q_tok")
-        self._conn.execute("INSERT INTO temp._q_tok(body) VALUES (?)", (clean,))
-        rows = self._conn.execute("SELECT DISTINCT term FROM temp._q_tok_v WHERE col = 'body'").fetchall()
+        with self.transaction():
+            self._conn.execute("DELETE FROM temp._q_tok")
+            self._conn.execute("INSERT INTO temp._q_tok(body) VALUES (?)", (clean,))
+            rows = self._conn.execute("SELECT DISTINCT term FROM temp._q_tok_v WHERE col = 'body'").fetchall()
         return [r[0] for r in rows if len(r[0]) >= 2]
 
     def spontaneous_recall(self, observation_text, current_tick=None, limit=5, enabled=True):

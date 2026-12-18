@@ -101,8 +101,9 @@ class UnifiedActiveInferencePlanner:
         has_undersampled_op = (
             is_learning
             and world_model is not None
-            and any(world_model.verb_experience_count(v) < 10 for v in candidate_verbs)
+            and any(world_model.verb_experience_count(v) < 3 for v in candidate_verbs)
         )
+        learning_scores = context.get("learning_scores") or {}
 
         scored = []
         for action in legal_actions:
@@ -191,19 +192,19 @@ class UnifiedActiveInferencePlanner:
                     else:
                         eig_raw = 0.03 if (on_goal and action not in visited_actions) else 0.0
 
-                if (sa_seen or action in visited_actions) and eig_raw < 0.05:
+                if (sa_seen or action in visited_actions) and eig_raw < 0.05 and float(learning_scores.get(action, 0.0)) <= 0.5:
                     pragmatic -= 12.0
 
                 # During active learning, ensure under-sampled safe operators get calibrated cleanly!
                 if is_learning and world_model is not None and on_goal and not sa_seen and risk < self.risk_penalty * 0.15:
                     v_cnt = world_model.verb_experience_count(verb)
-                    if v_cnt < 10:
+                    if v_cnt < 3:
                         eig_raw = max(eig_raw, 0.55)
                     # Boost state-changing operators whose successor unlocks an uncalibrated operator!
                     sim_feats = world_model.simulate_step(target_feats, action)
                     if sim_feats != target_feats:
                         for nxt_verb in candidate_verbs:
-                            if world_model.verb_experience_count(nxt_verb) < 10:
+                            if world_model.verb_experience_count(nxt_verb) < 3:
                                 pragmatic += 15.0
                                 break
 
@@ -281,7 +282,7 @@ class UnifiedActiveInferencePlanner:
                 bias_floor *= 0.25
             eig_gated = max(0.0, eig_raw - bias_floor)
 
-            total = pragmatic + self.epistemic_weight * eig_gated - risk
+            total = pragmatic + self.epistemic_weight * eig_gated - risk + float(learning_scores.get(action, 0.0))
             scored.append({
                 "action": action,
                 "total": total,
@@ -292,7 +293,10 @@ class UnifiedActiveInferencePlanner:
             })
 
         best_score = max(row["total"] for row in scored)
-        ties = [row for row in scored if abs(row["total"] - best_score) <= 1e-6]
+        ties = sorted(
+            (row for row in scored if abs(row["total"] - best_score) <= 1e-6),
+            key=lambda row: row["action"],
+        )
         return self._rng.choice(ties)
 
     @staticmethod

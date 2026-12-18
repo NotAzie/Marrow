@@ -41,11 +41,11 @@ def main(argv=None):
         out = {"status": rec["status"], "checkpoint_id": rec.get("checkpoint_id")}
         print(json.dumps(out, sort_keys=True) if args.json else f"Recovered: {out['status']}")
         return 0
-    if args.unified_cortex:
+    if args.unified or args.unified_cortex:
         if args.episodes < 1:
             parser.error("--episodes must be >= 1")
         return _run_unified_cortex(args, seed, resolved["data_root"], resolved["sandbox_root"])
-    if args.epcp or args.unified:
+    if args.epcp:
         if args.episodes < 1:
             parser.error("--episodes must be >= 1")
         return _run_epcp(args, seed, resolved["data_root"])
@@ -242,26 +242,31 @@ def _build_arena(env_name):
 def _run_unified_cortex(args, seed, data_root, sandbox_root):
     from marrow.unified_organism import UnifiedOrganism
 
-    uc_data = Path(args.db).parent if args.db else Path(data_root) / "unified_cortex"
-    uc_sandbox = Path(sandbox_root) / "unified_cortex"
+    mode = "unified" if getattr(args, "unified", False) else "unified-cortex"
+    uc_data = Path(f"{args.db}.runtime") if args.db else Path(data_root) / "unified_cortex"
+    uc_sandbox = Path(f"{args.db}.sandbox") if args.db else Path(sandbox_root) / "unified_cortex"
     env = _build_arena(args.env)
     try:
         with UnifiedOrganism(data_root=uc_data, sandbox_root=uc_sandbox, seed=seed) as uo:
             state = uo.load_or_init_state()
             results = []
             for v in range(args.episodes):
-                ep = uo.run_episode(env, episode_idx=v, state=state, regime="train", seed=seed + v)
+                ep = uo.run_episode(env, episode_idx=v, state=state, regime="train", seed=seed)
                 state = ep["state"]
                 results.append(ep)
             last_summary = results[-1]["summary"]
             summary = {
-                "mode": "unified-cortex",
+                "mode": mode,
                 "env": args.env,
                 "seed": seed,
                 "episodes": len(results),
+                "mean_score": round(sum(r.get("external_score", r["total_reward"]) for r in results) / len(results), 4),
                 "mean_reward": round(sum(r["total_reward"] for r in results) / len(results), 4),
                 "solved": sum(1 for r in results if r["solved"]),
+                "destroyed": sum(1 for r in results if r.get("destroyed", False)),
                 "veto_count": sum(r["veto_count"] for r in results),
+                "skills": len(uo._skills),
+                "hypotheses": uo.world_model.hypotheses.summary()["hypothesis_count"],
                 "ticks": state.tick,
                 "memory": last_summary["memory"],
                 "learning": last_summary["learning"],
@@ -270,9 +275,9 @@ def _run_unified_cortex(args, seed, data_root, sandbox_root):
                 print(json.dumps(summary, sort_keys=True))
             else:
                 print(
-                    f"UnifiedCortex {args.env}: {summary['episodes']} episodes, "
-                    f"mean_reward={summary['mean_reward']}, solved={summary['solved']}, "
-                    f"vetoes={summary['veto_count']}, ticks={summary['ticks']}."
+                    f"Unified {args.env}: {summary['episodes']} episodes, "
+                    f"mean_score={summary['mean_score']}, solved={summary['solved']}, "
+                    f"destroyed={summary['destroyed']}, vetoes={summary['veto_count']}, ticks={summary['ticks']}."
                 )
     finally:
         env.close()

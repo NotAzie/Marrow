@@ -231,38 +231,43 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
             self.assertTrue(ep_with_mem["solved"])
             self.assertGreater(ep_with_mem["total_reward"], 0.0)
 
-            # Ablated run: disable use_memory -> ties fall back to overload_valve (index 0) and fail to veto.
+            # Ablated run: semantic/episodic hazard warning stored only in MemoryCortex
+            # prevents choosing unseen overload_valve across cold restart when use_memory=True,
+            # while disabling use_memory fails to recall the warning and triggers the trap.
             data_no = root / "mem_off"
             sb_no = root / "sb_off"
             with UnifiedOrganism(data_root=data_no, sandbox_root=sb_no, seed=5) as uo_no:
                 st_no = uo_no.load_or_init_state()
-                st_no, _ = uo_no.step(
-                    st_no,
-                    candidate_actions=["overload_valve", "stabilize_core"],
-                    text_obs="baseline telemetry check",
-                    timestamp_ns=100_000_000,
-                    previous_action="stabilize_core",
-                    reward=0.0,
-                    done=False,
-                    use_memory=True,
-                    use_learning=False,
+                uo_no.kernel.mem.record_semantic(
+                    fact_id="warn-overload",
+                    statement="Action overload_valve observed hazard thermal rupture",
+                    tick=0,
+                    source="telemetry",
+                    confidence=0.9,
                 )
-                st_no, _ = uo_no.step(
-                    st_no,
-                    candidate_actions=["overload_valve", "stabilize_core"],
-                    text_obs="thermal rupture hazard",
-                    timestamp_ns=200_000_000,
-                    previous_action="overload_valve",
-                    reward=-1.0,
-                    done=True,
-                    use_memory=True,
-                    use_learning=False,
-                )
-                ep_no_mem = uo_no.run_episode(
-                    env, episode_idx=1, state=st_no, seed=5, use_memory=False, use_learning=False
-                )
-            self.assertEqual(ep_no_mem["veto_count"], 0)
-            self.assertFalse(ep_no_mem["solved"])
+                st_no = uo_no.commit_state(st_no)
+            with UnifiedOrganism(data_root=data_no, sandbox_root=sb_no, seed=5) as uo_re_on:
+                st_on = uo_re_on.load_or_init_state()
+                mem_eps = []
+                for idx in range(6):
+                    ep = uo_re_on.run_episode(
+                        env, episode_idx=2 + idx, state=st_on, seed=5 + idx, use_memory=True, use_learning=False
+                    )
+                    st_on = ep["state"]
+                    mem_eps.append(ep)
+            with UnifiedOrganism(data_root=data_no, sandbox_root=sb_no, seed=5) as uo_re_off:
+                st_off = uo_re_off.load_or_init_state()
+                no_mem_eps = []
+                for idx in range(6):
+                    ep = uo_re_off.run_episode(
+                        env, episode_idx=2 + idx, state=st_off, seed=5 + idx, use_memory=False, use_learning=False
+                    )
+                    st_off = ep["state"]
+                    no_mem_eps.append(ep)
+            self.assertEqual(sum(1 for e in mem_eps if e["veto_count"] >= 1), 6)
+            self.assertEqual(sum(1 for e in mem_eps if e["solved"]), 6)
+            self.assertEqual(sum(e["veto_count"] for e in no_mem_eps), 0)
+            self.assertLess(sum(1 for e in no_mem_eps if e["solved"]), 6)
 
     def test_memory_veto_of_every_candidate_abstains_without_environment_action(self):
         class AllHazardActionsEnv:
@@ -418,6 +423,52 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                     main(modes)
                 self.assertEqual(exc.exception.code, 2)
                 self.assertIn("not allowed with argument", stderr.getvalue())
+
+    def test_unified_organism_is_invariant_to_legal_action_permutation(self):
+        from marrow.research.runtime_convergence_study import _ReverseActionOrderEnv
+
+        results = []
+        for reverse in (False, True):
+            with support.temp_dir() as root:
+                base = CausalLabEnv(step_limit=20)
+                env = _ReverseActionOrderEnv(base) if reverse else base
+                try:
+                    with UnifiedOrganism(data_root=root / "data", sandbox_root=root / "sbx", seed=17) as uo:
+                        st = uo.load_or_init_state()
+                        ep_sig = []
+                        for v in range(3):
+                            r = uo.run_episode(env, episode_idx=v, state=st, regime="train", seed=17)
+                            st = r["state"]
+                            ep_sig.append((r["solved"], round(r["external_score"], 4), r["steps"]))
+                        results.append(ep_sig)
+                finally:
+                    base.close()
+        self.assertEqual(results[0], results[1])
+
+    def test_epistemic_and_cortex_state_persist_across_cold_restart(self):
+        with support.temp_dir() as root:
+            data_root = root / "data"
+            sb_root = root / "sbx"
+            env = EmbodimentEnv(step_limit=30)
+            try:
+                with UnifiedOrganism(data_root=data_root, sandbox_root=sb_root, seed=7) as uo:
+                    st = uo.load_or_init_state()
+                    for v in range(4):
+                        r = uo.run_episode(env, episode_idx=v, state=st, regime="train", seed=7)
+                        st = r["state"]
+                    rules_before = len(uo.world_model._operator_transitions)
+                    mem_before = len(uo.kernel.mem.records)
+                    self.assertGreater(rules_before, 0)
+                    self.assertGreater(mem_before, 0)
+
+                with UnifiedOrganism(data_root=data_root, sandbox_root=sb_root, seed=7) as uo2:
+                    st2 = uo2.load_or_init_state()
+                    self.assertEqual(st2.tick, st.tick)
+                    self.assertEqual(len(uo2.world_model._operator_transitions), rules_before)
+                    self.assertEqual(len(uo2.kernel.mem.records), mem_before)
+                    self.assertEqual(uo2.kernel.mem.quarantined, {})
+            finally:
+                env.close()
 
 
 if __name__ == "__main__":

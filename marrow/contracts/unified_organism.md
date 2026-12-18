@@ -1,13 +1,13 @@
 # unified_organism.py
 
-**Purpose:** Provide the single canonical closed-loop `UnifiedOrganism` pipeline coupling Phase 3 `PerceptualCortex`, Phase 4 `RepresentationCortex`, Phase 5 `MemoryCortex`, Phase 6 `LearningCortex`, safety memory-veto constraints, and Phase 1 `RuntimeKernel` 2PC atomic persistence.
+**Purpose:** Provide the single canonical closed-loop `UnifiedOrganism` pipeline coupling `PerceptualCortex`, `RepresentationCortex` + `ContrastiveTextGrounder`, `MemoryCortex` (precondition-aware safety screening & sleep consolidation), `UnifiedWorldModel` + `CausalModel` + `UnifiedActiveInferencePlanner` + `BOCPDTrustEngine` + `SkillInducer`, `LearningCortex` (TD(lambda)/Actor-Critic/CPC/EWC continual learning), and `RuntimeKernel` atomic 2PC + `ActionExecutor` persistence.
 
 **Signature:**
 - `UnifiedOrganism(data_root=None, sandbox_root=None, seed=17, obs_dim=16, latent_dim=6, n_actions=8, reconciliation_authorizer=None)`
 
-**Inputs:** Candidate actions, multimodal/text environment observations, previous transition rewards/done markers, and `ConsequentialEnv` / Gymnasium episodes.
+**Inputs:** Candidate actions, multimodal/text environment observations, optional structured `raw_observation`, previous transition rewards/done markers, and `ConsequentialEnv` / Gymnasium episodes.
 
-**Outputs:** Atomically persisted `State` with synchronized `cortex_state`, `rep_state`, `memory_state`, `learning_state`, action decisions, hazard vetoes, and episode diagnostics. `step` reports `action_status` as `selected` or `abstained`; an abstention has `action: null` and an `abstention_reason`. `run_episode` reports `episode_scope_id`, `abstained`, and `termination_reason`.
+**Outputs:** Atomically persisted `State` with synchronized `cortex_state`, `rep_state`, `memory_state`, `learning_state`, SQLite-persisted `UnifiedWorldModel` experiences/causal edges/skills/trust metadata, action decisions, precondition-aware hazard vetoes, and episode diagnostics. `step` reports `action_status` as `selected` or `abstained`; an abstention has `action: null` and an `abstention_reason`. `run_episode` reports `episode_scope_id`, `abstained`, `solved`, `destroyed`, `external_score`, and `termination_reason`.
 
 **Failure modes:** Invalid dimensions or empty action lists raise `ValueError`; aborted 2PC transactions roll back all four cortices with zero mutation leakage. If memory vetoes every candidate, the state transition is persisted as an abstention and `run_episode` stops without calling the environment's action step.
 

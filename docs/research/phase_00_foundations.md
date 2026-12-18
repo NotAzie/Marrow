@@ -1198,6 +1198,11 @@ require non-negative integers with zero meaning no results. `Tracer.max_spans`
 also now validates its constructor capacity, retaining zero as a valid
 no-retention setting. Tests cover zero, negative, boolean, fractional, and
 string values at the query and constructor boundaries.
+`EventBus.replay` accepted fractional/bool/negative sequence thresholds and
+deferred callable validation until an event happened to match (so invalid
+handlers succeeded on empty history). Replay now validates handler, pattern,
+and non-negative integer sequence threshold before reading data; zero is
+explicitly supported to replay from the beginning.
 Histogram output had a separate numeric-stability issue: summing two valid
 `1e308`-scale samples overflowed the reported mean to infinity. Quantile
 summaries now compute the mean after normalizing samples by their largest

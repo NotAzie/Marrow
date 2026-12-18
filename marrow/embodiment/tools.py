@@ -2,7 +2,6 @@
 
 import math
 import base64
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -174,7 +173,7 @@ class EmbodimentToolBus:
             return {"ok": True, "dry_run": True, "tool": name, "capability": spec.capability, "args": call_args}
 
         if spec.mutating:
-            resolved_action_id = uuid.uuid4().hex if action_id is None else action_id
+            resolved_action_id = self.actions.next_action_id(f"tool:{name}") if action_id is None else action_id
             journal_args = dict(call_args)
             if isinstance(journal_args.get("data"), bytes):
                 journal_args["data_base64"] = base64.b64encode(

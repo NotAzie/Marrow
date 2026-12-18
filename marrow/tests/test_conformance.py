@@ -46,6 +46,7 @@ MODULES = (
     "epistemic/planner.py",
     "epistemic/unified_world.py",
     "epistemic/unified_planner.py",
+    "epistemic/constitution.py",
     "epistemic/organism.py",
     "epistemic/self_improve.py",
     "cognition/goals.py",
@@ -82,6 +83,7 @@ MODULES = (
     "self/improvement.py",
     "comms/report.py",
     "runtime/versioning.py",
+    "runtime/actions.py",
     "runtime/events.py",
     "runtime/telemetry.py",
     "runtime/scheduler.py",
@@ -132,7 +134,7 @@ SIGNATURES = {
         "demote_stalled": ("goals", "n"),
     },
     "core/rng.py": {"Rng": ("seed",)},
-    "core/tick.py": {"run_tick": ("state",)},
+    "core/tick.py": {"run_tick": ("state", "action_executor")},
     "core/clock.py": {"now": (), "elapsed": ("since",)},
     "memory/episodic.py": {"append": ("entry",), "tail": ("n",), "range": ("t0", "t1")},
     "memory/semantic.py": {"write": ("fact", "source"), "get": ("fact_id",), "query": ("terms", "k"), "contains": ("statement",), "prune": ("threshold",), "fingerprint": ()},
@@ -229,8 +231,11 @@ SIGNATURES = {
     "epistemic/unified_planner.py": {
         "UnifiedActiveInferencePlanner": ("epistemic_weight", "shrinkage_c", "risk_penalty", "seed"),
     },
+    "epistemic/constitution.py": {
+        "EpistemicConstitutionMixin": (),
+    },
     "epistemic/organism.py": {
-        "CognitiveOrganism": ("db_path", "seed", "epistemic_weight", "shrinkage_c", "mdl_kappa", "use_mdl", "planner_mode", "use_bayesian_trust"),
+        "CognitiveOrganism": ("db_path", "seed", "epistemic_weight", "shrinkage_c", "mdl_kappa", "use_mdl", "planner_mode", "use_bayesian_trust", "reconciliation_authorizer"),
     },
     "epistemic/self_improve.py": {
         "SelfImprovementEngine": ("organism", "min_score_gain"),
@@ -283,7 +288,7 @@ SIGNATURES = {
     "senses/web.py": {"fetch": ("url",)},
     "senses/papers.py": {"search": ("q",), "search_page": ("q", "start"), "fetch": ("id",)},
     "senses/user.py": {"pending": (), "reply": ("text",)},
-    "hands/exec.py": {"run": ("step", "state")},
+    "hands/exec.py": {"run": ("step", "state", "action_executor", "action_id")},
     "hands/sandbox.py": {"confine": ("path",), "allow": ("op",)},
     "hands/checkpoint.py": {
         "save": ("state",),
@@ -336,6 +341,20 @@ SIGNATURES = {
         "get": ("proposal_id",),
     },
     "comms/report.py": {"digest": ("state",)},
+    "runtime/actions.py": {
+        "action_journal_path": ("data_root",),
+        "ActionOutcomeUnknown": ("action_id", "message", "checkpoint_id"),
+        "ActionInProgress": ("action_id",),
+        "ActionRecoveryRequired": ("action_id",),
+        "ActionRequest": ("action_id", "adapter_id", "payload", "idempotency_key", "attempt", "effect_guarantee", "guarantee_evidence", "episode_scope_id"),
+        "ActionReceipt": ("action_id", "status", "result"),
+        "ActionReconciliation": ("resolution", "evidence", "result"),
+        "ActionAdapter": ("args", "kwargs"),
+        "ReconciliationAuthorizer": ("args", "kwargs"),
+        "ActionExecutor": ("store", "reconciliation_authorizer"),
+        "EnvironmentActionAdapter": ("environment",),
+        "decode_environment_result": ("value",),
+    },
     "runtime/versioning.py": {
         "parse_semver": ("version",),
         "compatible_version": ("requirement", "actual"),
@@ -386,7 +405,7 @@ SIGNATURES = {
         "main": ("argv",),
     },
     "runtime/kernel.py": {
-        "RuntimeKernel": ("data_root", "sandbox_root", "seed", "use_sim_clock", "allowed_permissions"),
+        "RuntimeKernel": ("data_root", "sandbox_root", "seed", "use_sim_clock", "allowed_permissions", "reconciliation_authorizer"),
     },
     "embodiment/filesystem.py": {
         "FilesystemSession": ("sandbox_root", "read_only"),
@@ -522,12 +541,13 @@ SIGNATURES = {
         "LearningCortex": ("obs_dim", "latent_dim", "n_actions", "n_clusters", "seed"),
     },
     "unified_organism.py": {
-        "UnifiedOrganism": ("data_root", "sandbox_root", "seed", "obs_dim", "latent_dim", "n_actions"),
+        "UnifiedOrganism": ("data_root", "sandbox_root", "seed", "obs_dim", "latent_dim", "n_actions", "reconciliation_authorizer"),
     },
     "config.py": {"settings": ("env",)},
     "storage.py": {
         "fsync_directory": ("path",),
         "mkdir_durable": ("path",),
+        "advisory_file_lock": ("path",),
         "atomic_write_text": ("path", "text", "encoding"),
         "atomic_write_bytes": ("path", "data"),
     },
