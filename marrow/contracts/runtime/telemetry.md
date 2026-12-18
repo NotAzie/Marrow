@@ -21,6 +21,6 @@ Histogram means use range normalization before summation to avoid overflow for f
 
 **Failure modes:** Invalid severity levels, negative/non-finite counter increments or overflowing floating-point counter totals, and non-finite gauge/histogram samples raise `ValueError`; incomplete/corrupt log tails and filesystem failures propagate.
 
-**Invariant:** Sensitive keys (`password`, `token`, `secret`, `api_key`, `authorization`) are redacted before storage; span IDs use deterministic hashing without nondeterministic RNG APIs; retained persisted records have ordered unique sequence numbers among local writers.
+**Invariant:** Configured sensitive key markers are matched case-insensitively across snake_case, hyphenated, and camelCase dictionary keys before storage. Defaults cover passwords, tokens, secrets, API keys, authorization, private keys, session IDs, credentials, cookies, and bearer values. This is key-based filtering only: it does not inspect arbitrary strings, log messages, or unstructured PII. Span IDs use deterministic hashing without nondeterministic RNG APIs; retained persisted records have ordered unique sequence numbers among local writers.
 
 Redaction recursively traverses dictionaries and list/tuple values; tuples are normalized to JSON arrays before they are retained or serialized.

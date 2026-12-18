@@ -296,6 +296,50 @@ class TestEventBusAndTelemetry(unittest.TestCase):
             "original",
         )
 
+    def test_logger_redacts_common_credential_key_variants_before_persisting(self):
+        fields = {
+            "access_token": "credential-access",
+            "refreshToken": "credential-refresh",
+            "client_secret": "credential-client",
+            "apiKey": "credential-api",
+            "privateKey": "credential-private",
+            "sessionId": "credential-session",
+            "tokenizer": "ordinary-label",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "runtime.jsonl"
+            logger = StructuredLogger(log_path=path)
+            record = logger.log("INFO", "auth", "credentials", fields=fields)
+            stored = json.loads(path.read_text(encoding="utf-8"))["fields"]
+
+        for key in (
+            "access_token",
+            "refreshToken",
+            "client_secret",
+            "apiKey",
+            "privateKey",
+            "sessionId",
+        ):
+            self.assertEqual(stored[key], "[REDACTED]")
+            self.assertEqual(record["fields"][key], "[REDACTED]")
+        self.assertEqual(stored["tokenizer"], "ordinary-label")
+        serialized = json.dumps(stored)
+        for secret in fields.values():
+            if secret != "ordinary-label":
+                self.assertNotIn(secret, serialized)
+
+    def test_logger_custom_redaction_markers_match_camel_case(self):
+        logger = StructuredLogger(redact_keys=("user id",))
+        record = logger.log(
+            "INFO",
+            "custom-redaction",
+            "record",
+            fields={"userId": "sensitive-id", "token": "custom-policy"},
+        )
+
+        self.assertEqual(record["fields"]["userId"], "[REDACTED]")
+        self.assertEqual(record["fields"]["token"], "custom-policy")
+
     def test_metrics_registry_preserves_concurrent_updates_and_snapshots(self):
         import threading
         from concurrent.futures import ThreadPoolExecutor

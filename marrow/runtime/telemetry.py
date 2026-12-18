@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -29,6 +30,12 @@ def _finite_metric_float(value, label):
     return normalized
 
 
+def _key_parts(value):
+    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", str(value))
+    name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    return tuple(re.findall(r"[a-z0-9]+", name.lower()))
+
+
 class StructuredLogger:
     """Ring-buffered, redacting, size-rotating JSONL structured logger."""
 
@@ -37,14 +44,25 @@ class StructuredLogger:
         log_path=None,
         ring_size=512,
         max_bytes=1_048_576,
-        redact_keys=("password", "token", "secret", "api_key", "authorization"),
+        redact_keys=(
+            "password", "passwd", "token", "secret", "api_key", "authorization",
+            "private_key", "session_id", "credential", "credentials", "cookie",
+            "set_cookie", "bearer",
+        ),
     ):
         if ring_size < 1 or max_bytes < 256:
             raise ValueError("ring_size >= 1 and max_bytes >= 256 required")
         self.log_path = Path(log_path) if log_path is not None else None
         self.ring_size = int(ring_size)
         self.max_bytes = int(max_bytes)
-        self.redact_keys = frozenset(k.lower() for k in redact_keys)
+        configured_redact_keys = tuple(redact_keys)
+        self.redact_keys = frozenset(k.lower() for k in configured_redact_keys)
+        self._redact_key_parts = tuple(
+            _key_parts(key) for key in configured_redact_keys
+        )
+        self._redact_key_compact = frozenset(
+            "".join(parts) for parts in self._redact_key_parts
+        )
         self._seq = 0
         self._ring = deque(maxlen=self.ring_size)
         self._write_lock = threading.RLock()
@@ -53,7 +71,12 @@ class StructuredLogger:
         if isinstance(value, dict):
             out = {}
             for k, v in value.items():
-                if str(k).lower() in self.redact_keys:
+                parts = _key_parts(k)
+                compact = "".join(parts)
+                if compact in self._redact_key_compact or any(
+                    self._contains_key_parts(parts, sensitive_parts)
+                    for sensitive_parts in self._redact_key_parts
+                ):
                     out[k] = "[REDACTED]"
                 else:
                     out[k] = self._redact(v)
@@ -61,6 +84,16 @@ class StructuredLogger:
         if isinstance(value, (list, tuple)):
             return [self._redact(x) for x in value]
         return value
+
+    @staticmethod
+    def _contains_key_parts(parts, sensitive_parts):
+        if not sensitive_parts:
+            return False
+        width = len(sensitive_parts)
+        return any(
+            parts[index:index + width] == sensitive_parts
+            for index in range(len(parts) - width + 1)
+        )
 
     def log(self, level, subsystem, message, trace_id="trace-0", span_id="span-0", fields=None, ts=None):
         """Emit a structured log record into the memory ring buffer and rotating file sink."""

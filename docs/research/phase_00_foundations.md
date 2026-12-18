@@ -1190,6 +1190,17 @@ Redaction also missed secret-bearing dictionaries nested inside tuples even
 though Python's JSON encoder serializes tuples as arrays. A direct disk probe
 confirmed the token reached the log; tuple contents are now recursively
 redacted and normalized to lists, with ring and rotated-log assertions.
+The same exact-key policy failed on common aliases such as `access_token`,
+`refreshToken`, `client_secret`, `apiKey`, `privateKey`, and `sessionId`; a disk
+probe confirmed all appeared unredacted. Key matching now tokenizes
+case/separator variants and detects configured markers as key segments, with
+defaults expanded to credential, private-key, session, cookie, and bearer
+markers. Regression checks both in-memory and persisted output and verifies a
+benign `tokenizer` key is not over-redacted. This follows OWASP's guidance not
+to record authentication passwords, access tokens, session identifiers, and
+other secrets ([Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)).
+It remains key-based filtering, not content/PII detection; callers must avoid
+placing secrets in arbitrary message strings or unrecognized field names.
 The same probe found retained trace attributes were aliased to both the
 context-manager record and the returned `spans()` shallow copies. Tracer now
 copies nested attributes on input and retention and returns detached snapshots;
