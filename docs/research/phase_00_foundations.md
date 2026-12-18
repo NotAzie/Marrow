@@ -1169,6 +1169,12 @@ coercion and deferred negative-capacity failure until the first observation.
 `MetricsRegistry` now validates a non-negative integer at construction; zero
 remains an explicit no-retention mode. Constructor regressions cover negative,
 boolean, fractional, and string inputs plus zero-capacity behavior.
+Related bounded buffers had inconsistent constructor semantics: event queue
+and logger ring/byte capacities accepted booleans and truncated fractional
+values but raised an incidental `TypeError` for strings. These capacities now
+require explicit integer types and their documented positive/minimum bounds;
+tests verify clean `ValueError`s and valid boundary values. Current call sites
+provide integer capacities.
 Histogram output had a separate numeric-stability issue: summing two valid
 `1e308`-scale samples overflowed the reported mean to infinity. Quantile
 summaries now compute the mean after normalizing samples by their largest

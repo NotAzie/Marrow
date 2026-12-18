@@ -81,6 +81,24 @@ class TestVersioningAndState(unittest.TestCase):
 
 
 class TestEventBusAndTelemetry(unittest.TestCase):
+    def test_event_and_logger_buffer_limits_require_integer_types(self):
+        for value in (True, 1.5, "2", 0):
+            with self.subTest(component="event", value=value):
+                with self.assertRaisesRegex(ValueError, "max_queue"):
+                    EventBus(max_queue=value)
+        for value in (True, 1.5, "2", 0):
+            with self.subTest(component="logger ring", value=value):
+                with self.assertRaisesRegex(ValueError, "ring_size"):
+                    StructuredLogger(ring_size=value)
+        for value in (True, 255.5, "256", 255):
+            with self.subTest(component="logger bytes", value=value):
+                with self.assertRaisesRegex(ValueError, "max_bytes"):
+                    StructuredLogger(max_bytes=value)
+
+        self.assertEqual(EventBus(max_queue=1).max_queue, 1)
+        logger = StructuredLogger(ring_size=1, max_bytes=256)
+        self.assertEqual((logger.ring_size, logger.max_bytes), (1, 256))
+
     def test_histogram_capacity_is_validated_at_registry_creation(self):
         for capacity in (-1, True, 1.5, "2"):
             with self.subTest(capacity=capacity):

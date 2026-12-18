@@ -50,11 +50,21 @@ class StructuredLogger:
             "set_cookie", "bearer",
         ),
     ):
-        if ring_size < 1 or max_bytes < 256:
-            raise ValueError("ring_size >= 1 and max_bytes >= 256 required")
+        if (
+            isinstance(ring_size, bool)
+            or not isinstance(ring_size, int)
+            or ring_size < 1
+        ):
+            raise ValueError("ring_size must be a positive integer")
+        if (
+            isinstance(max_bytes, bool)
+            or not isinstance(max_bytes, int)
+            or max_bytes < 256
+        ):
+            raise ValueError("max_bytes must be an integer >= 256")
         self.log_path = Path(log_path) if log_path is not None else None
-        self.ring_size = int(ring_size)
-        self.max_bytes = int(max_bytes)
+        self.ring_size = ring_size
+        self.max_bytes = max_bytes
         configured_redact_keys = tuple(redact_keys)
         self.redact_keys = frozenset(k.lower() for k in configured_redact_keys)
         self._redact_key_parts = tuple(

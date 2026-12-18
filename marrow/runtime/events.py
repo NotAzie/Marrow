@@ -66,10 +66,14 @@ class EventBus:
     """Wildcard pub-sub bus with deterministic sequencing, dead-letter containment, and CRC-32 log replay."""
 
     def __init__(self, log_path=None, max_queue=4096, clock=None):
-        if max_queue < 1:
-            raise ValueError("max_queue must be >= 1")
+        if (
+            isinstance(max_queue, bool)
+            or not isinstance(max_queue, int)
+            or max_queue < 1
+        ):
+            raise ValueError("max_queue must be a positive integer")
         self.log_path = Path(log_path) if log_path is not None else None
-        self.max_queue = int(max_queue)
+        self.max_queue = max_queue
         self.clock = clock
         self._seq = 0
         self._sub_seq = 0
