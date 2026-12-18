@@ -314,6 +314,37 @@ class TestEventBusAndTelemetry(unittest.TestCase):
             "original",
         )
 
+    def test_logger_rejects_non_json_records_consistently_before_state_change(self):
+        invalid_records = (
+            {"fields": {"value": float("nan")}},
+            {"ts": float("inf")},
+            {"fields": {"value": object()}},
+        )
+        for invalid in invalid_records:
+            with self.subTest(invalid=tuple(invalid)):
+                with tempfile.TemporaryDirectory() as td:
+                    for log_path in (None, Path(td) / "invalid-record.jsonl"):
+                        logger = StructuredLogger(log_path=log_path)
+                        with self.assertRaises((TypeError, ValueError)):
+                            logger.log(
+                                "INFO",
+                                "validation",
+                                "invalid",
+                                fields=invalid.get("fields"),
+                                ts=invalid.get("ts"),
+                            )
+                        self.assertEqual(logger.tail(), [])
+                        record = logger.log("INFO", "validation", "valid")
+                        self.assertEqual(record["seq"], 1)
+                        if log_path is not None:
+                            self.assertEqual(
+                                [
+                                    json.loads(line)["seq"]
+                                    for line in log_path.read_text().splitlines()
+                                ],
+                                [1],
+                            )
+
     def test_logger_redacts_common_credential_key_variants_before_persisting(self):
         fields = {
             "access_token": "credential-access",

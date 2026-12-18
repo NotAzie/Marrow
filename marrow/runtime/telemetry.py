@@ -116,6 +116,8 @@ class StructuredLogger:
                 rec = self._record(
                     next_sequence, lvl, subsystem, message, trace_id, span_id, fields, ts
                 )
+                line = json.dumps(rec, sort_keys=True, allow_nan=False) + "\n"
+                rec = json.loads(line)
                 self._seq = next_sequence
             else:
                 lock_path = self.log_path.with_name(self.log_path.name + ".lock")
@@ -133,8 +135,9 @@ class StructuredLogger:
                         fields,
                         ts,
                     )
-                    self._rotate_if_needed()
                     line = json.dumps(rec, sort_keys=True, allow_nan=False) + "\n"
+                    rec = json.loads(line)
+                    self._rotate_if_needed()
                     with self.log_path.open("a", encoding="utf-8") as handle:
                         handle.write(line)
                         handle.flush()

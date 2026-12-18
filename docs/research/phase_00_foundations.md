@@ -1151,6 +1151,13 @@ verifies all 32,000 increments and takes concurrent snapshots while 32
 per-worker gauge/histogram entries are created. This does not aggregate metrics
 across processes, and the added serialization has not been benchmarked under
 production load.
+`StructuredLogger` had mode-dependent input validity: a memory-only logger
+retained NaN timestamps/field values, while its file-backed sibling rejected
+the same values during serialization; a file-backed failure could also happen
+after rotation. The logger now validates and JSON-normalizes the complete
+record before advancing sequence state, retaining it, rotating, or appending.
+Regression cases cover NaN, infinity, and unsupported objects in both modes,
+and verify the next valid record still uses sequence 1.
 Counter validation had a separate numeric-validity hole: NaN and infinity
 increments produced a permanently non-finite counter, and two finite `1e308`
 increments overflowed the accumulated total to infinity. Counter validation
