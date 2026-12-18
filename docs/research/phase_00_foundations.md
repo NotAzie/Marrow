@@ -1187,6 +1187,11 @@ silently became priority 1, potentially changing callback order. `subscribe`
 now requires an actual integer (excluding bool); valid negative/positive
 priorities preserve ascending dispatch. Regression covers rejected coercions
 and order.
+`EventBus.history(limit=0)` exposed a Python slicing edge case: `matched[-0:]`
+returned the full history instead of no events. History now validates a
+non-negative integer limit and returns `[]` for zero; malformed patterns and
+limits raise explicit `ValueError`s rather than incidental slice exceptions.
+Tests cover zero, bounded recent ordering, invalid types, and an invalid pattern.
 Histogram output had a separate numeric-stability issue: summing two valid
 `1e308`-scale samples overflowed the reported mean to infinity. Quantile
 summaries now compute the mean after normalizing samples by their largest

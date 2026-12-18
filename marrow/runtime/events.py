@@ -294,6 +294,12 @@ class EventBus:
 
     def history(self, topic_pattern="*", limit=200):
         """Return recent matching event dicts."""
+        if not isinstance(topic_pattern, str) or not topic_pattern:
+            raise ValueError("topic_pattern must be a non-empty string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+            raise ValueError("history limit must be a non-negative integer")
+        if limit == 0:
+            return []
         with self._publish_lock:
             matched = [
                 ev.to_dict()

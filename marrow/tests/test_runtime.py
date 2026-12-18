@@ -81,6 +81,20 @@ class TestVersioningAndState(unittest.TestCase):
 
 
 class TestEventBusAndTelemetry(unittest.TestCase):
+    def test_event_history_limit_zero_is_empty_and_invalid_limits_fail(self):
+        bus = EventBus()
+        for _ in range(3):
+            bus.publish("history.event")
+
+        self.assertEqual(bus.history(limit=0), [])
+        self.assertEqual([event["seq"] for event in bus.history(limit=2)], [2, 3])
+        for limit in (-1, True, 1.5, "1"):
+            with self.subTest(limit=limit):
+                with self.assertRaisesRegex(ValueError, "history limit"):
+                    bus.history(limit=limit)
+        with self.assertRaisesRegex(ValueError, "topic_pattern"):
+            bus.history(topic_pattern=None)
+
     def test_subscriber_priority_requires_integer_and_preserves_order(self):
         bus = EventBus()
         observed = []
