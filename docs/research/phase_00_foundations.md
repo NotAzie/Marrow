@@ -1155,6 +1155,11 @@ The same boundary probe showed that `set_gauge` and `observe` raised raw
 `OverflowError` for an integer too large to convert to their float storage
 format. Both now convert through shared finite-float validation and report
 `ValueError` without creating or changing a metric on failure.
+Histogram capacity configuration also accepted booleans/fractional values by
+coercion and deferred negative-capacity failure until the first observation.
+`MetricsRegistry` now validates a non-negative integer at construction; zero
+remains an explicit no-retention mode. Constructor regressions cover negative,
+boolean, fractional, and string inputs plus zero-capacity behavior.
 Histogram output had a separate numeric-stability issue: summing two valid
 `1e308`-scale samples overflowed the reported mean to infinity. Quantile
 summaries now compute the mean after normalizing samples by their largest

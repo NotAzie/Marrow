@@ -81,6 +81,16 @@ class TestVersioningAndState(unittest.TestCase):
 
 
 class TestEventBusAndTelemetry(unittest.TestCase):
+    def test_histogram_capacity_is_validated_at_registry_creation(self):
+        for capacity in (-1, True, 1.5, "2"):
+            with self.subTest(capacity=capacity):
+                with self.assertRaisesRegex(ValueError, "max_hist_samples"):
+                    MetricsRegistry(max_hist_samples=capacity)
+
+        registry = MetricsRegistry(max_hist_samples=0)
+        registry.observe("disabled", 1.0)
+        self.assertEqual(registry.snapshot()["histograms"]["disabled"]["count"], 0)
+
     def test_metric_counters_reject_non_finite_inputs_and_totals(self):
         registry = MetricsRegistry()
         for value in (float("nan"), float("inf"), float("-inf")):

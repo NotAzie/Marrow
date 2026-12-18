@@ -180,7 +180,13 @@ class MetricsRegistry:
     """Thread-safe deterministic Counters, Gauges, and Quantile Latency Histograms."""
 
     def __init__(self, max_hist_samples=2048):
-        self._max_samples = int(max_hist_samples)
+        if (
+            isinstance(max_hist_samples, bool)
+            or not isinstance(max_hist_samples, int)
+            or max_hist_samples < 0
+        ):
+            raise ValueError("max_hist_samples must be a non-negative integer")
+        self._max_samples = max_hist_samples
         self._counters = {}
         self._gauges = {}
         self._histograms = {}
