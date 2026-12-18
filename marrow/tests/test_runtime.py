@@ -549,6 +549,42 @@ class TestEventBusAndTelemetry(unittest.TestCase):
 
             self.assertTrue(log_path.read_text(encoding="utf-8").endswith('{"torn":'))
 
+    def test_event_log_read_skips_valid_crc_frames_with_nonmonotonic_sequences(self):
+        import zlib
+
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "events.jsonl"
+            bus = EventBus(log_path=log_path)
+            bus.publish("event.first")
+            bus.publish("event.second")
+            frames = [
+                json.loads(line)
+                for line in log_path.read_text(encoding="utf-8").splitlines()
+            ]
+            frames[1]["event"]["seq"] = 1
+            body = json.dumps(
+                frames[1]["event"], sort_keys=True, allow_nan=False
+            ).encode("utf-8")
+            frames[1]["crc32"] = zlib.crc32(body) & 0xFFFFFFFF
+            log_path.write_text(
+                "".join(
+                    json.dumps(frame, sort_keys=True) + "\n"
+                    for frame in frames
+                ),
+                encoding="utf-8",
+            )
+
+            records, corrupt = EventBus(log_path=log_path).read_log()
+            replayed = []
+            replay_count = EventBus(log_path=log_path).replay(
+                lambda event: replayed.append(event.seq)
+            )
+
+        self.assertEqual([record["seq"] for record in records], [1])
+        self.assertEqual(corrupt, 1)
+        self.assertEqual(replay_count, 1)
+        self.assertEqual(replayed, [1])
+
     def test_event_bus_pubsub_dead_letter_and_crc_recovery(self):
         with tempfile.TemporaryDirectory() as td:
             log_path = Path(td) / "events.jsonl"

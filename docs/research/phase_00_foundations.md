@@ -1088,6 +1088,12 @@ frame before assigning the next sequence. Eight concurrent processes produced
 64 valid, consecutive, non-duplicated records. A torn final frame is now
 explicitly rejected rather than silently extended into a malformed record;
 repair/recovery of that tail remains an operator/recovery concern.
+A separate adversarial frame probe recomputed CRCs after duplicating an event
+sequence; `read_log` previously returned both events as valid. The reader now
+rejects invalid or non-increasing sequence values as corrupt frames, preserving
+strict event order during replay even when a frame is syntactically valid and
+its CRC matches. Gaps remain allowed to represent omitted/corrupt historical
+events; this detects ordering violations but does not restore lost events.
 Separately, an attempted 10,000-registration, 32-thread probe reproduced a
 subscriber registry race (`ValueError: list modified during sort`).
 Registration/removal, subscriber snapshotting, history reads, and dead-letter

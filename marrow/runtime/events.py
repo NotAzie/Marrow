@@ -229,6 +229,7 @@ class EventBus:
             return [], 0
         valid = []
         corrupt = 0
+        last_sequence = 0
         for raw_line in self.log_path.read_text(encoding="utf-8", errors="replace").splitlines():
             if not raw_line.strip():
                 continue
@@ -240,7 +241,16 @@ class EventBus:
                 if expected_crc != actual_crc:
                     corrupt += 1
                     continue
+                sequence = ev.get("seq")
+                if (
+                    isinstance(sequence, bool)
+                    or not isinstance(sequence, int)
+                    or sequence <= last_sequence
+                ):
+                    corrupt += 1
+                    continue
                 valid.append(ev)
+                last_sequence = sequence
             except (KeyError, TypeError, ValueError, json.JSONDecodeError):
                 corrupt += 1
         return valid, corrupt
