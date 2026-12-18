@@ -6,7 +6,7 @@
 - `RuntimeEvent(seq, sim_time, wall_time, topic, payload, trace_id="trace-0", span_id="span-0", cause_seq=None)`
 - `EventBus(log_path=None, max_queue=4096, clock=None)` with `subscribe`, `unsubscribe`, `publish`, `read_log`, `replay`, `history`, `dead_letters`, `dead_letter_dropped_count`
 
-**Inputs:** Positive integer `max_queue`, non-empty topics, JSON-native payloads, `fnmatch` patterns, and callable handlers.
+**Inputs:** Positive integer `max_queue`, non-empty topics, JSON-native payloads, `fnmatch` patterns, callable handlers, and integer subscription priorities (lower values dispatch first).
 
 **Outputs:** Ordered `RuntimeEvent` records, replay counts, retained dead-letter fault summaries and the count of evicted older failures, and CRC-verified logs.
 

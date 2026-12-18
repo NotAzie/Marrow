@@ -81,6 +81,19 @@ class TestVersioningAndState(unittest.TestCase):
 
 
 class TestEventBusAndTelemetry(unittest.TestCase):
+    def test_subscriber_priority_requires_integer_and_preserves_order(self):
+        bus = EventBus()
+        observed = []
+        for priority in (True, 1.5, "1"):
+            with self.subTest(priority=priority):
+                with self.assertRaisesRegex(ValueError, "priority"):
+                    bus.subscribe("ordered", lambda _event: None, priority=priority)
+
+        bus.subscribe("ordered", lambda _event: observed.append("low"), priority=-1)
+        bus.subscribe("ordered", lambda _event: observed.append("high"), priority=2)
+        bus.publish("ordered")
+        self.assertEqual(observed, ["low", "high"])
+
     def test_event_and_logger_buffer_limits_require_integer_types(self):
         for value in (True, 1.5, "2", 0):
             with self.subTest(component="event", value=value):

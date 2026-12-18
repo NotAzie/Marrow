@@ -1182,6 +1182,11 @@ values but raised an incidental `TypeError` for strings. These capacities now
 require explicit integer types and their documented positive/minimum bounds;
 tests verify clean `ValueError`s and valid boundary values. Current call sites
 provide integer capacities.
+Subscriber priority had the same coercion issue: `True`, `1.5`, and `"1"` all
+silently became priority 1, potentially changing callback order. `subscribe`
+now requires an actual integer (excluding bool); valid negative/positive
+priorities preserve ascending dispatch. Regression covers rejected coercions
+and order.
 Histogram output had a separate numeric-stability issue: summing two valid
 `1e308`-scale samples overflowed the reported mean to infinity. Quantile
 summaries now compute the mean after normalizing samples by their largest

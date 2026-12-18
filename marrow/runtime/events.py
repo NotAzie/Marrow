@@ -96,10 +96,12 @@ class EventBus:
             raise ValueError("subscription pattern must be non-empty")
         if not callable(handler):
             raise ValueError("handler must be callable")
+        if isinstance(priority, bool) or not isinstance(priority, int):
+            raise ValueError("subscription priority must be an integer")
         with self._publish_lock:
             self._sub_seq += 1
             sub_id = f"sub-{self._sub_seq}"
-            self._subscribers.append((int(priority), sub_id, pattern.strip(), handler))
+            self._subscribers.append((priority, sub_id, pattern.strip(), handler))
             self._subscribers.sort(key=lambda item: (item[0], item[1]))
         return sub_id
 
