@@ -9,7 +9,9 @@
 
 **Inputs:** Log severity/subsystem/message, numeric telemetry observations, and trace span names/attributes.
 
-**Outputs:** Structured log records, metric quantile snapshots (`p50`, `p95`, `p99`), and nested parent-child span traces. `ring_size` must be a positive integer; `max_bytes` must be an integer of at least 256. `max_hist_samples` must be a non-negative integer; zero intentionally disables retained histogram samples.
+**Outputs:** Structured log records, metric quantile snapshots (`p50`, `p95`, `p99`), and nested parent-child span traces. `ring_size` must be a positive integer; `max_bytes` must be an integer of at least 256; `max_spans` and `max_hist_samples` must be non-negative integers. Zero retained spans/samples intentionally disables in-memory retention.
+
+`StructuredLogger.tail(n=50)` and `Tracer.spans(limit=200)` accept non-negative integer limits; zero returns an empty list.
 
 **Store:** A configured rotating JSONL sink serializes sequence allocation, rotation, and append under a local advisory lock. The next sequence is recovered from the current and retained rotated files, so multiple local processes share one monotonically increasing sequence. A corrupt or incomplete retained tail fails closed rather than continuing with ambiguous ordering. File writes are flushed but are not fsynced per record; this sink is diagnostic telemetry, not a durable event journal.
 

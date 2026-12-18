@@ -95,6 +95,35 @@ class TestEventBusAndTelemetry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "topic_pattern"):
             bus.history(topic_pattern=None)
 
+    def test_logger_and_tracer_limits_handle_zero_and_reject_invalid_types(self):
+        logger = StructuredLogger()
+        logger.log("INFO", "limits", "record")
+        for limit in (-1, True, 1.5, "1"):
+            with self.subTest(component="logger tail", limit=limit):
+                with self.assertRaisesRegex(ValueError, "tail limit"):
+                    logger.tail(n=limit)
+        self.assertEqual(logger.tail(n=0), [])
+        self.assertEqual(len(logger.tail(n=1)), 1)
+
+        tracer = Tracer()
+        with tracer.start_span("record"):
+            pass
+        for limit in (-1, True, 1.5, "1"):
+            with self.subTest(component="tracer spans", limit=limit):
+                with self.assertRaisesRegex(ValueError, "span limit"):
+                    tracer.spans(limit=limit)
+        self.assertEqual(tracer.spans(limit=0), [])
+        self.assertEqual(len(tracer.spans(limit=1)), 1)
+
+        for capacity in (-1, True, 1.5, "1"):
+            with self.subTest(component="tracer capacity", capacity=capacity):
+                with self.assertRaisesRegex(ValueError, "max_spans"):
+                    Tracer(max_spans=capacity)
+        empty_tracer = Tracer(max_spans=0)
+        with empty_tracer.start_span("not-retained"):
+            pass
+        self.assertEqual(empty_tracer.spans(), [])
+
     def test_subscriber_priority_requires_integer_and_preserves_order(self):
         bus = EventBus()
         observed = []

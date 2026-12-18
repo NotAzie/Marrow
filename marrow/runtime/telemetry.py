@@ -225,6 +225,12 @@ class StructuredLogger:
 
     def tail(self, n=50, level=None):
         """Return latest `n` ring entries, optionally filtered by exact severity."""
+        if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+            raise ValueError("tail limit must be a non-negative integer")
+        if level is not None and str(level).upper() not in _LEVELS:
+            raise ValueError(f"level must be one of {_LEVELS}, got {level!r}")
+        if n == 0:
+            return []
         with self._write_lock:
             rows = list(self._ring)
             if level is not None:
@@ -330,11 +336,17 @@ class Tracer:
     """OpenTelemetry-style nested trace span recorder with deterministic hash span IDs."""
 
     def __init__(self, clock=None, metrics=None, max_spans=1024):
+        if (
+            isinstance(max_spans, bool)
+            or not isinstance(max_spans, int)
+            or max_spans < 0
+        ):
+            raise ValueError("max_spans must be a non-negative integer")
         self.clock = clock
         self.metrics = metrics
         self._seq = 0
         self._stack = contextvars.ContextVar("marrow_tracer_stack", default=())
-        self._spans = deque(maxlen=int(max_spans))
+        self._spans = deque(maxlen=max_spans)
         self._lock = threading.RLock()
 
     def _next_id(self, prefix, label):
@@ -386,5 +398,9 @@ class Tracer:
 
     def spans(self, limit=200):
         """Return completed trace spans oldest-to-newest within `limit`."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+            raise ValueError("span limit must be a non-negative integer")
+        if limit == 0:
+            return []
         with self._lock:
             return copy.deepcopy(list(self._spans)[-limit:])

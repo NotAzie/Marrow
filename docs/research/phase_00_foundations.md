@@ -1192,6 +1192,12 @@ returned the full history instead of no events. History now validates a
 non-negative integer limit and returns `[]` for zero; malformed patterns and
 limits raise explicit `ValueError`s rather than incidental slice exceptions.
 Tests cover zero, bounded recent ordering, invalid types, and an invalid pattern.
+The same `[-0:]` bug affected `StructuredLogger.tail(0)` and `Tracer.spans(0)`;
+both returned every retained record. Their read limits now consistently
+require non-negative integers with zero meaning no results. `Tracer.max_spans`
+also now validates its constructor capacity, retaining zero as a valid
+no-retention setting. Tests cover zero, negative, boolean, fractional, and
+string values at the query and constructor boundaries.
 Histogram output had a separate numeric-stability issue: summing two valid
 `1e308`-scale samples overflowed the reported mean to infinity. Quantile
 summaries now compute the mean after normalizing samples by their largest
