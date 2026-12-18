@@ -65,7 +65,18 @@ class StructuredLogger:
         self.log_path = Path(log_path) if log_path is not None else None
         self.ring_size = ring_size
         self.max_bytes = max_bytes
-        configured_redact_keys = tuple(redact_keys)
+        if isinstance(redact_keys, str):
+            configured_redact_keys = (redact_keys,)
+        else:
+            try:
+                configured_redact_keys = tuple(redact_keys)
+            except TypeError as exc:
+                raise ValueError("redact_keys must be a string or iterable of strings") from exc
+        if any(
+            not isinstance(key, str) or not key.strip() or not _key_parts(key)
+            for key in configured_redact_keys
+        ):
+            raise ValueError("redact_keys entries must be non-empty strings with alphanumeric characters")
         self.redact_keys = frozenset(k.lower() for k in configured_redact_keys)
         self._redact_key_parts = tuple(
             _key_parts(key) for key in configured_redact_keys

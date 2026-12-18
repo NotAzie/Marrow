@@ -1214,6 +1214,11 @@ to record authentication passwords, access tokens, session identifiers, and
 other secrets ([Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)).
 It remains key-based filtering, not content/PII detection; callers must avoid
 placing secrets in arbitrary message strings or unrecognized field names.
+The custom marker parameter also silently interpreted a single `"token"`
+string as five one-character markers, while `None` and non-string entries
+failed with incidental exceptions and empty markers were accepted. It now
+accepts a single string as one marker or an iterable of validated markers, and
+rejects malformed configuration early with `ValueError`.
 The same probe found retained trace attributes were aliased to both the
 context-manager record and the returned `spans()` shallow copies. Tracer now
 copies nested attributes on input and retention and returns detached snapshots;

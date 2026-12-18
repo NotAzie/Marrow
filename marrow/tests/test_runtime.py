@@ -389,6 +389,22 @@ class TestEventBusAndTelemetry(unittest.TestCase):
         self.assertEqual(record["fields"]["userId"], "[REDACTED]")
         self.assertEqual(record["fields"]["token"], "custom-policy")
 
+    def test_logger_custom_redaction_marker_accepts_string_and_rejects_malformed_config(self):
+        logger = StructuredLogger(redact_keys="token")
+        record = logger.log(
+            "INFO",
+            "custom-redaction",
+            "record",
+            fields={"access_token": "credential", "ordinary": "visible"},
+        )
+        self.assertEqual(record["fields"]["access_token"], "[REDACTED]")
+        self.assertEqual(record["fields"]["ordinary"], "visible")
+
+        for keys in (None, ("",), ("---",), (1,)):
+            with self.subTest(keys=keys):
+                with self.assertRaisesRegex(ValueError, "redact_keys"):
+                    StructuredLogger(redact_keys=keys)
+
     def test_metrics_registry_preserves_concurrent_updates_and_snapshots(self):
         import threading
         from concurrent.futures import ThreadPoolExecutor
