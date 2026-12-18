@@ -15,6 +15,8 @@
 
 **Concurrency:** `MetricsRegistry` serializes counter increments, gauge writes, histogram observations, and snapshots within one process. It does not coordinate metric state across processes; aggregate metrics require an external collector or explicit merge. `Tracer` uses context-local nesting so concurrent threads/tasks do not become false parent/child spans, while span ID allocation and retained-span access are synchronized.
 
+Histogram means use range normalization before summation to avoid overflow for finite, near-limit samples; results remain floating-point approximations.
+
 **Buffer isolation:** `StructuredLogger.log` and `tail`, and `Tracer.spans`, return detached copies; caller mutation cannot rewrite retained records. Span attributes are copied on input and when a span is retained.
 
 **Failure modes:** Invalid severity levels, negative/non-finite counter increments or overflowing floating-point counter totals, and non-finite gauge/histogram samples raise `ValueError`; incomplete/corrupt log tails and filesystem failures propagate.

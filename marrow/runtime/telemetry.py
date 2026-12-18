@@ -230,10 +230,20 @@ class MetricsRegistry:
             idx = min(n - 1, max(0, int(math.ceil(pct * n)) - 1))
             return s[idx]
 
+        scale = max(abs(s[0]), abs(s[-1]))
+        mean = (
+            0.0
+            if scale == 0.0
+            else scale
+            * max(
+                -1.0,
+                min(1.0, math.fsum(value / scale for value in s) / n),
+            )
+        )
         return {
             "count": n,
             "min": s[0],
-            "mean": sum(s) / n,
+            "mean": mean,
             "p50": _q(0.50),
             "p95": _q(0.95),
             "p99": _q(0.99),

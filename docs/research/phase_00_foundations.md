@@ -1149,6 +1149,13 @@ The same boundary probe showed that `set_gauge` and `observe` raised raw
 `OverflowError` for an integer too large to convert to their float storage
 format. Both now convert through shared finite-float validation and report
 `ValueError` without creating or changing a metric on failure.
+Histogram output had a separate numeric-stability issue: summing two valid
+`1e308`-scale samples overflowed the reported mean to infinity. Quantile
+summaries now compute the mean after normalizing samples by their largest
+absolute endpoint, then rescale the bounded mean. Tests cover large same-sign
+values, cancellation across signs, and preservation of the smallest positive
+subnormal mean. This reduces overflow while retaining float arithmetic and
+does not imply exact summation for arbitrary distributions.
 `Tracer` had an analogous context leak: a second thread's root span inherited
 the first thread's active span as its parent. Span nesting now uses
 `contextvars`, while global ID allocation and the retained-span deque are

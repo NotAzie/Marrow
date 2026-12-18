@@ -109,6 +109,28 @@ class TestEventBusAndTelemetry(unittest.TestCase):
             "histograms": {},
         })
 
+    def test_histogram_mean_stays_finite_for_extreme_finite_samples(self):
+        import math
+
+        registry = MetricsRegistry()
+        largest = 1.7e308
+        smallest = 5e-324
+        for value in (largest, largest, -largest, largest):
+            registry.observe("samples", value)
+        registry.observe("mixed", largest)
+        registry.observe("mixed", -largest)
+        registry.observe("subnormal", smallest)
+        registry.observe("subnormal", smallest)
+
+        mean = registry.snapshot()["histograms"]["samples"]["mean"]
+        self.assertTrue(math.isfinite(mean))
+        self.assertAlmostEqual(mean / largest, 0.5, places=14)
+        self.assertEqual(registry.snapshot()["histograms"]["mixed"]["mean"], 0.0)
+        self.assertEqual(
+            registry.snapshot()["histograms"]["subnormal"]["mean"],
+            smallest,
+        )
+
     def test_integer_metric_counters_remain_exact_above_float_precision(self):
         registry = MetricsRegistry()
         expected = 2**53
