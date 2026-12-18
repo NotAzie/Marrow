@@ -1111,6 +1111,15 @@ during callbacks. A deterministic blocked-handler regression and a 480-event,
 backpressure: a slow handler delays publisher calls on that bus. Local callback
 ordering does not coordinate across EventBus instances or processes, even when
 they share a durable log.
+The first order fix still allowed same-thread reentrant callbacks to interleave:
+with two subscribers, a nested event was delivered to both before the second
+subscriber received the outer event. Reentrant publishes now enqueue callbacks
+until the current event's subscriber snapshot finishes, preserving sequence
+order; the transient queue is capped at `max_queue` and over-capacity recursive
+publishes fail before they are persisted. Tests cover two-subscriber nested
+ordering and queue overflow. Callbacks for a nested publish are deferred until
+the outer callback stack advances, rather than invoked synchronously inside
+the nested `publish` call.
 A separate mutating-handler probe showed that `RuntimeEvent`'s nominally
 immutable payload was shared mutable state: one handler changed what later
 handlers and in-memory history observed, while the durable log retained the

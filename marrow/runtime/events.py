@@ -79,6 +79,8 @@ class EventBus:
         self._dead_letter_dropped = 0
         self._publish_lock = threading.RLock()
         self._dispatch_lock = threading.RLock()
+        self._dispatch_queue = deque()
+        self._dispatching = False
         if self.log_path is not None and self.log_path.is_file():
             records, _ = self.read_log()
             if records:
@@ -107,6 +109,8 @@ class EventBus:
     def publish(self, topic, payload=None, trace_id="trace-0", span_id="span-0", cause_seq=None, wall_time=None):
         """Persist event with CRC-32 frame and dispatch deterministically to matching subscribers."""
         with self._dispatch_lock:
+            if self._dispatching and len(self._dispatch_queue) >= self.max_queue:
+                raise RuntimeError("reentrant event dispatch queue reached max_queue")
             with self._publish_lock:
                 if self.log_path is None:
                     next_sequence = self._seq + 1
@@ -134,21 +138,34 @@ class EventBus:
                     del self._history[0]
                 subscribers = tuple(self._subscribers)
 
-            for _, sub_id, pattern, handler in subscribers:
-                if fnmatch.fnmatchcase(ev.topic, pattern):
-                    try:
-                        handler(ev)
-                    except Exception as exc:
-                        with self._publish_lock:
-                            if len(self._dead_letters) == self.max_queue:
-                                self._dead_letter_dropped += 1
-                            self._dead_letters.append({
-                                "seq": ev.seq,
-                                "topic": ev.topic,
-                                "sub_id": sub_id,
-                                "error": f"{type(exc).__name__}: {exc}",
-                            })
+            self._dispatch_queue.append((ev, subscribers))
+            if self._dispatching:
+                return ev
+
+            self._dispatching = True
+            try:
+                while self._dispatch_queue:
+                    queued_event, queued_subscribers = self._dispatch_queue.popleft()
+                    self._dispatch_subscribers(queued_event, queued_subscribers)
+            finally:
+                self._dispatching = False
         return ev
+
+    def _dispatch_subscribers(self, event, subscribers):
+        for _, sub_id, pattern, handler in subscribers:
+            if fnmatch.fnmatchcase(event.topic, pattern):
+                try:
+                    handler(event)
+                except Exception as exc:
+                    with self._publish_lock:
+                        if len(self._dead_letters) == self.max_queue:
+                            self._dead_letter_dropped += 1
+                        self._dead_letters.append({
+                            "seq": event.seq,
+                            "topic": event.topic,
+                            "sub_id": sub_id,
+                            "error": f"{type(exc).__name__}: {exc}",
+                        })
 
     def _make_event(self, seq, topic, payload, trace_id, span_id, cause_seq, wall_time):
         sim_t = float(self.clock.now()) if self.clock is not None else float(seq)

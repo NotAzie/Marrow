@@ -228,17 +228,44 @@ class TestEventBusAndTelemetry(unittest.TestCase):
     def test_callback_can_publish_recursively(self):
         bus = EventBus()
         dispatched = []
+        nested_events = []
+
+        def first_handler(event):
+            dispatched.append(("first", event.seq))
+            if event.seq == 1:
+                nested_events.append(bus.publish("nested.event"))
+
+        def second_handler(event):
+            dispatched.append(("second", event.seq))
+
+        bus.subscribe("*.event", first_handler, priority=0)
+        bus.subscribe("*.event", second_handler, priority=1)
+        published = bus.publish("outer.event")
+
+        self.assertEqual(published.seq, 1)
+        self.assertEqual(nested_events[0].seq, 2)
+        self.assertEqual(
+            dispatched,
+            [("first", 1), ("second", 1), ("first", 2), ("second", 2)],
+        )
+
+    def test_reentrant_dispatch_queue_is_bounded(self):
+        bus = EventBus(max_queue=1)
+        dispatched = []
 
         def handler(event):
             dispatched.append(event.seq)
             if event.seq == 1:
-                bus.publish("nested.event")
+                bus.publish("nested.one")
+                bus.publish("nested.two")
 
-        bus.subscribe("*.event", handler)
-        published = bus.publish("outer.event")
+        bus.subscribe("*", handler)
+        bus.publish("outer")
 
-        self.assertEqual(published.seq, 1)
         self.assertEqual(dispatched, [1, 2])
+        self.assertEqual(len(bus.dead_letters()), 1)
+        self.assertIn("reached max_queue", bus.dead_letters()[0]["error"])
+        self.assertEqual(bus.dead_letter_dropped_count(), 0)
 
     def test_dead_letter_retention_is_bounded_and_reports_dropped_count(self):
         bus = EventBus(max_queue=3)
