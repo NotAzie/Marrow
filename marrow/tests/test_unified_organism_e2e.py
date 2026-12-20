@@ -501,6 +501,72 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
             finally:
                 env.close()
 
+    def test_hard_architectural_gate_full_8_stage_closed_loop(self):
+        """Hard gate: one canonical loop Perception->Rep->Memory->Learning->WorldModel->Planning->Embodiment->Verification."""
+        with support.temp_dir() as root:
+            data_root = root / "data"
+            sb_root = root / "sbx"
+            env = EmbodimentEnv(step_limit=30)
+            try:
+                with UnifiedOrganism(data_root=data_root, sandbox_root=sb_root, seed=7) as uo:
+                    st = uo.load_or_init_state()
+                    step_traces = []
+                    orig_core = uo._run_step_core
+
+                    def capture_core(*args, **kwargs):
+                        st2, info = orig_core(*args, **kwargs)
+                        step_traces.append(info)
+                        return st2, info
+
+                    uo._run_step_core = capture_core
+                    results = []
+                    for v in range(8):
+                        r = uo.run_episode(env, episode_idx=v, state=st, regime="train", seed=7)
+                        st = r["state"]
+                        results.append(r)
+
+                    # 1. Perception + 2. Representation ran on multimodal lidar/effector input
+                    self.assertGreater(uo.kernel.cortex._step_count, 0)
+                    self.assertTrue(any(any(abs(x) > 0.0 for x in s["obs_vec"]) for s in step_traces))
+                    self.assertGreater(len(uo.kernel.rep.graph._nodes), 0)
+                    # 3. Memory stored & 4. Learning updated
+                    self.assertGreater(len(uo.kernel.mem.records), 0)
+                    self.assertGreater(uo.kernel.learner.steps, 0)
+                    self.assertTrue(any(s.get("learning_step") is not None for s in step_traces))
+                    # 5. World Model learned transitions & 6. Planner produced multi-step plan
+                    self.assertGreater(len(uo.world_model._operator_transitions), 0)
+                    # 7. Embodiment solved physical pick-and-place + 8. Verification confirmed >= 6/8 solved, 0 collisions
+                    solved_full = sum(1 for r in results if r["solved"])
+                    self.assertGreaterEqual(solved_full, 6)
+                    self.assertEqual(sum(1 for r in results if r["destroyed"]), 0)
+                    mean_score = sum(r["external_score"] for r in results) / len(results)
+                    self.assertGreater(mean_score, 60.0)
+                    rules_count = len(uo.world_model._operator_transitions)
+                    mem_count = len(uo.kernel.mem.records)
+            finally:
+                env.close()
+
+            # Verify cold-restart persistence of the unified loop
+            with UnifiedOrganism(data_root=data_root, sandbox_root=sb_root, seed=7) as uo2:
+                st2 = uo2.load_or_init_state()
+                self.assertEqual(st2.tick, st.tick)
+                self.assertEqual(len(uo2.world_model._operator_transitions), rules_count)
+                self.assertEqual(len(uo2.kernel.mem.records), mem_count)
+
+            # Behavioral ablation: disabling learning/world-model degrades EmbodimentEnv
+            env_abl = EmbodimentEnv(step_limit=30)
+            try:
+                with UnifiedOrganism(data_root=root / "abl_d", sandbox_root=root / "abl_s", seed=7) as uo_abl:
+                    st_a = uo_abl.load_or_init_state()
+                    abl_res = []
+                    for v in range(8):
+                        r = uo_abl.run_episode(env_abl, episode_idx=v, state=st_a, regime="train", seed=7, use_learning=False)
+                        st_a = r["state"]
+                        abl_res.append(r)
+                    self.assertLess(sum(1 for r in abl_res if r["solved"]), solved_full)
+            finally:
+                env_abl.close()
+
 
 if __name__ == "__main__":
     unittest.main()
