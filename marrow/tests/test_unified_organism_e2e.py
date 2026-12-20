@@ -486,6 +486,8 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                     diag = uo.diagnostics()
                     self.assertIn("hypotheses", diag)
                     self.assertIn("calibration", diag)
+                    self.assertEqual(diag["domain_calibration"]["causal_lab"]["n"], 4)
+                    self.assertIn("post_shift_bonus", diag["reflection_policy"])
                     cf = uo.explain_counterfactual(
                         [{"action_schema": "heat", "outcome_label": "destroyed", "pre_features": {"target.purified": "False"}}],
                         {"target.purified": "True"},

@@ -1,12 +1,11 @@
 """EPCP planner (shrinkage-gated EIG + spatial/circuit planning) and real Dirichlet Thompson Sampling. Contract: contracts/epistemic/planner.md"""
 
-import collections
 import math
 
 from marrow.core.rng import Rng
 from marrow.epistemic.action_risk import action_risk_cost
 from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
-from marrow.epistemic.text_grounding import _names_match, lift_action_roles, parse_relational_action
+from marrow.epistemic.text_grounding import _bfs_next_room, _names_match, lift_action_roles, parse_relational_action
 
 
 def binary_entropy(p):
@@ -57,28 +56,6 @@ def _sample_dirichlet(rng, alphas):
     if total <= 0.0:
         return [1.0 / len(alphas)] * len(alphas)
     return [d / total for d in draws]
-
-
-def _bfs_next_room(room_graph, start, targets):
-    """Return immediate neighbor room on shortest path from `start` to any room in `targets`."""
-    if not start or start == "unknown_room" or not targets:
-        return None
-    target_set = {t.lower() for t in targets}
-    if start in target_set:
-        return None
-    queue = collections.deque([(start, None)])
-    seen = {start}
-    while queue:
-        room, first_hop = queue.popleft()
-        neighbors = sorted(room_graph.get(room, {}).keys())
-        for nxt in neighbors:
-            hop = nxt if first_hop is None else first_hop
-            if nxt in target_set or any(t in nxt for t in target_set):
-                return hop
-            if nxt not in seen:
-                seen.add(nxt)
-                queue.append((nxt, hop))
-    return None
 
 
 def _find_connect_cmd(legal_actions, src_obj, src_term, dst_obj, dst_term):

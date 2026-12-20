@@ -16,6 +16,9 @@
   - `UnifiedWorldModel._operator_transitions` now preserves non-boolean discrete operator-written preconditions (such as `smoke_status`, `active_patch`, `bug_kind`) alongside booleans, lifting `UnifiedOrganism` 3-seed `CodeArena` eval from `0/30` (`-100.0`) to **`23/30` (`65.0` mean: `[100.0, 85.0, 10.0]`)**.
   - State-exact `MemoryCortex` outcome priors (`6.0 * rsum / (rcnt + 2)`) and bounded `LearningCortex` TD/AC blending now feed `UnifiedActiveInferencePlanner` across all domains (`CodeArena` `full=65.0` vs `no_mem=60.0`; `causal_lab` `13/16`, `10/10` shifted vs `no_lrn` `4/10`; `catalyst_lab` `13/16`, `10/10` shifted vs `no_lrn` `5/10`; `embodiment_world` `7/8` `87.85` vs `no_lrn` `3/8` `56.76`; `social_arena` `5/8` vs `no_lrn` `7/8`).
   - Hard 8-stage closed-loop gate (`test_hard_architectural_gate_full_8_stage_closed_loop`) passes in `test_unified_organism_e2e.py`; full suite `772/772 OK` (`-W error::ResourceWarning`).
+- **Epistemic Self-Governance & Snapshot Purity (`HEAD`):**
+  - Wired `RuntimeKernel` (`EpistemicConstitutionMixin`) confidence calibration (`calibration_observe`, `domain_authorized`) and damped post-episode reflection (`reflect_episode`) into live `UnifiedOrganism.run_episode` + `diagnostics()` + `epistemic_scale`, stripped stale snapshot blobs from `commit=False` intermediate `State` copies, and decoupled `UnifiedActiveInferencePlanner` from legacy `epistemic/planner.py` (`_bfs_next_room` moved to `text_grounding.py`).
+  - Post-edit verification (`task-5655`, `task-5659`): `embodiment_world` `7/8` (`87.85`), `causal_lab` `13/16` (`10/10` shifted), `catalyst_lab` `13/16` (`10/10` shifted), `social_arena` `5/8` (`25.0`), `CodeArena` 3-seed `60.0` (`[9, 9, 4]/10`), `regression/run_regression.py` **`39/39 OK`**, and full `unittest discover` **`772/772 OK`** (`-W error::ResourceWarning`).
 
 ### Architectural Reset & EPCP Cognitive Core — 2026-12-04
 

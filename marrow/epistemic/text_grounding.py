@@ -1,5 +1,6 @@
 """Relational text-action parsing and goal-role lifting. Contract: contracts/epistemic/text_grounding.md"""
 
+import collections
 import re
 from collections import defaultdict
 
@@ -526,3 +527,25 @@ def _outcome_label(verb, step_res, prev_obs=None):
         if prev_room != next_room or prev_doors != next_doors or prev_inv != next_inv:
             return "state_changed"
     return f"{verb}_done"
+
+
+def _bfs_next_room(room_graph, start, targets):
+    """Return immediate neighbor room on shortest path from `start` to any room in `targets`."""
+    if not start or start == "unknown_room" or not targets:
+        return None
+    target_set = {t.lower() for t in targets}
+    if start in target_set:
+        return None
+    queue = collections.deque([(start, None)])
+    seen = {start}
+    while queue:
+        room, first_hop = queue.popleft()
+        neighbors = sorted(room_graph.get(room, {}).keys())
+        for nxt in neighbors:
+            hop = nxt if first_hop is None else first_hop
+            if nxt in target_set or any(t in nxt for t in target_set):
+                return hop
+            if nxt not in seen:
+                seen.add(nxt)
+                queue.append((nxt, hop))
+    return None

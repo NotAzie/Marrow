@@ -6,8 +6,8 @@ import re
 from marrow.core.rng import Rng
 from marrow.epistemic.action_risk import action_risk_cost
 from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
-from marrow.epistemic.planner import _bfs_next_room
 from marrow.epistemic.text_grounding import (
+    _bfs_next_room,
     _names_match,
     classify_port_components,
     lift_action_roles,
@@ -284,7 +284,7 @@ class UnifiedActiveInferencePlanner:
                 bias_floor *= 0.25
             eig_gated = max(0.0, eig_raw - bias_floor)
 
-            total = pragmatic + self.epistemic_weight * eig_gated - risk + float(learning_scores.get(action, 0.0))
+            total = pragmatic + (self.epistemic_weight * float(context.get("epistemic_scale", 1.0))) * eig_gated - risk + float(learning_scores.get(action, 0.0))
             scored.append({
                 "action": action,
                 "total": total,

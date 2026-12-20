@@ -602,6 +602,7 @@ class UnifiedOrganism:
                 "step_limit": ep_ctx.get("step_limit", 20),
                 "is_learning": bool(use_learning and not (is_stateless and any(self._action_stats.get(str(c), (0.0, 0))[0] > 0 for c in pool))),
                 "learning_scores": learning_scores,
+                "epistemic_scale": float(ep_ctx.get("epistemic_scale", 1.0)),
             }
             decision_diag = self.planner.select_action(obs_obj, pool, context=plan_ctx)
             best_cand = decision_diag["action"]
@@ -622,6 +623,9 @@ class UnifiedOrganism:
             new_sm["rep_state"] = rc.export_state()
             new_sm["memory_state"] = mem.export_state()
             new_sm["learning_state"] = lrn.export_state()
+        else:
+            for sk in ("cortex_state", "rep_state", "memory_state", "learning_state"):
+                new_sm.pop(sk, None)
         new_sm["unified_meta"] = {"last_obs_vec": obs_vec, "action_visits": visits}
         new_sm["unified_summary"] = {
             "step": scene["step"],
@@ -870,6 +874,14 @@ class UnifiedOrganism:
         termination_reason = "environment_done"
         episode_actions = []
         episode_state_actions = set()
+        dom_auth = self.kernel.domain_authorized(st, env_id)
+        refl_pol = self.kernel._safe_reflection_policy(st)
+        epistemic_scale = (
+            1.0 + 0.15 * float(refl_pol.get("post_shift_bonus", 0.0)) + (0.15 if not dom_auth else 0.0)
+            if use_learning
+            else 1.0
+        )
+        last_pred_conf = 0.5
 
         while not done:
             cands, txt, lidar, ee_xy = self._unpack_obs(obs, env=env)
@@ -884,13 +896,15 @@ class UnifiedOrganism:
                 if cur_room and cur_room != "unknown_room":
                     visited_rooms.add(cur_room)
 
+            cur_belief_p = self.beliefs.posterior(prop_id)
             ep_ctx = {
-                "target_belief_p": self.beliefs.posterior(prop_id),
+                "target_belief_p": cur_belief_p,
                 "episode_actions": episode_actions,
                 "episode_state_actions": episode_state_actions,
                 "visited_rooms": visited_rooms,
                 "sw_belief": sw_belief,
                 "step_limit": step_limit,
+                "epistemic_scale": epistemic_scale,
             }
             st, info = self.step(
                 st,
@@ -915,6 +929,10 @@ class UnifiedOrganism:
                 abstained = True
                 termination_reason = info["abstention_reason"] or "policy_abstained"
                 break
+            if abs(cur_belief_p - 0.5) >= 0.05:
+                last_pred_conf = min(0.95, max(0.05, max(cur_belief_p, 1.0 - cur_belief_p)))
+            else:
+                last_pred_conf = min(0.95, max(0.05, 0.5 + 0.45 * math.tanh(float(info.get("planner_total", 0.0)) / 60.0)))
 
             episode_actions.append(act)
             act_verb, act_roles = extract_action_schema(act)
@@ -1027,6 +1045,11 @@ class UnifiedOrganism:
                 "oracle": oracle if isinstance(oracle, dict) else {},
                 "trajectory": ser_traj,
             })
+            st = self.kernel.calibration_observe(st, env_id, (last_pred_conf, 1 if solved else 0))
+            st, _ = self.kernel.reflect_episode(
+                st,
+                [{"committed": not abstained, "error": not solved, **({"steps_to_recover": steps} if not solved else {})}],
+            )
 
         st = self.commit_state(st)
         episode_result = {
@@ -1097,6 +1120,11 @@ class UnifiedOrganism:
             "drives": dict(st.drives),
             "hypotheses": self.world_model.hypotheses.summary(),
             "calibration": self.beliefs.calibration_report(),
+            "domain_calibration": {
+                dom: self.kernel.calibration_report(st, dom)
+                for dom in sorted((st.self_model.get("calibration_domains") or {}).keys())
+            },
+            "reflection_policy": self.kernel._safe_reflection_policy(st),
             "source_trust": self.beliefs.source_trust_report(),
             "skills": list(self._skills),
             "causal_edges": [data for _, _, data in self.world_model.causal.graph.edges(data=True)],
