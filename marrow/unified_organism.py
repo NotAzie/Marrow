@@ -350,9 +350,7 @@ class UnifiedOrganism:
                     "affordances": {},
                 }
             if use_representation:
-                rep_info = rc.encode_scene(scene)
-                if effector_pos is not None and not rep_info.get("belief_entities") and scene.get("tracked_objects"):
-                    rep_info["belief_entities"] = rc.project_belief_entities(scene, effector_pos=effector_pos)
+                rep_info = rc.encode_scene(scene, effector_pos=effector_pos)
                 obs_vec = _extract_feature_vec(scene, rep_info, self.obs_dim, self.latent_dim)
             else:
                 rep_info = {"belief_entities": {}, "recon_error": 0.0, "symbol_count": 0, "edge_count": 0}
@@ -498,10 +496,9 @@ class UnifiedOrganism:
                 if s2 != s1:
                     lrn.td_rl.update(prev_vec, s2, float(reward), next_x=obs_vec, done=bool(done))
 
-        # 4. Batched Precondition-Aware Memory + Causal Safety Vetoing
+        # 4. Precondition-Aware Semantic/Episodic Memory Hazard Vetoing & False-Memory Screening
         vetoed = set()
         mem_bonus = {}
-        mem_state_bias = {}
         recalled_summary = []
         base_feats = extract_factored_features(obs_obj)
         raw_entities = obs_obj["entities"]
@@ -514,45 +511,14 @@ class UnifiedOrganism:
                 for r in mem.records.values()
             )
         )
-        if use_memory and not done:
-            # 1) State-exact outcome priors from MemoryCortex (active across both train & eval).
-            if candidate_actions and mem.records:
-                cand_set = set(candidate_actions)
-                cand_feats_map = {
-                    cand: (
-                        extract_factored_features(obs_obj, target_entity=extract_action_schema(str(cand))[1].get("target"))
-                        if extract_action_schema(str(cand))[1].get("target") in raw_entities
-                        else base_feats
-                    )
-                    for cand in candidate_actions
-                }
-                state_stats = {}
-                for r in mem.records.values():
-                    rb = r.get("body") or {}
-                    ra = rb.get("action")
-                    if ra not in cand_set:
-                        continue
-                    rsig = rb.get("state_sig")
-                    cf = cand_feats_map.get(ra)
-                    if not rsig or not cf or rsig != cf:
-                        continue
-                    rout = rb.get("outcome", "")
-                    rrew = float(rb.get("reward", 0.0))
-                    if rout in ("solved", "wrong_submission", "destroyed", "terminal_failure") or abs(rrew) >= 0.5:
-                        psum, pcnt = state_stats.get(ra, (0.0, 0))
-                        state_stats[ra] = (psum + rrew, pcnt + 1)
-                for ra, (rsum, rcnt) in state_stats.items():
-                    mem_state_bias[ra] = 6.0 * (rsum / (float(rcnt) + 2.0))
-            if has_mem_signal:
-                batched_query = " ".join(str(c) for c in candidate_actions)
-                shared_hits = mem.retrieve(
-                    batched_query,
-                    current_tick=mem_tick,
-                    top_k=max(6, len(candidate_actions)),
-                    open_lability=False,
-                )
-            else:
-                shared_hits = []
+        if use_memory and not done and has_mem_signal:
+            batched_query = " ".join(str(c) for c in candidate_actions)
+            shared_hits = mem.retrieve(
+                batched_query,
+                current_tick=mem_tick,
+                top_k=max(6, len(candidate_actions)),
+                open_lability=False,
+            )
             for cand in candidate_actions:
                 c_verb, c_roles = extract_action_schema(str(cand))
                 c_target = c_roles.get("target")
@@ -561,12 +527,6 @@ class UnifiedOrganism:
                     if c_target and c_target in raw_entities
                     else base_feats
                 )
-                safety = self.world_model.causal.verify_action_safety(c_feats, c_verb)
-                if safety["status"] == "unsafe":
-                    vetoed.add(cand)
-                    recalled_summary.append({"cand": cand, "veto": True, "reason": "causal_z3_unsafe"})
-                    continue
-
                 if not shared_hits:
                     continue
                 cand_low = str(cand).lower()
@@ -624,7 +584,7 @@ class UnifiedOrganism:
             best_cand = None
             decision_diag = {"action": None, "total": 0.0}
         else:
-            learning_scores = {c: mem_state_bias[c] for c in pool if c in mem_state_bias}
+            learning_scores = {}
             is_stateless = not has_native_entities
             if use_learning:
                 q_vals = lrn.td_rl.q_values(obs_vec)
@@ -641,7 +601,7 @@ class UnifiedOrganism:
                         # In reward-driven/bandit regimes without domain entities, let TD/AC/empirical value guide choices.
                         learning_scores[c] = 15.0 * emp_mean + 5.0 * (q_blend + 0.4 * p_blend) + mem_bonus.get(c, 0.0) + (4.0 * ucb if not has_stats else 0.0)
                     elif abs(q_blend) > 1e-6:
-                        learning_scores[c] = learning_scores.get(c, 0.0) + 0.1 * (q_blend + 0.4 * p_blend)
+                        learning_scores[c] = learning_scores.get(c, 0.0) + 0.15 * math.tanh(0.25 * (q_blend + 0.4 * p_blend))
 
             ep_ctx = dict(episode_context or {})
             plan_ctx = {

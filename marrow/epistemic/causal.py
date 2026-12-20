@@ -205,6 +205,13 @@ class CausalModel:
 
     def verify_action_safety(self, pre_features, action_verb, known_hazards=()):
         """Use Z3 to synthesize causal hazard axioms and check `safe`/`unsafe`/`unknown`."""
+        latent_explicit = (
+            self._feature_lookup(pre_features, f"latent_hazard_{action_verb}").lower()
+            or self._feature_lookup(pre_features, "reactive").lower()
+        )
+        if not self._learned_hazard_rules and not known_hazards and latent_explicit not in ("true", "1"):
+            return {"status": "unknown", "reason": "no_learned_hazard_rules"}
+
         relevant_keys = set()
         for rule in self._learned_hazard_rules:
             if isinstance(rule, dict):
@@ -294,14 +301,9 @@ class CausalModel:
         if hazard_clauses:
             solver.add(destroyed == z3.Or(*hazard_clauses))
         else:
-            # Before hazard rules are learned: potential exogenous reactivity + unpurified heat triggers uncertainty.
-            pur_var = z3_vars.setdefault("target.purified", self._z3_var_for("target.purified"))
-            solver.add(
-                z3.Implies(
-                    z3.And(act_sym == z3.StringVal("heat"), latent_susceptible, pur_var != z3.StringVal("true")),
-                    destroyed,
-                )
-            )
+            res = {"status": "unknown", "reason": "no_learned_hazard_clauses"}
+            self._safety_cache[cache_key] = res
+            return dict(res)
 
         solver.push()
         solver.add(z3.Not(destroyed))

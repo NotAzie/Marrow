@@ -2,6 +2,14 @@
 
 ## Research gate
 
+- **Falsification-Driven Redesign & Palette-Invariant Grounding (`HEAD`):**
+  - Replaced hardcoded RGB color role names inside `RepresentationCortex.project_belief_entities()` with visuo-proprioceptive self-body discovery (`effector_pos`) + morphological chroma/area binding (`_role_colors`) and automatic cross-episode palette-shift recalibration (`SHIFT_PALETTE` RGB -> Yellow/Cyan/Magenta at episode 4: **`7/8`** seed 3, **`6/8`** seed 7, **`7/8`** seed 17, **`ADV palette_swap` `1/8 -> 7/8`**).
+  - Removed duplicate `mem_state_bias` reward-table shortcut from `UnifiedOrganism` (exposing honest `use_learning=False` baselines: `NO_LEARN` drops cleanly to **`0/32`** on `EmbodimentEnv` across seeds `3, 7, 17, 42`, vs `FULL` `6/8` seed 7, `7/8` seeds 3, 17, 99), removed duplicate pre-planner Z3 safety loop, eliminated unlearned `"heat"`/`"target.purified"` prior bias + empty-rule `z3.Solver()` allocation inside `CausalModel.verify_action_safety()`, and bounded neural TD/AC `learning_scores` via `tanh` (`<= 0.15`) so repeat-action suppression (`<= 0.5`) stays intact under positive value scales.
+  - Component-level falsification table across 5 arenas (`UnifiedOrganism`):
+    - `LearningCortex` (`FULL` vs `NO_NEURAL_RL` across 5 seeds): causally improves `causal_lab` (`+17.5`), `catalyst_lab` (`+12.5`), and `code_arena` (`+12.0`).
+    - `BOCPDTrustEngine` (`NO_BOCPD` drops `causal` `9/10->7/10`, `catalyst` `10/10->8/10`, `code` `10/10->8/10`, `social` `13/16->12/16`).
+    - Documented non-causal / boundary subsystems: `SkillInducer` inside `UnifiedOrganism` produced `0.00` delta in `NO_SKILLS` across all 5 arenas (redundant with `UnifiedWorldModel.plan_horizon_k`, retained only for `SelfImprovementEngine` diagnostics schema), and discrete arenas (`causal_lab`, `catalyst_lab`, `code_arena`, `social_arena`) remain pre-factored structured dicts (`has_raw_sensors=False`).
+
 ### Causal Perception -> Representation -> WorldModel -> Planning Closure — 2026-12-20
 
 - **Perception/Representation Bypass Eliminated on Multimodal Embodiment (`HEAD`):**

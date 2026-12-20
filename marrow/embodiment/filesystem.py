@@ -273,12 +273,17 @@ class FilesystemSession:
                 for entry in entries:
                     if entry.is_symlink():
                         continue
+                    if entry.name.startswith(".marrow-") and entry.name.endswith(".tmp"):
+                        continue
                     p = Path(entry.path)
                     rel = p.relative_to(base).as_posix()
                     if entry.is_dir(follow_symlinks=False):
                         stack.append(p)
                     elif entry.is_file(follow_symlinks=False):
-                        raw = p.read_bytes()
+                        try:
+                            raw = p.read_bytes()
+                        except FileNotFoundError:
+                            continue
                         files[rel] = {"sha256": _sha256_bytes(raw), "size": len(raw)}
         h = hashlib.sha256()
         for rel in sorted(files):

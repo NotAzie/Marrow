@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import os
@@ -754,6 +755,87 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 finally:
                     env.close()
         self.assertEqual(runs[0], runs[1])
+
+    def test_embodied_palette_shift_adaptation_via_visuo_proprioceptive_grounding(self):
+        class _ShiftingPaletteEnv:
+            env_id = "embodiment_world"
+
+            def __init__(self, step_limit=30):
+                self._inner = EmbodimentEnv(step_limit=step_limit)
+                self.step_limit = step_limit
+                self._ep = 0
+
+            def legal_actions(self):
+                return self._inner.legal_actions()
+
+            def _recolor(self, obs):
+                if self._ep < 4:
+                    return obs
+                meta = dict(obs.metadata)
+                raw = bytearray(base64.b64decode(meta["rgb_b64"]))
+                for i in range(0, len(raw), 3):
+                    r, g, b = raw[i], raw[i + 1], raw[i + 2]
+                    if r > 200 and g < 80 and b < 80:
+                        raw[i], raw[i + 1], raw[i + 2] = 230, 220, 40
+                    elif g > 180 and r < 80 and b < 100:
+                        raw[i], raw[i + 1], raw[i + 2] = 40, 220, 220
+                    elif b > 200 and r < 90:
+                        raw[i], raw[i + 1], raw[i + 2] = 220, 50, 220
+                meta["rgb_b64"] = base64.b64encode(bytes(raw)).decode("ascii")
+                return Observation(
+                    env_id=obs.env_id,
+                    variation=obs.variation,
+                    step=obs.step,
+                    text="",
+                    entities={},
+                    predicates=(),
+                    legal_actions=obs.legal_actions,
+                    metadata=meta,
+                )
+
+            def reset(self, *, seed=None, options=None):
+                self._ep = int((options or {}).get("variation", 0))
+                obs, info = self._inner.reset(seed=seed, options=options)
+                return self._recolor(obs), info
+
+            def observe(self):
+                return self._recolor(self._inner.observe())
+
+            def step(self, action):
+                res = self._inner.step(action)
+                return StepResult(
+                    observation=self._recolor(res.observation),
+                    reward=res.reward,
+                    external_score=res.external_score,
+                    terminated=res.terminated,
+                    truncated=res.truncated,
+                    info=res.info,
+                )
+
+            def oracle_metrics(self):
+                return self._inner.oracle_metrics()
+
+            def close(self):
+                return self._inner.close()
+
+        with support.temp_dir() as root:
+            env = _ShiftingPaletteEnv(step_limit=30)
+            try:
+                with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=7) as uo:
+                    st = uo.load_or_init_state()
+                    res = []
+                    for v in range(8):
+                        r = uo.run_episode(env, episode_idx=v, state=st, regime="train", seed=7)
+                        st = r["state"]
+                        res.append(r)
+                    # Pre-shift (RGB) and post-shift (Yellow/Cyan/Magenta) both solve smoothly via visuo-proprioceptive discovery.
+                    self.assertGreaterEqual(sum(1 for r in res[:4] if r["solved"]), 2)
+                    self.assertGreaterEqual(sum(1 for r in res[4:] if r["solved"]), 3)
+                    self.assertEqual(uo.kernel.rep._role_colors.get("ee"), "magenta")
+                    self.assertEqual(uo.kernel.rep._role_colors.get("block"), "yellow")
+                    self.assertEqual(uo.kernel.rep._role_colors.get("goal"), "cyan")
+            finally:
+                env.close()
 
 
 if __name__ == "__main__":

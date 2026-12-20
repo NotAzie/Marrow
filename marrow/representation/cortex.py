@@ -24,6 +24,7 @@ class RepresentationCortex:
         self._step_count = 0
         self._was_holding = False
         self._last_block_pos = None
+        self._role_colors = {}
 
     @staticmethod
     def _extract_feature_vec(scene_percept):
@@ -72,7 +73,7 @@ class RepresentationCortex:
         probe = self.symbolic.unbind_role(composite_vec, role_name, order=order)
         return self.symbolic.query_closest(probe, top_k=top_k)
 
-    def encode_scene(self, scene_percept):
+    def encode_scene(self, scene_percept, effector_pos=None):
         """Atomically ingest a Phase 3 `ScenePercept` into latent, VSA/SSP, symbol, concept, graph, and bisimulation state."""
         if not isinstance(scene_percept, dict):
             raise ValueError("scene_percept must be a dict")
@@ -157,7 +158,7 @@ class RepresentationCortex:
                 scene_vsa = self.symbolic.symbol("empty_scene")
 
             abs_info = self.abstractor.abstract_code({"n_obj": len(objs), "z0": z[0], "z1": z[1] if len(z) > 1 else 0.0})
-            belief_entities = self.project_belief_entities(scene_percept)
+            belief_entities = self.project_belief_entities(scene_percept, effector_pos=effector_pos)
             self._step_count += 1
         except Exception:
             self.load_state(snapshot)
@@ -185,13 +186,26 @@ class RepresentationCortex:
 
         # Prefer instantaneous visible detections (`vision.objects`) so fast IK displacements have zero Kalman filter lag;
         # fall back to `ObjectPermanenceTracker` (`tracked_objects`) for occluded objects (e.g., block hidden under gripper).
+        _NEUTRAL_COLORS = {"gray", "grey", "black", "white", "unknown"}
         by_color_vis = {}
+        vis_chromatic = []
         for vo in vis_objs:
             col = str(vo.get("color", "unknown")).lower()
-            score = (float(vo.get("confidence", 0.5)), float(vo.get("area", 0)))
+            area = float(vo.get("area", 0))
+            entry = {
+                "x": float(vo["x"]),
+                "y": float(vo["y"]),
+                "area": area,
+                "color": col,
+                "occluded": False,
+                "missed_frames": 0,
+            }
+            score = (float(vo.get("confidence", 0.5)), area)
             prev = by_color_vis.get(col)
             if prev is None or score > prev[0]:
-                by_color_vis[col] = (score, {"x": float(vo["x"]), "y": float(vo["y"]), "occluded": False, "missed_frames": 0})
+                by_color_vis[col] = (score, entry)
+            if col not in _NEUTRAL_COLORS:
+                vis_chromatic.append(entry)
 
         by_color_occ = {}
         for o in objs:
@@ -202,30 +216,106 @@ class RepresentationCortex:
             missed = int(o.get("missed_frames", o.get("missed", 0)))
             if not o.get("occluded", False):
                 if col not in by_color_vis:
-                    by_color_vis[col] = ((prob, int(o.get("hits", 1))), {"x": float(o["x"]), "y": float(o["y"]), "occluded": False, "missed_frames": 0})
+                    entry = {
+                        "x": float(o["x"]),
+                        "y": float(o["y"]),
+                        "area": float((o.get("meta") or {}).get("area", 0)),
+                        "color": col,
+                        "occluded": False,
+                        "missed_frames": 0,
+                    }
+                    by_color_vis[col] = ((prob, int(o.get("hits", 1))), entry)
+                    if col not in _NEUTRAL_COLORS:
+                        vis_chromatic.append(entry)
             elif missed <= 6:
                 score = (-missed, prob, int(o.get("hits", 1)))
                 prev = by_color_occ.get(col)
                 if prev is None or score > prev[0]:
                     by_color_occ[col] = (score, {"x": float(o["x"]), "y": float(o["y"]), "occluded": True, "missed_frames": missed})
 
-        ee_obj = (by_color_vis.get("blue") or (None, None))[1]
-        if ee_obj is None and effector_pos is not None and by_color_vis:
-            eff_nx = (float(effector_pos[0]) + 1.0) / 2.0
-            eff_ny = (1.0 - float(effector_pos[1])) / 1.5
-            vis_cands = [item[1] for item in by_color_vis.values()]
-            ee_obj = min(vis_cands, key=lambda o: math.hypot(float(o["x"]) - eff_nx, float(o["y"]) - eff_ny))
-        vis_red = (by_color_vis.get("red") or (None, None))[1]
-        occ_red = (by_color_occ.get("red") or (None, None))[1]
-        goal_obj = (by_color_vis.get("green") or (None, None))[1]
-
         in_contact = bool(
             touch_mod
             and (touch_mod.get("gesture", "none") != "none" or float(touch_mod.get("max_contacts", 0)) > 0)
         )
-        if vis_red is not None:
-            blk_obj = vis_red
-            self._last_block_pos = [float(vis_red["x"]), float(vis_red["y"])]
+
+        # Ground effector / goal / manipulandum colors via visuo-proprioception + morphology (palette-invariant).
+        ee_col = self._role_colors.get("ee")
+        blk_col = self._role_colors.get("block")
+        goal_col = self._role_colors.get("goal")
+
+        if effector_pos is not None and by_color_vis:
+            eff_nx = (float(effector_pos[0]) + 1.0) / 2.0
+            eff_ny = (1.0 - float(effector_pos[1])) / 1.5
+            vis_cands = [item[1] for item in by_color_vis.values()]
+            ee_cur = (by_color_vis.get(ee_col) or (None, None))[1] if ee_col else None
+            cur_match = (
+                ee_cur is not None
+                and math.hypot(2.0 * (ee_cur["x"] - eff_nx), 1.5 * (ee_cur["y"] - eff_ny)) <= 0.14
+            )
+            if not cur_match:
+                near = [
+                    o for o in vis_cands
+                    if math.hypot(2.0 * (o["x"] - eff_nx), 1.5 * (o["y"] - eff_ny)) <= 0.14
+                ]
+                if near:
+                    best_ee = min(
+                        near,
+                        key=lambda o: (
+                            0 if o.get("area", 9) <= 12 else 1,
+                            math.hypot(2.0 * (o["x"] - eff_nx), 1.5 * (o["y"] - eff_ny)),
+                        ),
+                    )
+                    if best_ee["color"] != ee_col:
+                        ee_col = best_ee["color"]
+                        self._role_colors["ee"] = ee_col
+                        if blk_col == ee_col:
+                            blk_col = None
+                            self._role_colors.pop("block", None)
+                        if goal_col == ee_col:
+                            goal_col = None
+                            self._role_colors.pop("goal", None)
+        elif not ee_col and "blue" in by_color_vis:
+            ee_col = "blue"
+
+        # Detect cross-episode palette shift: if cached goal color disappeared when another large chromatic blob is present.
+        other_chrom = [o for o in vis_chromatic if o["color"] != ee_col]
+        if goal_col and goal_col not in by_color_vis and any(o["area"] >= 13 for o in other_chrom):
+            self._role_colors.pop("goal", None)
+            self._role_colors.pop("block", None)
+            self._last_block_pos = None
+            goal_col = None
+            blk_col = None
+        if not goal_col:
+            large_chrom = [o for o in other_chrom if o["area"] >= 13]
+            if large_chrom:
+                goal_col = max(large_chrom, key=lambda o: o["area"])["color"]
+                self._role_colors["goal"] = goal_col
+            elif "green" in by_color_vis and ee_col != "green":
+                goal_col = "green"
+
+        if blk_col and blk_col not in by_color_vis and blk_col not in by_color_occ:
+            unmapped_small = [o for o in other_chrom if o["color"] != goal_col and o["area"] <= 12]
+            if unmapped_small:
+                self._role_colors.pop("block", None)
+                self._last_block_pos = None
+                blk_col = None
+        if not blk_col:
+            small_chrom = [o for o in other_chrom if o["color"] != goal_col and o["area"] <= 12]
+            if small_chrom:
+                blk_col = min(small_chrom, key=lambda o: o["area"])["color"]
+                self._role_colors["block"] = blk_col
+            elif "red" in by_color_vis or "red" in by_color_occ:
+                if ee_col != "red" and goal_col != "red":
+                    blk_col = "red"
+
+        ee_obj = (by_color_vis.get(ee_col) or (None, None))[1] if ee_col else None
+        vis_blk = (by_color_vis.get(blk_col) or (None, None))[1] if blk_col else None
+        occ_blk = (by_color_occ.get(blk_col) or (None, None))[1] if blk_col else None
+        goal_obj = (by_color_vis.get(goal_col) or (None, None))[1] if goal_col else None
+
+        if vis_blk is not None:
+            blk_obj = vis_blk
+            self._last_block_pos = [float(vis_blk["x"]), float(vis_blk["y"])]
         elif in_contact and ee_obj is not None:
             self._last_block_pos = [float(ee_obj["x"]), float(ee_obj["y"])]
             blk_obj = {
@@ -242,7 +332,7 @@ class RepresentationCortex:
                 "missed_frames": 1,
             }
         else:
-            blk_obj = occ_red
+            blk_obj = occ_blk
 
         lidar_clear = (
             (not bool(lidar_mod.get("obstacle_close", False)))
@@ -340,6 +430,7 @@ class RepresentationCortex:
             "step_count": self._step_count,
             "was_holding": self._was_holding,
             "last_block_pos": list(self._last_block_pos) if self._last_block_pos is not None else None,
+            "role_colors": dict(self._role_colors),
             "latent_dim": self.latent_dim,
             "latent": self.latent.export_state(),
             "symbolic": self.symbolic.export_state(),
@@ -360,6 +451,8 @@ class RepresentationCortex:
             self._was_holding = bool(data.get("was_holding", False))
             lbp = data.get("last_block_pos")
             self._last_block_pos = [float(lbp[0]), float(lbp[1])] if isinstance(lbp, (list, tuple)) and len(lbp) == 2 else None
+            rc_map = data.get("role_colors")
+            self._role_colors = {str(k): str(v) for k, v in rc_map.items()} if isinstance(rc_map, dict) else {}
             self.latent.load_state(data.get("latent"))
             self.symbolic.load_state(data.get("symbolic"))
             self.symbols.load_state(data.get("symbols"))
@@ -377,6 +470,7 @@ class RepresentationCortex:
                 self._step_count = int(backup["step_count"])
                 self._was_holding = bool(backup.get("was_holding", False))
                 self._last_block_pos = backup.get("last_block_pos")
+                self._role_colors = dict(backup.get("role_colors") or {})
                 self.latent.load_state(backup["latent"])
                 self.symbolic.load_state(backup["symbolic"])
                 self.symbols.load_state(backup["symbols"])
