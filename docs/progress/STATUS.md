@@ -2,6 +2,16 @@
 
 ## Research gate
 
+### UnifiedOrganism Canonical Convergence & 6-Layer Honesty Audit — 2026-12-20
+
+- **Canonical CLI & Runtime Convergence (`8270080`):** `marrow.main` now routes `--epcp`, `--unified`, and `--unified-cortex` through `_run_unified_cortex` (`UnifiedOrganism` + `RuntimeKernel` 2PC + `UnifiedWorldModel` + `UnifiedActiveInferencePlanner` + `BOCPDTrustEngine` + `MemoryCortex` + `LearningCortex` + `PerceptionCortex` + `RepresentationCortex`). `UnifiedOrganism` also exposes `consolidate()`, `explain_counterfactual()`, `diagnostics()`, `snapshot()`, `restore()`, and `SelfImprovementEngine` compatibility, with zero dependency on `CognitiveOrganism`.
+- **Ablation Reality (`UnifiedOrganism`, `seed=7`):**
+  - `embodiment_world` (`train=8`): `full` `7/8` (`d=0`, `87.85`), `no_mem` `7/8` (`87.85`), `no_lrn` `0/8` (`7.86`).
+  - `causal_lab` (`train=16`, `shifted=10`): `full` `10/16` | `shifted=10/10` (`d=0`), `no_mem` `10/16` | `shifted=10/10`, `no_lrn` `11/16` | `shifted=6/10`.
+  - `catalyst_lab` (`train=16`, `shifted=10`): `full` `12/16` | `shifted=7/10` (`d=0`), `no_mem` `12/16` | `shifted=7/10`, `no_lrn` `9/16` | `shifted=4/10`.
+  - `social_arena` (`train=8`): `full` `6/8` (`50.00`), `no_mem` `6/8`, `no_lrn` `6/8`.
+- **Verification (`771/771` + `39/39` regression):** Full `unittest discover` (`771` tests, `-W error::ResourceWarning`), `compileall`, and `git diff --check` pass (`8270080`); stale test citations in `self/capabilities.py` / `docs/CAPABILITIES.md` resolved (`7474159`).
+
 ### Architectural Reset & EPCP Cognitive Core — 2026-12-04
 
 Chief-architect audit and overhaul landed across `memory/sqlite_store.py`,
@@ -64,8 +74,8 @@ Chief-architect audit and overhaul landed across `memory/sqlite_store.py`,
     Paradox tests), while abstaining (`unknown`) when exogenous state is unidentifiable.
   - **Scale Stress Benchmark (`150` episodes / `450` SQLite WAL transitions):**
     Ingest `0.1511s`, consolidate `0.0387s`, SQLite backup/restore `0.0052s`.
-  - **Primary CLI Seam (`marrow.main --epcp`):** `python -m marrow --epcp --env ...`
-    executes `CognitiveOrganism` directly through the main package entrypoint.
+  - **Primary CLI Seam (`marrow.main`):** `python -m marrow --epcp|--unified|--unified-cortex --env ...`
+    now routes through `UnifiedOrganism` (originally `CognitiveOrganism` in the 2026-12-04 baseline).
 - **Verification:** `test_epistemic_architecture.py` + `test_conformance.py`
   pass 31 tests in `5.701s` with `-W error::ResourceWarning`; legacy 2022 DRRN
   container work is halted from the active path.

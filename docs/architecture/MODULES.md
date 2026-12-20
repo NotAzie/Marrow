@@ -58,10 +58,10 @@ marrow/
 │   ├── counterfactual.py Pearl abduction-action-prediction structural counterfactuals
 │   ├── text_grounding.py relational English command parsing & goal-role lifting
 │   ├── beliefs_v2.py     hierarchical Bayesian belief, Phi-collusion & exact BOCPD trust engine
-│   ├── planner.py        EPCP planner with shrinkage-gated EIG & Thompson comparator
+│   ├── planner.py        EPCP/Thompson benchmark baseline planners
 │   ├── unified_world.py  UnifiedWorldModel operator-delta, Markov-blanket MI & CMH+Z3 model
 │   ├── unified_planner.py UnifiedActiveInferencePlanner 2-step belief-space EFE planner
-│   ├── organism.py       persistent unified/EPCP CognitiveOrganism orchestrator
+│   ├── organism.py       CognitiveOrganism benchmark/ablation baseline (delegates SW helpers to text_grounding.py)
 │   └── self_improve.py   transactional SelfImprovementEngine gated on locked external suites
 ├── cognition/
 │   ├── __init__.py
