@@ -132,7 +132,7 @@ def _infer_step_outcome(previous_action, reward, text_obs, obs_obj, prev_obs=Non
         return "destroyed"
     if rew >= 0.8 or "solved" in low or "correct" in low:
         return "solved"
-    if verb == "submit":
+    if verb in ("submit", "ship"):
         return "wrong_submission"
     if rew > 0.2:
         return "progress"
@@ -286,33 +286,50 @@ class UnifiedOrganism:
         snapshot_states=True,
     ):
         """Run one integrated Perception -> Representation -> Memory -> WorldModel+Learning -> Planning step."""
-        # 1. Multimodal Perception
-        scene = px.process_step(
-            timestamp_ns=timestamp_ns,
-            dt_s=0.1,
-            rgb_frame=rgb_frame,
-            audio_pcm=audio_pcm,
-            lidar_ranges=lidar_ranges,
-            touch_frames=touch_frames,
-            text=text_obs,
-            named_measurements=named_measurements,
-            goal_keywords=() if goal_keywords is None else tuple(goal_keywords),
-            effector_pos=(0.5, 0.5) if effector_pos is None else effector_pos,
+        # 1. Multimodal Perception (skip heavy signal-processing decoders when pure structured entities exist)
+        has_multimodal = any(
+            x is not None for x in (rgb_frame, audio_pcm, lidar_ranges, touch_frames, named_measurements)
         )
-        obs_obj = _make_obs_dict(raw_observation, text_obs, candidate_actions, cur_st.tick, scene, lidar_ranges)
-        has_native_entities = bool(obs_obj["entities"])
+        if has_multimodal or snapshot_states or raw_observation is None:
+            scene = px.process_step(
+                timestamp_ns=timestamp_ns,
+                dt_s=0.1,
+                rgb_frame=rgb_frame,
+                audio_pcm=audio_pcm,
+                lidar_ranges=lidar_ranges,
+                touch_frames=touch_frames,
+                text=text_obs,
+                named_measurements=named_measurements,
+                goal_keywords=() if goal_keywords is None else tuple(goal_keywords),
+                effector_pos=(0.5, 0.5) if effector_pos is None else effector_pos,
+            )
+            obs_obj = _make_obs_dict(raw_observation, text_obs, candidate_actions, cur_st.tick, scene, lidar_ranges)
+            has_native_entities = bool(obs_obj["entities"])
 
-        # Unsupervised Contrastive Text Grounding fallback when raw-text episode lacks structured entities.
-        if not obs_obj["entities"] and self._ground_raw_text:
-            if previous_action is not None:
-                self.text_grounder.observe_transition(previous_action, text_obs)
-            grounded = self.text_grounder.entities()
-            if isinstance(grounded, dict) and grounded:
-                obs_obj["entities"] = dict(grounded)
+            if not obs_obj["entities"] and self._ground_raw_text:
+                if previous_action is not None:
+                    self.text_grounder.observe_transition(previous_action, text_obs)
+                grounded = self.text_grounder.entities()
+                if isinstance(grounded, dict) and grounded:
+                    obs_obj["entities"] = dict(grounded)
 
-        # 2. Neuro-Symbolic Representation Encoding
-        rep_info = rc.encode_scene(scene)
-        obs_vec = _extract_feature_vec(scene, rep_info, self.obs_dim, self.latent_dim)
+            # 2. Neuro-Symbolic Representation Encoding
+            rep_info = rc.encode_scene(scene)
+            obs_vec = _extract_feature_vec(scene, rep_info, self.obs_dim, self.latent_dim)
+        else:
+            scene = {"step": cur_st.tick, "anomalies": (), "fused": None, "tracked_objects": (), "events": ()}
+            obs_obj = _make_obs_dict(raw_observation, text_obs, candidate_actions, cur_st.tick, scene, None)
+            has_native_entities = bool(obs_obj["entities"])
+            if not obs_obj["entities"] and self._ground_raw_text:
+                if previous_action is not None:
+                    self.text_grounder.observe_transition(previous_action, text_obs)
+                grounded = self.text_grounder.entities()
+                if isinstance(grounded, dict) and grounded:
+                    obs_obj["entities"] = dict(grounded)
+            obs_vec = [0.0] * self.obs_dim
+            for idx_k, (fk, fv) in enumerate(sorted(extract_factored_features(obs_obj).items())):
+                slot = int.from_bytes(hashlib.sha256(f"{fk}={fv}".encode("utf-8")).digest()[:2], "big") % self.obs_dim
+                obs_vec[slot] = _clamp(obs_vec[slot] + 0.25, -1.0, 1.0)
 
         # 3. Memory Capture + World/Learning Transition Attribution
         mem_tick = max(int(cur_st.tick), max((e.tick for e in mem.autobiography._entries), default=0))
@@ -433,7 +450,7 @@ class UnifiedOrganism:
                 for r in mem.records.values()
             )
         )
-        if use_memory:
+        if use_memory and not done:
             if has_mem_signal:
                 batched_query = " ".join(str(c) for c in candidate_actions)
                 shared_hits = mem.retrieve(
@@ -487,17 +504,31 @@ class UnifiedOrganism:
                     )
                     if is_hazard:
                         rec_sig = h_body.get("state_sig")
-                        if not rec_sig or not c_feats or rec_sig == c_feats:
+                        # Semantic/explicit warnings and stateless traps veto immediately.
+                        # In structured multi-state domains, require repeated catastrophic matches
+                        # so a single noisy partial-observability step does not permanently ban valid actions.
+                        if not h_body or not c_feats or not rec_sig:
                             vetoed.add(cand)
                             recalled_summary.append({"cand": cand, "veto": True, "id": h["id"]})
                             break
+                        if rec_sig == c_feats and rec_out in ("destroyed", "terminal_failure"):
+                            cat_matches = sum(
+                                1 for r in mem.records.values()
+                                if (r.get("body") or {}).get("action") == cand
+                                and (r.get("body") or {}).get("outcome") in ("destroyed", "terminal_failure")
+                                and (r.get("body") or {}).get("state_sig") == c_feats
+                            )
+                            if cat_matches >= 2:
+                                vetoed.add(cand)
+                                recalled_summary.append({"cand": cand, "veto": True, "id": h["id"]})
+                                break
                     elif float(h_body.get("reward", 0.0)) > 0.2 or (words & _POSITIVE_WORDS):
                         mem_bonus[cand] = mem_bonus.get(cand, 0.0) + 0.5 * conf
 
         # 5. Unified Active Inference + Neural TD/Actor-Critic Policy Selection
-        pool = [c for c in candidate_actions if c not in vetoed]
-        abstention_reason = "all_candidates_vetoed" if not pool else None
-        if abstention_reason is not None:
+        pool = [] if done else [c for c in candidate_actions if c not in vetoed]
+        abstention_reason = None if done else ("all_candidates_vetoed" if not pool else None)
+        if done or abstention_reason is not None:
             best_cand = None
             decision_diag = {"action": None, "total": 0.0}
         else:
@@ -944,9 +975,9 @@ class UnifiedOrganism:
                 "solved": solved,
                 "steps": ser_traj,
             })
-            if len(self._trajectory_buffer) >= 5 and len(self._trajectory_buffer) % 5 == 0:
-                self.world_model.consolidate()
             self._skills = self.skill_inducer.induce(self._trajectory_buffer)
+            if len(self.world_model._episodes) >= 16 and len(self._trajectory_buffer) % 8 == 0:
+                self.world_model.consolidate()
             self.kernel.store.log_experience({
                 "session_id": f"unified-{self.seed}",
                 "planner_mode": "unified-cortex",
@@ -978,3 +1009,13 @@ class UnifiedOrganism:
         scope_result["state_tick"] = st.tick
         self.kernel.actions.complete_episode(scope_id, scope_result)
         return episode_result
+
+    def consolidate(self) -> dict[str, Any]:
+        """Consolidate world-model abstractions and induce procedural skills."""
+        wm_report = self.world_model.consolidate()
+        if self._trajectory_buffer:
+            self._skills = self.skill_inducer.induce(self._trajectory_buffer)
+        return {
+            "world_model": wm_report,
+            "skill_count": len(self._skills),
+        }

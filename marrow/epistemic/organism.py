@@ -966,7 +966,7 @@ class CognitiveOrganism:
             return "wrong_submission"
         if step_res.terminated and not step_res.info.get("solved") and step_res.external_score < 0:
             txt = step_res.observation.text.lower()
-            if "goal" not in (prev_obs.entities if prev_obs else {}) and ("fail" in txt or "wrong" in txt):
+            if "goal" not in (prev_obs.entities if prev_obs else {}) and any(tok in txt for tok in ("fail", "wrong", "mismatch", "dispatched")):
                 return "wrong_submission"
             return "terminal_failure"
         if verb == "purify":
