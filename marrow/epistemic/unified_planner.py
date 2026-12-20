@@ -156,7 +156,7 @@ class UnifiedActiveInferencePlanner:
                     # Penalize premature argument-less decision when unverified and alternatives exist, above repeat-noop floor.
                     if not roles.get("arg") and probs.get("solved", 0.0) <= 0.5 and dec_eu <= 0.0 and belief_p < 0.65 and remaining_steps > 2:
                         pragmatic = min(pragmatic, -5.0)
-                    elif roles.get("arg") and n_eff < 1.0 and len(visited_actions) >= 2:
+                    elif dec_eu >= -5.0 and roles.get("arg") and n_eff < 1.0 and len(visited_actions) >= 2:
                         pragmatic = max(pragmatic, 2.0)
 
             if not is_decision:
