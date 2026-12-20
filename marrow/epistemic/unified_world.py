@@ -117,7 +117,21 @@ class UnifiedWorldModel:
             rew = float(step.get("reward", 0.0))
             is_sol = outcome == "solved"
             if changed or is_sol or rew >= 1.0:
-                req_items = tuple(sorted((k, str(v)) for k, v in pre.items() if isinstance(v, str) and v in ("True", "False")))
+                op_written = {dk for dm in self._op_deltas.values() for dk in dm}
+
+                def _keep_req(rk, rv):
+                    rs = str(rv)
+                    if rs in ("True", "False"):
+                        return True
+                    if rk not in op_written or not rs or len(rs) > 40:
+                        return False
+                    try:
+                        float(rs)
+                        return False
+                    except ValueError:
+                        return True
+
+                req_items = tuple(sorted((k, str(v)) for k, v in pre.items() if _keep_req(k, v)))
                 eff_items = tuple(sorted(changed.items()))
                 op_key = (step["action"], req_items, eff_items)
                 rec_op = self._operator_transitions.setdefault(op_key, {"hits": 0, "reward_sum": 0.0, "solved_hits": 0})
