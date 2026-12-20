@@ -71,7 +71,15 @@ def _record_digest(record):
     if not isinstance(record, dict):
         raise ValueError("record must be a dict")
     vec = record.get("vsa_vector")
-    norm_vec = [round(float(x), 9) for x in _chk_vec(vec, "vsa_vector")] if vec is not None else None
+    if vec is None:
+        norm_vec = None
+    elif isinstance(vec, (list, tuple)) and all(
+        not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x)
+        for x in vec
+    ):
+        norm_vec = [round(float(x), 9) for x in vec]
+    else:
+        norm_vec = [round(float(x), 9) for x in _chk_vec(vec, "vsa_vector")]
     conf = record.get("confidence", 0.5)
     conf_r = round(_chk_finite(conf, "confidence", lo=0.0, hi=1.0), 9)
     core = {
@@ -80,7 +88,7 @@ def _record_digest(record):
         "kind": str(record.get("kind", "")),
         "text": str(record.get("text", record.get("statement", ""))),
         "source": str(record.get("source", "")),
-        "body": _chk_json_clone(record.get("body", {}), "body"),
+        "body": record.get("body", {}),
         "confidence": conf_r,
         "milestone": bool(record.get("milestone", False)),
         "pinned": bool(record.get("pinned", False)),

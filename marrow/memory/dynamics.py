@@ -1,5 +1,6 @@
 """Memory dynamics: ACT-R temporal activation, Hopfield & spreading association, hybrid retrieval, prioritized replay, CLS compression/abstraction, forgetting, and labile reconsolidation."""
 
+import functools
 import math
 import re
 
@@ -22,10 +23,8 @@ _NEGATION_TOKENS = frozenset({
 _STOP_STEMS = frozenset({"the", "and", "for", "that", "this", "with", "from", "are", "was", "were", "has", "have"})
 
 
-def tokenize_stemmed(text):
-    """Deterministically tokenize and lightly stem lowercase alphanumeric terms."""
-    if not isinstance(text, str):
-        raise ValueError("text must be a str")
+@functools.lru_cache(maxsize=4096)
+def _tokenize_stemmed_cached(text):
     out = []
     for tok in _TOKEN_RE.findall(text.lower()):
         if len(tok) <= 1:
@@ -46,7 +45,14 @@ def tokenize_stemmed(text):
         elif len(stem) > 3 and stem.endswith("s") and not stem.endswith("ss"):
             stem = stem[:-1]
         out.append(stem)
-    return out
+    return tuple(out)
+
+
+def tokenize_stemmed(text):
+    """Deterministically tokenize and lightly stem lowercase alphanumeric terms."""
+    if not isinstance(text, str):
+        raise ValueError("text must be a str")
+    return list(_tokenize_stemmed_cached(text))
 
 
 def base_level_activation(access_ticks, current_tick, decay=0.5):

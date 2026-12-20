@@ -21,8 +21,27 @@ class State:
         _check_state(self)
 
 
-def _json_copy(value, field):
-    _require_json(value, field)
+def _json_copy(value, field, path="value"):
+    """Validate and deep-copy JSON-native structures in one pass."""
+    if value is None or type(value) is bool or type(value) is int or type(value) is str:
+        return value
+    if type(value) is float:
+        if not math.isfinite(value):
+            raise ValueError(f"State.{field}: {path} is not a finite JSON number")
+        return value
+    if type(value) is list:
+        return [_json_copy(item, field, f"{path}[{i}]") for i, item in enumerate(value)]
+    if type(value) is dict:
+        out = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError(
+                    f"State.{field}: {path} has a non-string key {key!r}; JSON would coerce it"
+                )
+            out[str(key)] = _json_copy(item, field, f"{path}.{key}")
+        return out
+    # Subclasses (e.g. IntEnum or custom str/list/dict) fall back to strict validation + JSON copy.
+    _require_json(value, field, path)
     try:
         return json.loads(json.dumps(value, allow_nan=False))
     except (TypeError, ValueError) as exc:
