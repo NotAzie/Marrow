@@ -750,6 +750,7 @@ class TestArchitecturalInvariants(unittest.TestCase):
 
     def test_epistemic_planners_do_not_access_private_environment_oracles(self):
         for rel in (
+            "unified_organism.py",
             "epistemic/planner.py",
             "epistemic/unified_world.py",
             "epistemic/unified_planner.py",

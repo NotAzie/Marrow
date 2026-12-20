@@ -1,4 +1,5 @@
 import base64
+import dataclasses
 import io
 import json
 import os
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 from marrow.embodiment.world import EmbodimentEnv
 from marrow.envs.base import Observation, StepResult
+from marrow.envs.catalyst_lab import CatalystLabEnv
 from marrow.envs.causal_lab import CausalLabEnv
 from marrow.tests import support
 from marrow.unified_organism import UnifiedOrganism
@@ -836,6 +838,121 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                     self.assertEqual(uo.kernel.rep._role_colors.get("goal"), "cyan")
             finally:
                 env.close()
+
+    def test_raw_text_grounding_closes_oracle_free_causal_and_catalyst_labs(self):
+        class _RawTextOnlyEnv:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def _strip(self, obs):
+                if isinstance(obs, dict):
+                    return {**obs, "entities": {}, "predicates": (), "metadata": {}}
+                return dataclasses.replace(obs, entities={}, predicates=(), metadata={})
+
+            def reset(self, *, seed=None, options=None):
+                obs, info = self._inner.reset(seed=seed, options=options)
+                return self._strip(obs), info
+
+            def step_result(self, action):
+                sr = self._inner.step_result(action)
+                return dataclasses.replace(sr, observation=self._strip(sr.observation))
+
+            def legal_actions(self):
+                return self._inner.legal_actions()
+
+        for env_cls in (CausalLabEnv, CatalystLabEnv):
+            with support.temp_dir() as root:
+                scores = {}
+                for label, use_rep in (("full", True), ("no_rep", False)):
+                    with UnifiedOrganism(
+                        data_root=root / label / "d",
+                        sandbox_root=root / label / "s",
+                        seed=17,
+                    ) as uo:
+                        for idx in range(20):
+                            uo.run_episode(
+                                _RawTextOnlyEnv(env_cls()),
+                                episode_idx=idx,
+                                seed=idx,
+                                regime="train",
+                                use_representation=use_rep,
+                            )
+                        uo.consolidate()
+                        test_rows = [
+                            uo.run_episode(
+                                _RawTextOnlyEnv(env_cls()),
+                                episode_idx=20 + idx,
+                                seed=100 + idx,
+                                regime="test",
+                                use_representation=use_rep,
+                            )
+                            for idx in range(10)
+                        ]
+                        scores[label] = (
+                            sum(1 for r in test_rows if r["solved"]),
+                            sum(r["external_score"] for r in test_rows) / len(test_rows),
+                        )
+                self.assertGreaterEqual(scores["full"][0], 7, f"{env_cls.__name__} {scores}")
+                self.assertGreater(scores["full"][1], scores["no_rep"][1], f"{env_cls.__name__} {scores}")
+
+    def test_homeostatic_drives_affect_risk_and_exit_stagnation_seed42(self):
+        with support.temp_dir() as root:
+            # 1) Hazard step triggers safety drive elevation -> anxious affect / safety selection.
+            env = _HazardTrapEnv(step_limit=4)
+            with UnifiedOrganism(data_root=root / "drv" / "d", sandbox_root=root / "drv" / "s", seed=7) as uo:
+                st = uo.load_or_init_state()
+                s0 = st.drives["safety"]
+                obs, _ = env.reset(seed=0)
+                st, info_init = uo.step(st, obs.legal_actions, obs.text, timestamp_ns=100)
+                sr = env.step("overload_valve")
+                st, info_haz = uo.step(
+                    st,
+                    ["stabilize_core", "overload_valve"],
+                    sr.observation.text,
+                    timestamp_ns=200,
+                    previous_action="overload_valve",
+                    reward=sr.reward,
+                    done=False,
+                    step_res=sr,
+                )
+                self.assertGreater(st.drives["safety"], s0)
+                self.assertEqual(info_haz["selected_drive"], "safety")
+
+            # 2) Seed 42 on EmbodimentEnv no longer stalls in 0/8 sterile loops.
+            emb = EmbodimentEnv(step_limit=35)
+            try:
+                with UnifiedOrganism(data_root=root / "s42" / "d", sandbox_root=root / "s42" / "s", seed=42) as uo:
+                    st = uo.load_or_init_state()
+                    for tr in range(8):
+                        st = uo.run_episode(emb, episode_idx=tr, state=st, regime="train", seed=tr)["state"]
+                    te = [
+                        uo.run_episode(emb, episode_idx=8 + i, state=st, regime="test", seed=100 + i)
+                        for i in range(8)
+                    ]
+                    self.assertGreaterEqual(sum(1 for r in te if r["solved"]), 6)
+            finally:
+                emb.close()
+
+    def test_gymnasium_five_tuple_env_runs_without_step_result(self):
+        class _GymFiveTupleEnv:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def reset(self, *, seed=None, options=None):
+                return self._inner.reset(seed=seed, options=options)
+
+            def step(self, action):
+                return self._inner.step(action)
+
+            def legal_actions(self):
+                return self._inner.legal_actions()
+
+        with support.temp_dir() as root:
+            with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=17) as uo:
+                res = uo.run_episode(_GymFiveTupleEnv(CausalLabEnv()), seed=0)
+                self.assertIn("affect", res["summary"])
+                self.assertIn("selected_drive", res["summary"])
+                self.assertGreaterEqual(res["steps"], 1)
 
 
 if __name__ == "__main__":

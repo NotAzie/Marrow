@@ -215,17 +215,21 @@ def classify_port_components(observation):
     }
 
 
+_RAW_KV_RE = re.compile(r"\b([a-z][a-z0-9_]*)=([a-z0-9_.-]+)\b")
+
+
 class ContrastiveTextGrounder:
-    """Unsupervised incremental predicate-slot induction from raw transition texts (zero domain lexicon)."""
+    """Unsupervised multi-entity predicate-slot induction from raw transition texts (zero domain lexicon)."""
 
     def __init__(self):
         self._verb_history = defaultdict(list)
         self._entity_key = "workspace"
-        self._slots = {}
+        self._entity_slots = {"workspace": {}}
+        self._multi_entity = False
 
     def start_episode(self, init_text, legal_actions=()):
-        """Initialize episode slot state from initial raw text and legal command verbs."""
-        self._slots = {}
+        """Initialize per-entity slot state from initial raw text and legal command signatures."""
+        arg_verbs = defaultdict(set)
         arg_counts = defaultdict(int)
         verbs = []
         for act in legal_actions:
@@ -235,23 +239,54 @@ class ContrastiveTextGrounder:
                 if v not in verbs:
                     verbs.append(v)
             if len(parts) >= 2:
-                arg_counts[parts[1].lower()] += 1
-        self._entity_key = max(arg_counts, key=arg_counts.get) if arg_counts else "workspace"
-        toks = [t for t in _RAW_WORD_RE.findall(str(init_text).lower()) if t not in _RAW_STOPWORDS and t != self._entity_key]
-        self._slots["init_sig"] = toks[-1] if toks else "init"
-        for v in verbs:
-            self._slots[f"slot_{v}"] = "unrun"
+                tok = parts[1].lower()
+                arg_counts[tok] += 1
+                if parts[0]:
+                    arg_verbs[tok].add(parts[0].lower())
+        multi_entities = sorted(tok for tok, vset in arg_verbs.items() if len(vset) >= 2)
+        self._multi_entity = len(multi_entities) >= 2
+        init_toks = _RAW_WORD_RE.findall(str(init_text).lower())
+        if multi_entities:
+            init_matches = [t for t in init_toks if t in arg_verbs and len(arg_verbs[t]) >= 2]
+            self._entity_key = init_matches[0] if init_matches else max(multi_entities, key=lambda t: arg_counts[t])
+            entity_list = multi_entities
+        else:
+            self._entity_key = max(arg_counts, key=arg_counts.get) if arg_counts else "workspace"
+            entity_list = [self._entity_key]
+
+        toks = [t for t in init_toks if t not in _RAW_STOPWORDS and t not in arg_verbs]
+        init_sig = toks[-1] if toks else "init"
+        self._entity_slots = {}
+        for ent in entity_list:
+            slots = {"init_sig": init_sig}
+            for v in verbs:
+                slots[f"slot_{v}"] = "unrun"
+            self._entity_slots[ent] = slots
         return self.entities()
 
+    def target_entity(self):
+        """Return primary inferred goal entity id when multiple entities exist."""
+        return self._entity_key if self._multi_entity else None
+
     def observe_transition(self, action, next_text):
-        """Update induced `slot.<verb>` predicates via contrastive terminal outcome token extraction."""
-        verb = str(action).split()[0].lower() if str(action).strip() else "noop"
+        """Update induced `slot.<verb>` (and structural `k=v`) predicates cleanly per target entity."""
+        parts = str(action).split()
+        verb = parts[0].lower() if parts else "noop"
+        tgt = parts[1].lower() if len(parts) >= 2 and parts[1].lower() in self._entity_slots else self._entity_key
+        slots = self._entity_slots.setdefault(tgt, {})
         v_root = verb.rstrip("e")
+        low_text = str(next_text).lower()
+        kv_pairs = [(k, v) for k, v in _RAW_KV_RE.findall(low_text) if k not in _RAW_STOPWORDS]
+        for k, v in kv_pairs:
+            slots[f"kv_{k}"] = v
+        if kv_pairs:
+            slots[f"slot_{verb}"] = "observed"
+            return self.entities()
         raw_toks = [
             t
-            for t in _RAW_WORD_RE.findall(str(next_text).lower())
+            for t in _RAW_WORD_RE.findall(low_text)
             if t not in _RAW_STOPWORDS
-            and t != self._entity_key
+            and t not in self._entity_slots
             and t != verb
             and not (len(v_root) >= 4 and t.startswith(v_root))
         ]
@@ -267,12 +302,12 @@ class ContrastiveTextGrounder:
             val = varying[-1] if varying else (raw_toks[-1] if raw_toks else "done")
         else:
             val = raw_toks[-1] if raw_toks else "done"
-        self._slots[f"slot_{verb}"] = val
+        slots[f"slot_{verb}"] = val
         return self.entities()
 
     def entities(self):
-        """Return structured entity map built solely from induced text slots."""
-        return {self._entity_key: dict(self._slots)}
+        """Return structured per-entity slot map built solely from induced text slots."""
+        return {ent: dict(slots) for ent, slots in self._entity_slots.items()}
 
 
 _MOVE_TO_RE = re.compile(r"you move (?:through the door )?to the ([^.\n]+)\.", re.IGNORECASE)

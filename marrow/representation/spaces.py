@@ -242,7 +242,19 @@ class LatentSpace:
         self._m2 = m2
         self._cov_m2 = cov_m2
         self._W = W
-        self._orthonormalize()
+        needs_ortho = False
+        for i, row_i in enumerate(self._W):
+            if abs(sum(v * v for v in row_i) - 1.0) > 1e-10:
+                needs_ortho = True
+                break
+            for j in range(i):
+                if abs(sum(a * b for a, b in zip(row_i, self._W[j]))) > 1e-10:
+                    needs_ortho = True
+                    break
+            if needs_ortho:
+                break
+        if needs_ortho:
+            self._orthonormalize()
 
 
 class SymbolicSpace:

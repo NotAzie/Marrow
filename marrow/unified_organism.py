@@ -6,13 +6,13 @@ import math
 from pathlib import Path
 from types import SimpleNamespace
 
+from marrow.core.drives import affect, decay, resolve_conflict, satisfy
 from marrow.core.state import State
 from marrow.epistemic.abstraction import SkillInducer
 from marrow.epistemic.beliefs_v2 import BOCPDTrustEngine
 from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
 from marrow.epistemic.text_grounding import (
-    ContrastiveTextGrounder,
     _init_sw_belief,
     _outcome_label,
     _update_sw_belief,
@@ -212,7 +212,6 @@ class UnifiedOrganism:
         self.beliefs = BOCPDTrustEngine()
         self.counterfactual = CounterfactualEngine()
         self.skill_inducer = SkillInducer(min_support=2)
-        self.text_grounder = ContrastiveTextGrounder()
         self._skills = []
         self._trajectory_buffer = []
         self._rel_token_rewards = {}
@@ -231,9 +230,13 @@ class UnifiedOrganism:
     def close(self):
         self.kernel.close()
 
+    @property
+    def text_grounder(self):
+        return self.kernel.rep.text_grounder
+
     def load_or_init_state(self):
         """Restore cortices, world model, causal graph, trust calibration, and state from durable store."""
-        st = self.kernel.load_or_init_state()
+        st = self.kernel.load_or_init_state(default_drives={"curiosity": 0.45, "safety": 0.25, "energy": 0.35})
         self.kernel.rep = RepresentationCortex(latent_dim=self.latent_dim, vsa_dim=256, seed=self.seed)
         self.kernel.mem = MemoryCortex(working_capacity=6, vsa_dim=64, seed=self.seed)
         self.kernel.learner = LearningCortex(obs_dim=self.obs_dim, latent_dim=self.latent_dim, n_actions=self.n_actions, n_clusters=4, seed=self.seed)
@@ -379,12 +382,12 @@ class UnifiedOrganism:
             obs_vec = None
 
         has_native_entities = bool(obs_obj["entities"])
-        if not has_native_entities and self._ground_raw_text:
-            if previous_action is not None:
-                self.text_grounder.observe_transition(previous_action, text_obs)
-            grounded = self.text_grounder.entities()
+        if not has_native_entities and self._ground_raw_text and use_representation:
+            grounded, inferred_target = rc.ground_text_step(previous_action, text_obs)
             if isinstance(grounded, dict) and grounded:
                 obs_obj["entities"] = dict(grounded)
+            if inferred_target and "target" not in obs_obj["metadata"]:
+                obs_obj["metadata"]["target"] = inferred_target
 
         if obs_vec is None:
             obs_vec = [0.0] * self.obs_dim
@@ -393,7 +396,11 @@ class UnifiedOrganism:
                 obs_vec[slot] = _clamp(obs_vec[slot] + 0.25, -1.0, 1.0)
 
         # 3. Memory Capture + World/Learning Transition Attribution
-        mem_tick = max(int(cur_st.tick), max((e.tick for e in mem.autobiography._entries), default=0))
+        mem_tick = max(
+            int(cur_st.tick),
+            max((e.tick for e in mem.autobiography._entries), default=0),
+            max((r["access_ticks"][-1] for r in mem.temporal._records.values() if r.get("access_ticks")), default=0),
+        )
         salience = min(1.0, max(0.3, 0.5 + 0.4 * abs(float(reward))))
         if scene.get("anomalies"):
             salience = max(salience, 0.9)
@@ -442,7 +449,7 @@ class UnifiedOrganism:
                 "post_features": post_feats,
                 "outcome_label": out_lbl,
                 "reward": float(reward),
-                "external_score": float(step_res.external_score) if step_res is not None else float(reward),
+                "external_score": float(step_res.external_score) if hasattr(step_res, "external_score") else float(reward),
             })
             # Standalone single steps (snapshot_states=True) update HypothesisEngine immediately;
             # full episodes ingest once via world_model.observe_episode() to avoid double counting.
@@ -495,6 +502,40 @@ class UnifiedOrganism:
                 )
                 if s2 != s1:
                     lrn.td_rl.update(prev_vec, s2, float(reward), next_x=obs_vec, done=bool(done))
+
+        # 3b. Homeostatic Drives, Functional Affect, & Stagnation Tracking
+        raw_drives = {
+            str(k): min(1.0, max(0.0, float(v)))
+            for k, v in (cur_st.drives or {"curiosity": 0.6, "safety": 0.3, "energy": 0.4}).items()
+        }
+        for req_k, req_def in (("curiosity", 0.5), ("safety", 0.25), ("energy", 0.35)):
+            raw_drives.setdefault(req_k, req_def)
+        drives = decay(raw_drives, 0.25)
+        ep_ctx = dict(episode_context or {})
+        stagnant_sa = ep_ctx.get("stagnant_state_actions")
+        if previous_action is not None:
+            rew_f = float(reward)
+            if rew_f <= -0.5 or scene.get("anomalies"):
+                drives["safety"] = min(1.0, drives["safety"] + 0.35)
+            elif rew_f >= 0.5:
+                drives = satisfy(drives, "curiosity", 0.15)
+                drives = satisfy(drives, "safety", 0.10)
+                if "competence" in drives:
+                    drives = satisfy(drives, "competence", 0.15)
+            elif prev_obj["entities"] == obs_obj["entities"] and rew_f <= 0.0:
+                drives["curiosity"] = min(1.0, drives["curiosity"] + 0.12)
+                if isinstance(stagnant_sa, set):
+                    stagnant_sa.add((previous_action, tuple(sorted(pre_feats.items()))))
+            if lrn_out.get("pred_error", 0.0) > 0.25:
+                drives["curiosity"] = min(1.0, drives["curiosity"] + 0.10)
+        aff_label = affect(drives)
+        drive_conflict = resolve_conflict(drives)
+        risk_scale = 1.0 + (
+            0.40 * drives.get("safety", 0.0)
+            if (aff_label == "anxious" or drive_conflict["selected"] == "safety")
+            else 0.0
+        )
+        drive_ep_scale = 1.20 if aff_label in ("curious", "bored", "frustrated") else 1.0
 
         # 4. Precondition-Aware Semantic/Episodic Memory Hazard Vetoing & False-Memory Screening
         vetoed = set()
@@ -612,13 +653,15 @@ class UnifiedOrganism:
                 "matched_skills": self.skill_inducer.match_skills(obs_obj, self._skills),
                 "episode_actions": ep_ctx.get("episode_actions", []),
                 "episode_state_actions": ep_ctx.get("episode_state_actions", set()),
+                "stagnant_state_actions": stagnant_sa if isinstance(stagnant_sa, set) else set(),
                 "visited_rooms": ep_ctx.get("visited_rooms", set()),
                 "sw_belief": ep_ctx.get("sw_belief"),
                 "rel_token_rewards": self._rel_token_rewards,
                 "step_limit": ep_ctx.get("step_limit", 20),
                 "is_learning": bool(use_learning and not (is_stateless and any(self._action_stats.get(str(c), (0.0, 0))[0] > 0 for c in pool))),
                 "learning_scores": learning_scores,
-                "epistemic_scale": float(ep_ctx.get("epistemic_scale", 1.0)),
+                "epistemic_scale": float(ep_ctx.get("epistemic_scale", 1.0)) * drive_ep_scale,
+                "risk_scale": risk_scale,
             }
             decision_diag = self.planner.select_action(obs_obj, pool, context=plan_ctx)
             best_cand = decision_diag["action"]
@@ -653,9 +696,11 @@ class UnifiedOrganism:
             "learning": lrn.summary() if snapshot_states else {"steps": lrn.steps},
             "world_model_rules": len(self.world_model._operator_transitions),
             "consolidation_abstractions": len(con_report["abstractions"]) if con_report else 0,
+            "affect": aff_label,
+            "selected_drive": drive_conflict["selected"],
         }
         next_st = State(
-            drives=cur_st.drives,
+            drives=drives,
             memory_ref=cur_st.memory_ref,
             self_model=new_sm,
             goal_queue=cur_st.goal_queue,
@@ -671,6 +716,8 @@ class UnifiedOrganism:
             "learning_step": lrn_out,
             "obs_vec": obs_vec,
             "planner_total": decision_diag.get("total", 0.0),
+            "affect": aff_label,
+            "selected_drive": drive_conflict["selected"],
         }
         return next_st, info
 
@@ -902,8 +949,8 @@ class UnifiedOrganism:
         init_cands, init_txt, _, _, init_rgb, init_touch = self._unpack_obs(obs, env=env)
         has_raw_sensors = init_rgb is not None or init_touch is not None
         self._ground_raw_text = (not has_raw_sensors) and isinstance(entities, dict) and not entities
-        if self._ground_raw_text:
-            self.text_grounder.start_episode(init_txt, init_cands)
+        if self._ground_raw_text and use_representation:
+            self.kernel.rep.start_text_episode(init_txt, init_cands)
         sw_belief = _init_sw_belief(obs) if (not has_raw_sensors and isinstance(entities, dict) and "goal" in entities) else None
         visited_rooms = set(sw_belief["visited_rooms"]) if sw_belief else set()
 
@@ -921,6 +968,7 @@ class UnifiedOrganism:
         termination_reason = "environment_done"
         episode_actions = []
         episode_state_actions = set()
+        stagnant_state_actions = set()
         dom_auth = self.kernel.domain_authorized(st, env_id)
         refl_pol = self.kernel._safe_reflection_policy(st)
         epistemic_scale = (
@@ -948,6 +996,7 @@ class UnifiedOrganism:
                 "target_belief_p": cur_belief_p,
                 "episode_actions": episode_actions,
                 "episode_state_actions": episode_state_actions,
+                "stagnant_state_actions": stagnant_state_actions,
                 "visited_rooms": visited_rooms,
                 "sw_belief": sw_belief,
                 "step_limit": step_limit,
@@ -1052,21 +1101,21 @@ class UnifiedOrganism:
                 )
                 veto_count += len(fin_info["vetoed"])
 
-        oracle = env.oracle_metrics() if callable(getattr(env, "oracle_metrics", None)) else {}
-        if isinstance(oracle, dict) and oracle:
-            solved = bool(oracle.get("solved", solved))
-            destroyed = bool(oracle.get("destroyed", destroyed))
-            external_score = float(oracle.get("external_score", external_score))
-            true_latent = oracle.get("true_latent", oracle.get("true_conductive"))
-            if true_latent is not None:
-                self.beliefs.verify_against_reality(prop_id, bool(true_latent))
+        if self._active_traj:
+            last_step = self._active_traj[-1]
+            if last_step["outcome_label"] in ("solved", "wrong_submission"):
+                _, last_roles = extract_action_schema(last_step["action"])
+                last_arg = last_roles.get("arg")
+                if last_arg is not None:
+                    inferred_true_conductive = (last_arg == "conductive") if solved else (last_arg != "conductive")
+                    self.beliefs.verify_against_reality(prop_id, bool(inferred_true_conductive))
 
         if self._active_traj and use_learning:
             ep_id = f"unified:{env_id}:s{ep_seed}:v{episode_idx}:t{st.tick}"
             self.world_model.observe_episode(
                 self._active_traj,
                 solved=solved,
-                oracle=oracle if isinstance(oracle, dict) else {},
+                oracle={},
                 episode_id=ep_id,
             )
             ser_traj = [
@@ -1098,7 +1147,7 @@ class UnifiedOrganism:
                 "variation": int(episode_idx),
                 "final_tick": st.tick,
                 "solved": solved,
-                "oracle": oracle if isinstance(oracle, dict) else {},
+                "oracle": {"solved": solved, "destroyed": destroyed, "external_score": external_score},
                 "trajectory": ser_traj,
             })
             st = self.kernel.calibration_observe(st, env_id, (last_pred_conf, 1 if solved else 0))
@@ -1170,7 +1219,7 @@ class UnifiedOrganism:
 
     def diagnostics(self):
         """Return unified epistemic, causal, counterfactual, skill, and calibration summary."""
-        st = self.kernel.load_or_init_state()
+        st = self.kernel.load_or_init_state(default_drives={"curiosity": 0.45, "safety": 0.25, "energy": 0.35})
         return {
             "tick": st.tick,
             "drives": dict(st.drives),

@@ -48,6 +48,8 @@ class UnifiedActiveInferencePlanner:
         matched_skills = context.get("matched_skills", [])
         visited_actions = set(context.get("episode_actions", ()))
         visited_state_actions = set(context.get("episode_state_actions", ()))
+        stagnant_sa = set(context.get("stagnant_state_actions", ()))
+        eff_risk_penalty = self.risk_penalty * float(context.get("risk_scale", 1.0))
         visited_rooms = set(context.get("visited_rooms", ()))
         is_learning = bool(context.get("is_learning", False))
         rel_token_rewards = context.get("rel_token_rewards") or {}
@@ -137,7 +139,7 @@ class UnifiedActiveInferencePlanner:
             if world_model is not None:
                 emp_destroy = max(emp_destroy, world_model.empirical_hazard_risk(verb, target_feats))
             risk = action_risk_cost(
-                observation, verb, safety["status"], emp_destroy, self.risk_penalty
+                observation, verb, safety["status"], emp_destroy, eff_risk_penalty
             )
 
             # 2. Learned pragmatic value (if terminal decision action) + learned sensor EIG.
@@ -157,7 +159,7 @@ class UnifiedActiveInferencePlanner:
                     if not roles.get("arg") and probs.get("solved", 0.0) <= 0.5 and dec_eu <= 0.0 and belief_p < 0.65 and remaining_steps > 2:
                         pragmatic = min(pragmatic, -5.0)
                     elif dec_eu >= -5.0 and roles.get("arg") and n_eff < 1.0 and len(visited_actions) >= 2:
-                        pragmatic = max(pragmatic, 2.0)
+                        pragmatic = max(pragmatic, 5.0)
 
             if not is_decision:
                 # Learned social source query information value (generic across informant channels).
@@ -197,7 +199,11 @@ class UnifiedActiveInferencePlanner:
                 if eig_raw < 0.05 and pred.get("status") == "unknown" and not sa_seen:
                     if is_learning:
                         if not on_goal:
-                            eig_raw = 0.03
+                            if isinstance(raw_entities, dict) and target in raw_entities:
+                                eig_raw = 0.0
+                                pragmatic -= 15.0
+                            else:
+                                eig_raw = 0.03
                         elif is_untargeted_ctrl:
                             eig_raw = 0.32 if g_sa == 0 else 0.16
                         else:
@@ -207,6 +213,8 @@ class UnifiedActiveInferencePlanner:
 
                 if (sa_seen or action in visited_actions) and eig_raw < 0.05 and float(learning_scores.get(action, 0.0)) <= 0.5:
                     pragmatic -= 12.0
+                if (action, state_sig) in stagnant_sa:
+                    pragmatic -= 8.0
 
                 # During active learning, ensure under-sampled safe operators get calibrated cleanly!
                 if is_learning and world_model is not None and on_goal and not sa_seen and risk < self.risk_penalty * 0.15:

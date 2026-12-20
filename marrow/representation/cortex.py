@@ -1,6 +1,7 @@
 """Unified Phase 4 RepresentationCortex bridging Phase 3 perception, vector-symbolic bindings, graphs, and schemas. Contract: contracts/representation/cortex.md"""
 
 import math
+from marrow.epistemic.text_grounding import ContrastiveTextGrounder
 from marrow.representation.graphs import EpisodicTraceStore, KnowledgeGraph, StateAbstractor
 from marrow.representation.schemas import ProcedureInducer, SchemaLibrary
 from marrow.representation.spaces import ConceptSpace, LatentSpace, SymbolicSpace, SymbolTable
@@ -25,6 +26,7 @@ class RepresentationCortex:
         self._was_holding = False
         self._last_block_pos = None
         self._role_colors = {}
+        self.text_grounder = ContrastiveTextGrounder()
 
     @staticmethod
     def _extract_feature_vec(scene_percept):
@@ -396,6 +398,24 @@ class RepresentationCortex:
                 "anomaly": bool(scene_percept.get("anomalies")),
             }
         return belief
+
+    def start_text_episode(self, init_text, legal_actions=()):
+        """Initialize symbolic text-slot grounding in RepresentationCortex for text-only episodes."""
+        ents = self.text_grounder.start_episode(init_text, legal_actions)
+        for ent_id in ents:
+            self.symbols.intern(str(ent_id), sym_type="entity")
+            self.graph.add_node(str(ent_id), kind="text_entity", level=1, attrs=dict(ents[ent_id]))
+        return ents
+
+    def ground_text_step(self, previous_action, text_obs):
+        """Advance text-slot representation on a transition and update graph/symbol tables."""
+        if previous_action is not None:
+            self.text_grounder.observe_transition(previous_action, text_obs)
+        ents = self.text_grounder.entities()
+        for ent_id, attrs in ents.items():
+            self.symbols.intern(str(ent_id), sym_type="entity")
+            self.graph.add_node(str(ent_id), kind="text_entity", level=1, attrs=dict(attrs))
+        return ents, self.text_grounder.target_entity()
 
     def ingest_episode(self, episode_id, steps, outcome="unknown", solved=False, timestamp_ns=0, causal_edges=None):
         """Atomically record trajectory, induce lifted `ProceduralSchema` macros, and sync causal edges."""

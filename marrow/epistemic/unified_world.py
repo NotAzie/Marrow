@@ -42,6 +42,7 @@ class UnifiedWorldModel:
         self._decision_alignment = defaultdict(lambda: [0.0, 0.0, 0.0])
         self._decision_verbs = set()
         self._decision_has_latent_arg = False
+        self._inferred_pos_labels = {}
         # Domain-agnostic symbolic forward operator rules: (action, changed_pre_items) -> {changed_post_items, hits, reward_sum, solved_hits}
         self._operator_transitions = {}
         self._sa_counts = defaultdict(int)
@@ -56,6 +57,7 @@ class UnifiedWorldModel:
         self._decision_alignment = defaultdict(lambda: [0.0, 0.0, 0.0])
         self._decision_verbs = set()
         self._decision_has_latent_arg = False
+        self._inferred_pos_labels = {}
         self._operator_transitions = {}
         self._sa_counts = defaultdict(int)
 
@@ -75,9 +77,11 @@ class UnifiedWorldModel:
 
         if true_z is None and trajectory:
             last = trajectory[-1]
-            _, l_roles = extract_action_schema(last["action"])
+            l_verb, l_roles = extract_action_schema(last["action"])
             arg = l_roles.get("arg")
             pos_lbl = oracle.get("positive_label")
+            if pos_lbl is None and arg is not None and last["outcome_label"] in ("solved", "wrong_submission"):
+                pos_lbl = self._inferred_pos_labels.setdefault(l_verb, arg)
             if pos_lbl is not None and arg is not None and last["outcome_label"] in ("solved", "wrong_submission"):
                 true_z = (arg == pos_lbl) if solved else (arg != pos_lbl)
 
@@ -151,8 +155,13 @@ class UnifiedWorldModel:
                     self._decision_has_latent_arg = True
                 rec = self._decision_alignment[(verb, arg)]
                 rec[2] += 1.0
-                if true_z is not None and outcome == "solved":
-                    rec[1 if bool(true_z) else 0] += 1.0
+                if true_z is not None:
+                    if outcome == "solved":
+                        rec[1 if bool(true_z) else 0] += 1.0
+                    elif outcome == "wrong_submission":
+                        verb_args = {a for (v, a) in self._decision_alignment if v == verb and a}
+                        if len(verb_args) <= 2:
+                            rec[0 if bool(true_z) else 1] += 1.0
                 # For mutable-workspace decisions without fixed latent Z, correlate pre-state attrs with solved!
                 if true_z is None:
                     sol_idx = 1 if outcome == "solved" else 0
