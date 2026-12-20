@@ -838,5 +838,16 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 env.close()
 
 
+class TestUnifiedOrganismAnnotations(unittest.TestCase):
+    def test_module_and_public_annotations_resolve(self):
+        """Guards against missing typing imports in the unified organism module."""
+        import typing
+
+        from marrow.unified_organism import UnifiedOrganism
+
+        hints = typing.get_type_hints(UnifiedOrganism.consolidate)
+        self.assertEqual(hints.get("return"), dict[str, typing.Any])
+
+
 if __name__ == "__main__":
     unittest.main()
