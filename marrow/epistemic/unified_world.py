@@ -598,17 +598,36 @@ class UnifiedWorldModel:
             return None
         legal_set = set(legal_actions)
         # Collect compact boolean/discrete precondition-effect rules per action.
-        has_solved_rule = any(meta["solved_hits"] > 0 for meta in self._operator_transitions.values())
+        def _reliable_solve(op_act, meta):
+            cnt = max(1, int(meta.get("count", 1)))
+            hits = int(meta.get("solved_hits", 0))
+            if hits <= 0 or (hits / cnt) < 0.5:
+                return False
+            if hits >= 2:
+                return True
+            # A 1-shot solve is only trusted if the same operator has not failed elsewhere.
+            total_fails = sum(
+                max(0, int(m.get("count", 0)) - int(m.get("solved_hits", 0)))
+                for k, m in self._operator_transitions.items()
+                if k[0] == op_act
+            )
+            op_verb, op_roles = extract_action_schema(op_act)
+            dec_stats = self._decision_alignment.get((op_verb, op_roles.get("arg") or ""))
+            if dec_stats is not None and dec_stats[2] > hits:
+                return False
+            return total_fails == 0
+
+        has_solved_rule = any(_reliable_solve(k[0], meta) for k, meta in self._operator_transitions.items())
         if not has_solved_rule:
             return None
 
         start = tuple(sorted((k, str(v)) for k, v in state_feats.items()))
-        if any(op_act in legal_set and req == tuple(sorted((k, str(v)) for k, v in state_feats.items() if k in dict(req))) and meta["solved_hits"] > 0
+        if any(op_act in legal_set and req == tuple(sorted((k, str(v)) for k, v in state_feats.items() if k in dict(req))) and _reliable_solve(op_act, meta)
                for (op_act, req, _), meta in self._operator_transitions.items()
                if all(state_feats.get(rk) == rv for rk, rv in req)):
             # Direct 1-step terminal solve available right now
             for (op_act, req, _), meta in self._operator_transitions.items():
-                if op_act in legal_set and meta["solved_hits"] > 0 and all(str(state_feats.get(rk)) == rv for rk, rv in req):
+                if op_act in legal_set and _reliable_solve(op_act, meta) and all(str(state_feats.get(rk)) == rv for rk, rv in req):
                     return [op_act]
 
         from collections import deque
@@ -625,7 +644,7 @@ class UnifiedWorldModel:
                     continue
                 if not all(str(cur_map.get(rk)) == rv for rk, rv in req):
                     continue
-                if meta["solved_hits"] > 0:
+                if _reliable_solve(op_act, meta):
                     return path + [op_act]
                 if not eff:
                     continue

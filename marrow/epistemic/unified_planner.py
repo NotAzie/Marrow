@@ -200,6 +200,8 @@ class UnifiedActiveInferencePlanner:
                     v_cnt = world_model.verb_experience_count(verb)
                     if v_cnt < 3:
                         eig_raw = max(eig_raw, 0.55)
+                        if v_cnt == 0 and not roles.get("target") and not roles.get("arg") and risk > 0.0 and (len(visited_actions) >= 2 or remaining_steps <= 3):
+                            pragmatic += risk
                     # Boost state-changing operators whose successor unlocks an uncalibrated operator!
                     sim_feats = world_model.simulate_step(target_feats, action)
                     if sim_feats != target_feats:
@@ -271,7 +273,7 @@ class UnifiedActiveInferencePlanner:
                         if max_diag_eig < 0.45:
                             pragmatic = max(pragmatic, 20.0)
                             eig_raw = max(eig_raw, 0.62)
-                    elif not is_learning and dec_eu >= 0.0 and belief_p >= 0.48 and len(visited_actions) >= 1 and max_diag_eig < 0.45:
+                    elif not is_learning and (dec_eu > 0.0 or probs.get("solved", 0.0) > 0.5 or remaining_steps <= 2) and belief_p >= 0.48 and len(visited_actions) >= 1 and max_diag_eig < 0.45:
                         pragmatic = max(pragmatic, 25.0)
 
             if any(s["steps"][0]["verb"] == verb for s in matched_skills if s.get("steps")):
