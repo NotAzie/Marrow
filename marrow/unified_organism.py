@@ -311,30 +311,24 @@ class UnifiedOrganism:
                 effector_pos=(0.5, 0.5) if effector_pos is None else effector_pos,
             )
             obs_obj = _make_obs_dict(raw_observation, text_obs, candidate_actions, cur_st.tick, scene, lidar_ranges)
-            has_native_entities = bool(obs_obj["entities"])
-
-            if not obs_obj["entities"] and self._ground_raw_text:
-                if previous_action is not None:
-                    self.text_grounder.observe_transition(previous_action, text_obs)
-                grounded = self.text_grounder.entities()
-                if isinstance(grounded, dict) and grounded:
-                    obs_obj["entities"] = dict(grounded)
-
-            # 2. Neuro-Symbolic Representation Encoding
             rep_info = rc.encode_scene(scene)
             obs_vec = _extract_feature_vec(scene, rep_info, self.obs_dim, self.latent_dim)
         else:
             scene = {"step": cur_st.tick, "anomalies": (), "fused": None, "tracked_objects": (), "events": ()}
             obs_obj = _make_obs_dict(raw_observation, text_obs, candidate_actions, cur_st.tick, scene, None)
-            has_native_entities = bool(obs_obj["entities"])
-            if not obs_obj["entities"] and self._ground_raw_text:
-                if previous_action is not None:
-                    self.text_grounder.observe_transition(previous_action, text_obs)
-                grounded = self.text_grounder.entities()
-                if isinstance(grounded, dict) and grounded:
-                    obs_obj["entities"] = dict(grounded)
+            obs_vec = None
+
+        has_native_entities = bool(obs_obj["entities"])
+        if not has_native_entities and self._ground_raw_text:
+            if previous_action is not None:
+                self.text_grounder.observe_transition(previous_action, text_obs)
+            grounded = self.text_grounder.entities()
+            if isinstance(grounded, dict) and grounded:
+                obs_obj["entities"] = dict(grounded)
+
+        if obs_vec is None:
             obs_vec = [0.0] * self.obs_dim
-            for idx_k, (fk, fv) in enumerate(sorted(extract_factored_features(obs_obj).items())):
+            for fk, fv in sorted(extract_factored_features(obs_obj).items()):
                 slot = int.from_bytes(hashlib.sha256(f"{fk}={fv}".encode("utf-8")).digest()[:2], "big") % self.obs_dim
                 obs_vec[slot] = _clamp(obs_vec[slot] + 0.25, -1.0, 1.0)
 

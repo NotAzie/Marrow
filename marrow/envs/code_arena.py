@@ -355,7 +355,7 @@ class CodeArenaEnv(ConsequentialEnv):
             "PYTHONDONTWRITEBYTECODE": "1",
         }
         proc = subprocess.run(
-            [sys.executable, "-B", "-E", "-s", str(script_path)],
+            [sys.executable, "-B", "-E", "-s", script_path.name],
             cwd=str(script_path.parent),
             env=clean_env,
             preexec_fn=cls._limit_child,
@@ -363,7 +363,7 @@ class CodeArenaEnv(ConsequentialEnv):
             text=True,
             timeout=5,
         )
-        output = (proc.stdout + proc.stderr).strip() or ("ok" if proc.returncode == 0 else "failed")
+        output = (proc.stdout + proc.stderr).replace(str(script_path.parent), "<workdir>").strip() or ("ok" if proc.returncode == 0 else "failed")
         return proc.returncode == 0, output[:240]
 
     def _build_observation(self, text):

@@ -569,6 +569,26 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
             finally:
                 env_abl.close()
 
+    def test_code_arena_observations_and_traces_are_tempdir_deterministic(self):
+        from marrow.envs.code_arena import CodeArenaEnv
+
+        runs = []
+        for _ in range(2):
+            with support.temp_dir() as root:
+                env = CodeArenaEnv(step_limit=15)
+                try:
+                    with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=20261204) as uo:
+                        st = uo.load_or_init_state()
+                        res = []
+                        for v in range(6):
+                            r = uo.run_episode(env, episode_idx=v, state=st, regime="train", seed=20261204)
+                            st = r["state"]
+                            res.append((r["solved"], r["external_score"], r["steps"]))
+                        runs.append(res)
+                finally:
+                    env.close()
+        self.assertEqual(runs[0], runs[1])
+
 
 if __name__ == "__main__":
     unittest.main()
