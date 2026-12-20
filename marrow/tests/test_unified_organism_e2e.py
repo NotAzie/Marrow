@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from marrow.embodiment.world import EmbodimentEnv
+from marrow.envs.base import Observation, StepResult
 from marrow.envs.causal_lab import CausalLabEnv
 from marrow.tests import support
 from marrow.unified_organism import UnifiedOrganism
@@ -585,6 +586,171 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                             st = r["state"]
                             res.append((r["solved"], r["external_score"], r["steps"]))
                         runs.append(res)
+                finally:
+                    env.close()
+        self.assertEqual(runs[0], runs[1])
+
+    def test_perception_and_representation_ablations_degrade_embodied_cognition(self):
+        class _RawSensorOnlyEnv:
+            env_id = "embodiment_world"
+
+            def __init__(self, step_limit=30):
+                self._inner = EmbodimentEnv(step_limit=step_limit)
+                self.step_limit = step_limit
+
+            @staticmethod
+            def _strip(obs):
+                return Observation(
+                    env_id=obs.env_id,
+                    variation=obs.variation,
+                    step=obs.step,
+                    text="",
+                    entities={},
+                    predicates=(),
+                    legal_actions=obs.legal_actions,
+                    metadata=obs.metadata,
+                )
+
+            def legal_actions(self):
+                return self._inner.legal_actions()
+
+            def reset(self, *, seed=None, options=None):
+                obs, info = self._inner.reset(seed=seed, options=options)
+                return self._strip(obs), info
+
+            def observe(self):
+                return self._strip(self._inner.observe())
+
+            def step(self, action):
+                res = self._inner.step(action)
+                return StepResult(
+                    observation=self._strip(res.observation),
+                    reward=res.reward,
+                    external_score=res.external_score,
+                    terminated=res.terminated,
+                    truncated=res.truncated,
+                    info=res.info,
+                )
+
+            def oracle_metrics(self):
+                return self._inner.oracle_metrics()
+
+            def close(self):
+                return self._inner.close()
+
+        with support.temp_dir() as root:
+            # 1) On standard EmbodimentEnv, disabling either PerceptualCortex or RepresentationCortex collapses performance.
+            scores = {}
+            for label, up, ur in (("full", True, True), ("no_percept", False, True), ("no_rep", True, False)):
+                env = EmbodimentEnv(step_limit=30)
+                try:
+                    with UnifiedOrganism(data_root=root / label / "d", sandbox_root=root / label / "s", seed=7) as uo:
+                        st = uo.load_or_init_state()
+                        res = []
+                        for v in range(8):
+                            r = uo.run_episode(
+                                env, episode_idx=v, state=st, regime="train", seed=7,
+                                use_perception=up, use_representation=ur,
+                            )
+                            st = r["state"]
+                            res.append(r)
+                        scores[label] = (
+                            sum(1 for r in res if r["solved"]),
+                            sum(r["external_score"] for r in res) / len(res),
+                        )
+                finally:
+                    env.close()
+
+            self.assertGreaterEqual(scores["full"][0], 6)
+            self.assertLessEqual(scores["no_percept"][0], 2)
+            self.assertLessEqual(scores["no_rep"][0], 2)
+            self.assertGreater(scores["full"][1], scores["no_percept"][1] + 30.0)
+            self.assertGreater(scores["full"][1], scores["no_rep"][1] + 30.0)
+
+            # 2) Adversarial raw-sensor wrapper (empty text, empty entities, empty predicates) still solves via Perception->Representation
+            #    while NO_PERCEPT and NO_REP fail.
+            raw_scores = {}
+            for label, up, ur in (("full", True, True), ("no_percept", False, True), ("no_rep", True, False)):
+                env_raw = _RawSensorOnlyEnv(step_limit=30)
+                try:
+                    with UnifiedOrganism(data_root=root / f"raw_{label}" / "d", sandbox_root=root / f"raw_{label}" / "s", seed=17) as uo:
+                        st = uo.load_or_init_state()
+                        res = []
+                        for v in range(8):
+                            r = uo.run_episode(
+                                env_raw, episode_idx=v, state=st, regime="train", seed=17,
+                                use_perception=up, use_representation=ur,
+                            )
+                            st = r["state"]
+                            res.append(r)
+                        raw_scores[label] = sum(1 for r in res if r["solved"])
+                finally:
+                    env_raw.close()
+
+            self.assertGreaterEqual(raw_scores["full"], 5)
+            self.assertEqual(raw_scores["no_percept"], 0)
+            self.assertEqual(raw_scores["no_rep"], 0)
+
+    def test_embodied_object_permanence_under_gripper_occlusion_and_release(self):
+        with support.temp_dir() as root:
+            env = EmbodimentEnv(step_limit=20)
+            try:
+                with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=7) as uo:
+                    st = uo.load_or_init_state()
+                    obs, _ = env.reset(seed=7, options={"variation": 0})
+                    seq = ("ik_move_to_block", "grasp", "ik_move_to_goal", "release")
+                    beliefs = []
+                    for step_i in range(5):
+                        _, txt, lidar, ee_xy, rgb_frame, touch_frames = uo._unpack_obs(obs, env=env)
+                        self.assertIsNotNone(rgb_frame)
+                        self.assertIsNotNone(touch_frames)
+                        self.assertNotIn("block_xy", obs.metadata)
+                        scene = uo.kernel.cortex.process_step(
+                            timestamp_ns=(step_i + 1) * 100_000_000,
+                            dt_s=0.1,
+                            rgb_frame=rgb_frame,
+                            lidar_ranges=lidar,
+                            touch_frames=touch_frames,
+                            text=txt,
+                            effector_pos=ee_xy,
+                        )
+                        rep = uo.kernel.rep.encode_scene(scene)
+                        bel = rep["belief_entities"]
+                        beliefs.append(bel)
+                        # Under gripper occlusion over the red block, the occluded red track must retain red identity
+                        # and belief must track ground truth ee.at_block without simulator shortcut access.
+                        if step_i == 1:
+                            red_occ = [
+                                t for t in scene["tracked_objects"]
+                                if (t.get("meta") or {}).get("color") == "red" and t.get("occluded")
+                            ]
+                            self.assertTrue(red_occ)
+                            self.assertTrue(bel["ee"]["at_block"])
+                        if step_i < len(seq):
+                            res = env.step(seq[step_i])
+                            obs = res.observation
+                    self.assertFalse(beliefs[0]["ee"]["at_block"])
+                    self.assertTrue(beliefs[1]["ee"]["at_block"])
+                    self.assertTrue(beliefs[2]["ee"]["holding"])
+                    self.assertTrue(beliefs[3]["ee"]["at_goal"])
+                    self.assertTrue(beliefs[4]["block"]["at_goal"])
+            finally:
+                env.close()
+
+    def test_embodied_closed_loop_is_tempdir_deterministic(self):
+        runs = []
+        for _ in range(2):
+            with support.temp_dir() as root:
+                env = EmbodimentEnv(step_limit=30)
+                try:
+                    with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=7) as uo:
+                        st = uo.load_or_init_state()
+                        ep_rows = []
+                        for v in range(8):
+                            r = uo.run_episode(env, episode_idx=v, state=st, regime="train", seed=7)
+                            st = r["state"]
+                            ep_rows.append((r["solved"], round(r["external_score"], 4), r["steps"]))
+                        runs.append(ep_rows)
                 finally:
                     env.close()
         self.assertEqual(runs[0], runs[1])

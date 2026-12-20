@@ -185,10 +185,23 @@ class UnifiedActiveInferencePlanner:
                         eig_raw = 0.0
                         pragmatic -= 12.0
 
+                is_latent_domain = bool(world_model._decision_has_latent_arg) if world_model is not None else False
+                is_untargeted_ctrl = bool(not is_latent_domain and not roles)
+                g_sa = (
+                    world_model.state_action_experience_count(action, target_feats)
+                    if world_model is not None and is_untargeted_ctrl
+                    else 0
+                )
+
                 # Cold-start structured curiosity for unexplored (state, action) operators during active learning.
                 if eig_raw < 0.05 and pred.get("status") == "unknown" and not sa_seen:
                     if is_learning:
-                        eig_raw = 0.30 if on_goal else 0.03
+                        if not on_goal:
+                            eig_raw = 0.03
+                        elif is_untargeted_ctrl:
+                            eig_raw = 0.32 if g_sa == 0 else 0.16
+                        else:
+                            eig_raw = 0.30
                     else:
                         eig_raw = 0.03 if (on_goal and action not in visited_actions) else 0.0
 
@@ -199,14 +212,34 @@ class UnifiedActiveInferencePlanner:
                 if is_learning and world_model is not None and on_goal and not sa_seen and risk < self.risk_penalty * 0.15:
                     v_cnt = world_model.verb_experience_count(verb)
                     if v_cnt < 3:
-                        eig_raw = max(eig_raw, 0.55)
+                        if is_untargeted_ctrl:
+                            ep_novel = (0.58 if action not in visited_actions else 0.52) if g_sa == 0 else (0.40 if action not in visited_actions else 0.30)
+                        else:
+                            ep_novel = 0.55
+                        eig_raw = max(eig_raw, ep_novel)
                         if v_cnt == 0 and not roles.get("target") and not roles.get("arg") and risk > 0.0 and (len(visited_actions) >= 2 or remaining_steps <= 3):
                             pragmatic += risk
-                    # Boost state-changing operators whose successor unlocks an uncalibrated operator!
+                    # Boost state-changing operators whose successor unlocks an uncalibrated operator or high-reward transition!
+                    if not is_latent_domain and not roles:
+                        exp_r = world_model.expected_operator_reward(action, target_feats)
+                        if exp_r > 0.5:
+                            pragmatic += min(25.0, 2.5 * exp_r)
                     sim_feats = world_model.simulate_step(target_feats, action)
                     if sim_feats != target_feats:
-                        for nxt_verb in candidate_verbs:
-                            if world_model.verb_experience_count(nxt_verb) < 3:
+                        if not is_latent_domain and not roles:
+                            best_nxt_r = max(
+                                (world_model.expected_operator_reward(nc, sim_feats) for nc in legal_actions),
+                                default=0.0,
+                            )
+                            if best_nxt_r > 0.5:
+                                pragmatic += min(20.0, 2.0 * best_nxt_r)
+                        for nxt_cand in legal_actions:
+                            nxt_verb, nxt_roles = extract_action_schema(nxt_cand)
+                            if world_model.verb_experience_count(nxt_verb) < 3 or (
+                                not is_latent_domain
+                                and not nxt_roles
+                                and world_model.state_action_experience_count(nxt_cand, sim_feats) == 0
+                            ):
                                 pragmatic += 15.0
                                 break
 

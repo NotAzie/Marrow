@@ -22,6 +22,8 @@ class RepresentationCortex:
         self.inducer = ProcedureInducer(min_support=2)
         self._procedures = {}
         self._step_count = 0
+        self._was_holding = False
+        self._last_block_pos = None
 
     @staticmethod
     def _extract_feature_vec(scene_percept):
@@ -155,6 +157,7 @@ class RepresentationCortex:
                 scene_vsa = self.symbolic.symbol("empty_scene")
 
             abs_info = self.abstractor.abstract_code({"n_obj": len(objs), "z0": z[0], "z1": z[1] if len(z) > 1 else 0.0})
+            belief_entities = self.project_belief_entities(scene_percept)
             self._step_count += 1
         except Exception:
             self.load_state(snapshot)
@@ -169,7 +172,140 @@ class RepresentationCortex:
             "symbol_count": len(self.symbols.all_names()),
             "node_count": len(self.graph._nodes),
             "edge_count": len(self.graph._edges),
+            "belief_entities": belief_entities,
         }
+
+    def project_belief_entities(self, scene_percept, effector_pos=None):
+        """Derive grounded relational entity beliefs strictly from visible percepts, permanence tracks, concepts, and sensor modalities."""
+        objs = list(scene_percept.get("tracked_objects") or ())
+        mods = scene_percept.get("modalities") or {}
+        vis_objs = list((mods.get("vision") or {}).get("objects") or ())
+        touch_mod = mods.get("touch") or {}
+        lidar_mod = mods.get("lidar") or {}
+
+        # Prefer instantaneous visible detections (`vision.objects`) so fast IK displacements have zero Kalman filter lag;
+        # fall back to `ObjectPermanenceTracker` (`tracked_objects`) for occluded objects (e.g., block hidden under gripper).
+        by_color_vis = {}
+        for vo in vis_objs:
+            col = str(vo.get("color", "unknown")).lower()
+            score = (float(vo.get("confidence", 0.5)), float(vo.get("area", 0)))
+            prev = by_color_vis.get(col)
+            if prev is None or score > prev[0]:
+                by_color_vis[col] = (score, {"x": float(vo["x"]), "y": float(vo["y"]), "occluded": False, "missed_frames": 0})
+
+        by_color_occ = {}
+        for o in objs:
+            prob = float(o.get("existence_prob", 0.0))
+            if prob < 0.35:
+                continue
+            col = str((o.get("meta") or {}).get("color", "unknown")).lower()
+            missed = int(o.get("missed_frames", o.get("missed", 0)))
+            if not o.get("occluded", False):
+                if col not in by_color_vis:
+                    by_color_vis[col] = ((prob, int(o.get("hits", 1))), {"x": float(o["x"]), "y": float(o["y"]), "occluded": False, "missed_frames": 0})
+            elif missed <= 6:
+                score = (-missed, prob, int(o.get("hits", 1)))
+                prev = by_color_occ.get(col)
+                if prev is None or score > prev[0]:
+                    by_color_occ[col] = (score, {"x": float(o["x"]), "y": float(o["y"]), "occluded": True, "missed_frames": missed})
+
+        ee_obj = (by_color_vis.get("blue") or (None, None))[1]
+        if ee_obj is None and effector_pos is not None and by_color_vis:
+            eff_nx = (float(effector_pos[0]) + 1.0) / 2.0
+            eff_ny = (1.0 - float(effector_pos[1])) / 1.5
+            vis_cands = [item[1] for item in by_color_vis.values()]
+            ee_obj = min(vis_cands, key=lambda o: math.hypot(float(o["x"]) - eff_nx, float(o["y"]) - eff_ny))
+        vis_red = (by_color_vis.get("red") or (None, None))[1]
+        occ_red = (by_color_occ.get("red") or (None, None))[1]
+        goal_obj = (by_color_vis.get("green") or (None, None))[1]
+
+        in_contact = bool(
+            touch_mod
+            and (touch_mod.get("gesture", "none") != "none" or float(touch_mod.get("max_contacts", 0)) > 0)
+        )
+        if vis_red is not None:
+            blk_obj = vis_red
+            self._last_block_pos = [float(vis_red["x"]), float(vis_red["y"])]
+        elif in_contact and ee_obj is not None:
+            self._last_block_pos = [float(ee_obj["x"]), float(ee_obj["y"])]
+            blk_obj = {
+                "x": self._last_block_pos[0],
+                "y": self._last_block_pos[1],
+                "occluded": True,
+                "missed_frames": 0,
+            }
+        elif self._last_block_pos is not None:
+            blk_obj = {
+                "x": self._last_block_pos[0],
+                "y": self._last_block_pos[1],
+                "occluded": True,
+                "missed_frames": 1,
+            }
+        else:
+            blk_obj = occ_red
+
+        lidar_clear = (
+            (not bool(lidar_mod.get("obstacle_close", False)))
+            and float(lidar_mod.get("min_range", 1.0)) >= 0.08
+        )
+
+        belief = {}
+        if ee_obj is not None and goal_obj is not None and (blk_obj is not None or in_contact or self._was_holding):
+            holding = bool(in_contact)
+            at_goal_ee = math.hypot(
+                2.0 * (float(ee_obj["x"]) - float(goal_obj["x"])),
+                1.5 * (float(ee_obj["y"]) - float(goal_obj["y"])),
+            ) <= 0.11
+
+            if holding:
+                at_block = True
+            elif blk_obj is not None:
+                d_blk = math.hypot(
+                    2.0 * (float(ee_obj["x"]) - float(blk_obj["x"])),
+                    1.5 * (float(ee_obj["y"]) - float(blk_obj["y"])),
+                )
+                if blk_obj.get("occluded", False):
+                    at_block = d_blk <= 0.16 and (int(blk_obj.get("missed_frames", 0)) <= 4 or self._last_block_pos is not None)
+                else:
+                    at_block = d_blk <= 0.105
+            else:
+                at_block = False
+
+            if holding:
+                block_at_goal = False
+            elif blk_obj is not None and not blk_obj.get("occluded", False):
+                block_at_goal = (
+                    math.hypot(
+                        2.0 * (float(blk_obj["x"]) - float(goal_obj["x"])),
+                        1.5 * (float(blk_obj["y"]) - float(goal_obj["y"])),
+                    )
+                    <= 0.13
+                )
+            else:
+                block_at_goal = bool(self._was_holding and at_goal_ee)
+
+            self._was_holding = holding
+            belief["ee"] = {"at_block": bool(at_block), "at_goal": bool(at_goal_ee), "holding": holding}
+            belief["block"] = {"at_goal": bool(block_at_goal)}
+            if touch_mod or "touch" in mods:
+                belief["tactile"] = {"in_contact": holding, "slip": False}
+            if lidar_mod:
+                belief["lidar"] = {"clear": bool(lidar_clear)}
+
+            self.graph.add_node("ee_belief", kind="belief_entity", level=1, attrs=dict(belief["ee"]))
+            self.graph.add_node("block_belief", kind="belief_entity", level=1, attrs=dict(belief["block"]))
+            if at_block:
+                self.graph.add_edge("ee_belief", "at", "block_belief", edge_type="semantic", confidence=0.9, provenance="RepresentationCortex")
+            if at_goal_ee:
+                self.graph.add_edge("ee_belief", "at", "goal_belief", edge_type="semantic", confidence=0.9, provenance="RepresentationCortex")
+            if holding:
+                self.graph.add_edge("ee_belief", "holding", "block_belief", edge_type="semantic", confidence=0.95, provenance="RepresentationCortex")
+        elif lidar_mod or scene_percept.get("anomalies"):
+            belief["sensors"] = {
+                "lidar_clear": bool(lidar_clear),
+                "anomaly": bool(scene_percept.get("anomalies")),
+            }
+        return belief
 
     def ingest_episode(self, episode_id, steps, outcome="unknown", solved=False, timestamp_ns=0, causal_edges=None):
         """Atomically record trajectory, induce lifted `ProceduralSchema` macros, and sync causal edges."""
@@ -202,6 +338,8 @@ class RepresentationCortex:
     def export_state(self):
         return {
             "step_count": self._step_count,
+            "was_holding": self._was_holding,
+            "last_block_pos": list(self._last_block_pos) if self._last_block_pos is not None else None,
             "latent_dim": self.latent_dim,
             "latent": self.latent.export_state(),
             "symbolic": self.symbolic.export_state(),
@@ -219,6 +357,9 @@ class RepresentationCortex:
         backup = self.export_state()
         try:
             self._step_count = int(data.get("step_count", 0))
+            self._was_holding = bool(data.get("was_holding", False))
+            lbp = data.get("last_block_pos")
+            self._last_block_pos = [float(lbp[0]), float(lbp[1])] if isinstance(lbp, (list, tuple)) and len(lbp) == 2 else None
             self.latent.load_state(data.get("latent"))
             self.symbolic.load_state(data.get("symbolic"))
             self.symbols.load_state(data.get("symbols"))
@@ -234,6 +375,8 @@ class RepresentationCortex:
         except Exception:
             if backup != data:
                 self._step_count = int(backup["step_count"])
+                self._was_holding = bool(backup.get("was_holding", False))
+                self._last_block_pos = backup.get("last_block_pos")
                 self.latent.load_state(backup["latent"])
                 self.symbolic.load_state(backup["symbolic"])
                 self.symbols.load_state(backup["symbols"])

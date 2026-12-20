@@ -7,7 +7,7 @@
 
 **Inputs:** Phase 3 `PerceptualCortex` (`ScenePercept`) frames, natural language clauses, episode trajectories, schema queries, and checkpointed state dicts.
 
-**Outputs:** Structured `RepState` bundle containing updated VSA/SSP compositional scene codes, latent projection + OOD residual, grounded symbols/concepts, persistent semantic/causal/hierarchical graph updates, bisimulation state codes, matched schemas/procedures, and JSON-native `export_state()`/`load_state()`.
+**Outputs:** Structured `RepState` bundle containing updated VSA/SSP compositional scene codes, latent projection + OOD residual, grounded symbols/concepts, persistent semantic/causal/hierarchical graph updates, bisimulation state codes, matched schemas/procedures, `belief_entities` relational projections via `project_belief_entities()`, and JSON-native `export_state()`/`load_state()`.
 
 **Failure modes:** Non-finite state inputs or schema violations raise `ValueError`.
 

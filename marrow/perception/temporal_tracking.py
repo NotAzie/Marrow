@@ -148,6 +148,10 @@ class ObjectPermanenceTracker:
             invS11 = S00 / det_s
             log_det = math.log(det_s)
             for d_idx, det in enumerate(det_list):
+                tr_color = str(tr["meta"].get("color", "") or "").lower()
+                det_color = str(det.get("color", "") or "").lower()
+                if tr_color and det_color and tr_color != "unknown" and det_color != "unknown" and tr_color != det_color:
+                    continue
                 dx = float(det["x"]) - tr["x"][0]
                 dy = float(det["y"]) - tr["x"][1]
                 maha2 = dx * (invS00 * dx + invS01 * dy) + dy * (invS10 * dx + invS11 * dy)

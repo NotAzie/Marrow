@@ -1,5 +1,6 @@
 """Single canonical closed-loop cognitive organism integrating Perception, Representation, Memory, World Modeling, Causal Reasoning, Active Inference, Learning, and RuntimeKernel 2PC persistence. Contract: contracts/unified_organism.md"""
 
+import base64
 import hashlib
 import math
 from pathlib import Path
@@ -61,7 +62,7 @@ def _action_slots(action_str, n_actions):
 
 def _extract_feature_vec(scene, rep_info, obs_dim, latent_dim):
     vec = [0.0] * obs_dim
-    lat = rep_info.get("latent", [])
+    lat = rep_info.get("latent_z", rep_info.get("latent", []))
     for i in range(min(latent_dim, obs_dim)):
         vec[i] = math.tanh(float(lat[i])) if i < len(lat) else 0.0
     offset = min(latent_dim, obs_dim)
@@ -86,8 +87,17 @@ def _extract_feature_vec(scene, rep_info, obs_dim, latent_dim):
     return vec
 
 
-def _make_obs_dict(raw_observation, text_obs, candidate_actions, tick, scene, lidar_ranges):
-    """Build unified observation dict combining structured entities with multimodal sensor percepts."""
+def _make_obs_dict(
+    raw_observation,
+    text_obs,
+    candidate_actions,
+    tick,
+    scene,
+    lidar_ranges,
+    rep_info=None,
+    strip_privileged=False,
+):
+    """Build unified observation dict; when raw sensors exist, ground entities strictly via RepresentationCortex."""
     if raw_observation is None:
         entities = {}
         predicates = []
@@ -95,26 +105,41 @@ def _make_obs_dict(raw_observation, text_obs, candidate_actions, tick, scene, li
         step = tick
         txt = str(text_obs)
     elif isinstance(raw_observation, dict):
-        entities = {k: dict(v) if isinstance(v, dict) else v for k, v in (raw_observation.get("entities") or {}).items()}
-        predicates = list(raw_observation.get("predicates") or ())
+        raw_ents = raw_observation.get("entities") or {}
+        entities = (
+            {}
+            if strip_privileged
+            else {k: dict(v) if isinstance(v, dict) else v for k, v in raw_ents.items()}
+        )
+        predicates = [] if strip_privileged else list(raw_observation.get("predicates") or ())
         meta = dict(raw_observation.get("metadata") or {})
         step = int(raw_observation.get("step", tick))
         txt = str(raw_observation.get("text", text_obs))
     else:
         raw_ents = getattr(raw_observation, "entities", {}) or {}
-        entities = {k: dict(v) if isinstance(v, dict) else v for k, v in raw_ents.items()}
-        predicates = list(getattr(raw_observation, "predicates", ()) or ())
+        entities = (
+            {}
+            if strip_privileged
+            else {k: dict(v) if isinstance(v, dict) else v for k, v in raw_ents.items()}
+        )
+        predicates = [] if strip_privileged else list(getattr(raw_observation, "predicates", ()) or ())
         meta = dict(getattr(raw_observation, "metadata", {}) or {})
         step = int(getattr(raw_observation, "step", tick))
         txt = str(getattr(raw_observation, "text", text_obs))
 
-    # Ground live multimodal anomalies/clearances when no structured domain entity schema exists.
-    if not entities and (lidar_ranges is not None or scene.get("anomalies")):
-        lidar_min = min((float(r) for r in lidar_ranges), default=1.0) if lidar_ranges else 1.0
-        entities["sensors"] = {
-            "lidar_clear": lidar_min >= 0.08,
-            "anomaly": bool(scene.get("anomalies")),
-        }
+    rep_entities = rep_info.get("belief_entities") if isinstance(rep_info, dict) else None
+    if strip_privileged:
+        if isinstance(rep_entities, dict) and rep_entities:
+            entities = {k: dict(v) if isinstance(v, dict) else v for k, v in rep_entities.items()}
+    elif not entities:
+        if isinstance(rep_entities, dict) and rep_entities:
+            entities = {k: dict(v) if isinstance(v, dict) else v for k, v in rep_entities.items()}
+        elif lidar_ranges is not None or scene.get("anomalies"):
+            lidar_min = min((float(r) for r in lidar_ranges), default=1.0) if lidar_ranges else 1.0
+            entities["sensors"] = {
+                "lidar_clear": lidar_min >= 0.08,
+                "anomaly": bool(scene.get("anomalies")),
+            }
     return {
         "step": step,
         "text": txt,
@@ -291,31 +316,68 @@ class UnifiedOrganism:
         step_res,
         episode_context,
         snapshot_states=True,
+        use_perception=True,
+        use_representation=True,
     ):
         """Run one integrated Perception -> Representation -> Memory -> WorldModel+Learning -> Planning step."""
-        # 1. Multimodal Perception (skip heavy signal-processing decoders when pure structured entities exist)
+        # 1. Multimodal Perception -> Representation belief formation
         has_multimodal = any(
             x is not None for x in (rgb_frame, audio_pcm, lidar_ranges, touch_frames, named_measurements)
         )
+        has_raw_sensors = any(x is not None for x in (rgb_frame, touch_frames))
         if has_multimodal or snapshot_states or raw_observation is None:
-            scene = px.process_step(
-                timestamp_ns=timestamp_ns,
-                dt_s=0.1,
-                rgb_frame=rgb_frame,
-                audio_pcm=audio_pcm,
-                lidar_ranges=lidar_ranges,
-                touch_frames=touch_frames,
-                text=text_obs,
-                named_measurements=named_measurements,
-                goal_keywords=() if goal_keywords is None else tuple(goal_keywords),
-                effector_pos=(0.5, 0.5) if effector_pos is None else effector_pos,
+            if use_perception:
+                scene = px.process_step(
+                    timestamp_ns=timestamp_ns,
+                    dt_s=0.1,
+                    rgb_frame=rgb_frame,
+                    audio_pcm=audio_pcm,
+                    lidar_ranges=lidar_ranges,
+                    touch_frames=touch_frames,
+                    text=text_obs,
+                    named_measurements=named_measurements,
+                    goal_keywords=() if goal_keywords is None else tuple(goal_keywords),
+                    effector_pos=(0.5, 0.5) if effector_pos is None else effector_pos,
+                )
+            else:
+                scene = {
+                    "step": cur_st.tick,
+                    "anomalies": (),
+                    "fused": None,
+                    "tracked_objects": (),
+                    "events": (),
+                    "modalities": {},
+                    "affordances": {},
+                }
+            if use_representation:
+                rep_info = rc.encode_scene(scene)
+                if effector_pos is not None and not rep_info.get("belief_entities") and scene.get("tracked_objects"):
+                    rep_info["belief_entities"] = rc.project_belief_entities(scene, effector_pos=effector_pos)
+                obs_vec = _extract_feature_vec(scene, rep_info, self.obs_dim, self.latent_dim)
+            else:
+                rep_info = {"belief_entities": {}, "recon_error": 0.0, "symbol_count": 0, "edge_count": 0}
+                obs_vec = None
+            obs_obj = _make_obs_dict(
+                raw_observation,
+                text_obs,
+                candidate_actions,
+                cur_st.tick,
+                scene,
+                lidar_ranges if (use_perception and use_representation) else None,
+                rep_info=rep_info,
+                strip_privileged=has_raw_sensors,
             )
-            obs_obj = _make_obs_dict(raw_observation, text_obs, candidate_actions, cur_st.tick, scene, lidar_ranges)
-            rep_info = rc.encode_scene(scene)
-            obs_vec = _extract_feature_vec(scene, rep_info, self.obs_dim, self.latent_dim)
         else:
             scene = {"step": cur_st.tick, "anomalies": (), "fused": None, "tracked_objects": (), "events": ()}
-            obs_obj = _make_obs_dict(raw_observation, text_obs, candidate_actions, cur_st.tick, scene, None)
+            obs_obj = _make_obs_dict(
+                raw_observation,
+                text_obs,
+                candidate_actions,
+                cur_st.tick,
+                scene,
+                None,
+                strip_privileged=False,
+            )
             obs_vec = None
 
         has_native_entities = bool(obs_obj["entities"])
@@ -711,6 +773,8 @@ class UnifiedOrganism:
         commit=True,
         episode_context=None,
         step_res=None,
+        use_perception=True,
+        use_representation=True,
     ):
         """Execute one full closed-loop step (2PC committed atomically when `commit=True`)."""
         if not candidate_actions:
@@ -742,6 +806,8 @@ class UnifiedOrganism:
                 step_res,
                 episode_context,
                 snapshot_states=False,
+                use_perception=use_perception,
+                use_representation=use_representation,
             )
             return next_st, info
 
@@ -771,6 +837,8 @@ class UnifiedOrganism:
                 named_measurements, goal_keywords, effector_pos,
                 previous_action, reward, done, is_intervention,
                 use_memory, use_learning, raw_observation, step_res, episode_context,
+                use_perception=use_perception,
+                use_representation=use_representation,
             )
             out_box["px"] = px
             out_box["rc"] = rc
@@ -800,9 +868,33 @@ class UnifiedOrganism:
             meta = meta if isinstance(meta, dict) else {}
         if not cands and env is not None and callable(getattr(env, "legal_actions", None)):
             cands = list(env.legal_actions() or [])
-        return cands, txt, meta.get("lidar"), meta.get("ee_xy")
+        rgb_frame = meta.get("rgb_frame")
+        if (
+            rgb_frame is None
+            and isinstance(meta.get("rgb_b64"), str)
+            and isinstance(meta.get("rgb_size"), (list, tuple))
+            and len(meta["rgb_size"]) == 2
+        ):
+            rgb_frame = (int(meta["rgb_size"][0]), int(meta["rgb_size"][1]), base64.b64decode(meta["rgb_b64"]))
+        touch_frames = meta.get("touch_frames")
+        if touch_frames is None and isinstance(meta.get("touch_pressures"), (list, tuple)):
+            pressures = [float(p) for p in meta["touch_pressures"]]
+            in_c = max(pressures, default=0.0) > 0.05
+            touch_frames = [{"ts_ns": 0, "contacts": {0: {"id": 1, "x": 100, "y": 100}} if in_c else {}}]
+        return cands, txt, meta.get("lidar"), meta.get("ee_xy"), rgb_frame, touch_frames
 
-    def run_episode(self, env, episode_idx=0, state=None, regime="train", seed=None, use_memory=True, use_learning=True):
+    def run_episode(
+        self,
+        env,
+        episode_idx=0,
+        state=None,
+        regime="train",
+        seed=None,
+        use_memory=True,
+        use_learning=True,
+        use_perception=True,
+        use_representation=True,
+    ):
         """Run one complete closed-loop episode against any ConsequentialEnv / Gymnasium environment."""
         st = self.load_or_init_state() if state is None else state
         adapter = EnvironmentActionAdapter(env)
@@ -847,11 +939,12 @@ class UnifiedOrganism:
         self._last_obs_obj = None
         step_limit = int(getattr(env, "step_limit", 20))
         entities = getattr(obs, "entities", None) or (obs.get("entities", {}) if isinstance(obs, dict) else {})
-        self._ground_raw_text = isinstance(entities, dict) and not entities
+        init_cands, init_txt, _, _, init_rgb, init_touch = self._unpack_obs(obs, env=env)
+        has_raw_sensors = init_rgb is not None or init_touch is not None
+        self._ground_raw_text = (not has_raw_sensors) and isinstance(entities, dict) and not entities
         if self._ground_raw_text:
-            init_cands, init_txt, _, _ = self._unpack_obs(obs, env=env)
             self.text_grounder.start_episode(init_txt, init_cands)
-        sw_belief = _init_sw_belief(obs) if isinstance(entities, dict) and "goal" in entities else None
+        sw_belief = _init_sw_belief(obs) if (not has_raw_sensors and isinstance(entities, dict) and "goal" in entities) else None
         visited_rooms = set(sw_belief["visited_rooms"]) if sw_belief else set()
 
         prev_act = None
@@ -878,14 +971,14 @@ class UnifiedOrganism:
         last_pred_conf = 0.5
 
         while not done:
-            cands, txt, lidar, ee_xy = self._unpack_obs(obs, env=env)
+            cands, txt, lidar, ee_xy, rgb_frame, touch_frames = self._unpack_obs(obs, env=env)
             if not cands:
                 termination_reason = "no_legal_actions"
                 break
             cur_ents = getattr(obs, "entities", None) or (obs.get("entities", {}) if isinstance(obs, dict) else {})
             if sw_belief:
                 visited_rooms = set(sw_belief["visited_rooms"])
-            elif isinstance(cur_ents, dict):
+            elif isinstance(cur_ents, dict) and rgb_frame is None and touch_frames is None:
                 cur_room = str(cur_ents.get("agent", {}).get("room", "")).lower()
                 if cur_room and cur_room != "unknown_room":
                     visited_rooms.add(cur_room)
@@ -905,7 +998,9 @@ class UnifiedOrganism:
                 candidate_actions=cands,
                 text_obs=txt,
                 timestamp_ns=st.tick * 100_000_000,
+                rgb_frame=rgb_frame,
                 lidar_ranges=lidar,
+                touch_frames=touch_frames,
                 effector_pos=ee_xy,
                 previous_action=prev_act,
                 reward=last_rew,
@@ -916,6 +1011,8 @@ class UnifiedOrganism:
                 commit=False,
                 episode_context=ep_ctx,
                 step_res=prev_res,
+                use_perception=use_perception,
+                use_representation=use_representation,
             )
             veto_count += len(info["vetoed"])
             act = info["action"]
@@ -930,7 +1027,8 @@ class UnifiedOrganism:
 
             episode_actions.append(act)
             act_verb, act_roles = extract_action_schema(act)
-            pre_feats = extract_factored_features(obs, target_entity=act_roles.get("target"))
+            pre_src = self._last_obs_obj if self._last_obs_obj is not None else obs
+            pre_feats = extract_factored_features(pre_src, target_entity=act_roles.get("target"))
             episode_state_actions.add((act, tuple(sorted(pre_feats.items()))))
 
             receipt = self.kernel.actions.execute(
@@ -970,13 +1068,15 @@ class UnifiedOrganism:
             prev_act = act
             steps += 1
             if done:
-                end_cands, end_txt, end_lidar, end_ee = self._unpack_obs(obs)
+                end_cands, end_txt, end_lidar, end_ee, end_rgb, end_touch = self._unpack_obs(obs)
                 st, fin_info = self.step(
                     st,
                     candidate_actions=end_cands or [act],
                     text_obs=end_txt,
                     timestamp_ns=st.tick * 100_000_000,
+                    rgb_frame=end_rgb,
                     lidar_ranges=end_lidar,
+                    touch_frames=end_touch,
                     effector_pos=end_ee,
                     previous_action=prev_act,
                     reward=last_rew,
@@ -987,6 +1087,8 @@ class UnifiedOrganism:
                     commit=False,
                     episode_context=ep_ctx,
                     step_res=prev_res,
+                    use_perception=use_perception,
+                    use_representation=use_representation,
                 )
                 veto_count += len(fin_info["vetoed"])
 

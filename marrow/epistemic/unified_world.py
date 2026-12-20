@@ -44,6 +44,7 @@ class UnifiedWorldModel:
         self._decision_has_latent_arg = False
         # Domain-agnostic symbolic forward operator rules: (action, changed_pre_items) -> {changed_post_items, hits, reward_sum, solved_hits}
         self._operator_transitions = {}
+        self._sa_counts = defaultdict(int)
 
     def clear_derived_state(self):
         """Clear trajectory-derived tables while retaining hypotheses and causal state."""
@@ -56,6 +57,7 @@ class UnifiedWorldModel:
         self._decision_verbs = set()
         self._decision_has_latent_arg = False
         self._operator_transitions = {}
+        self._sa_counts = defaultdict(int)
 
     def observe_episode(
         self,
@@ -98,13 +100,15 @@ class UnifiedWorldModel:
                     is_intervention=True,
                     tick=idx,
                 )
+            pre_with_arg = {**pre, **({"action.arg": roles["arg"]} if "arg" in roles else {})}
             self._episodes.append({
                 "episode_id": episode_id,
                 "action_schema": verb,
-                "pre_features": {**pre, **({"action.arg": roles["arg"]} if "arg" in roles else {})},
+                "pre_features": pre_with_arg,
                 "outcome_label": outcome,
                 "is_intervention": True,
             })
+            self._sa_counts[(verb, tuple(sorted((str(k), str(v)) for k, v in pre_with_arg.items())))] += 1
 
             for k, post_val in post.items():
                 pre_val = pre.get(k)
@@ -544,6 +548,28 @@ class UnifiedWorldModel:
         """Return total observed transitions for `verb`."""
         return sum(1 for row in self._episodes if row.get("action_schema") == verb)
 
+    def state_action_experience_count(self, action, pre_features):
+        """Return observed transitions matching `(action_verb, pre_features)` across episodes."""
+        verb, roles = extract_action_schema(str(action)) if " " in str(action) else (str(action), {})
+        key_feats = {str(k): str(v) for k, v in (pre_features or {}).items()}
+        if "arg" in roles:
+            key_feats["action.arg"] = str(roles["arg"])
+        return int(self._sa_counts.get((verb, tuple(sorted(key_feats.items()))), 0))
+
+    def expected_operator_reward(self, action, pre_features):
+        """Return mean observed reward for `(action, pre_features)` across matching learned operator rules."""
+        tot_hits = 0
+        tot_rew = 0.0
+        cur_map = {str(k): str(v) for k, v in (pre_features or {}).items()}
+        for (op_act, req, _), meta in self._operator_transitions.items():
+            if op_act != action:
+                continue
+            if all(cur_map.get(rk) == rv for rk, rv in req):
+                h = max(1, int(meta.get("hits", meta.get("count", 1))))
+                tot_hits += h
+                tot_rew += float(meta.get("reward_sum", 0.0))
+        return (tot_rew / tot_hits) if tot_hits > 0 else 0.0
+
     def empirical_hazard_risk(self, verb, pre_features):
         """Estimate marginal hazard probability for `(verb, pre_features)` across episodes ignoring surface clutter."""
         haz_outcomes = ("destroyed", "terminal_failure", "fatal", "hazard", "ruptured")
@@ -613,23 +639,23 @@ class UnifiedWorldModel:
         legal_set = set(legal_actions)
         # Collect compact boolean/discrete precondition-effect rules per action.
         def _reliable_solve(op_act, meta):
-            cnt = max(1, int(meta.get("count", 1)))
+            cnt = max(1, int(meta.get("hits", meta.get("count", 1))))
             hits = int(meta.get("solved_hits", 0))
             if hits <= 0 or (hits / cnt) < 0.5:
                 return False
             if hits >= 2:
                 return True
-            # A 1-shot solve is only trusted if the same operator has not failed elsewhere.
-            total_fails = sum(
-                max(0, int(m.get("count", 0)) - int(m.get("solved_hits", 0)))
-                for k, m in self._operator_transitions.items()
-                if k[0] == op_act
-            )
             op_verb, op_roles = extract_action_schema(op_act)
             dec_stats = self._decision_alignment.get((op_verb, op_roles.get("arg") or ""))
-            if dec_stats is not None and dec_stats[2] > hits:
-                return False
-            return total_fails == 0
+            if op_roles.get("arg") and dec_stats is not None:
+                total_fails = sum(
+                    max(0, int(m.get("hits", m.get("count", 0))) - int(m.get("solved_hits", 0)))
+                    for k, m in self._operator_transitions.items()
+                    if k[0] == op_act
+                )
+                if dec_stats[2] > hits or total_fails > 0:
+                    return False
+            return True
 
         has_solved_rule = any(_reliable_solve(k[0], meta) for k, meta in self._operator_transitions.items())
         if not has_solved_rule:

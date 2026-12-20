@@ -2,6 +2,18 @@
 
 ## Research gate
 
+### Causal Perception -> Representation -> WorldModel -> Planning Closure — 2026-12-20
+
+- **Perception/Representation Bypass Eliminated on Multimodal Embodiment (`HEAD`):**
+  - `EmbodimentEnv._observe()` (`marrow/embodiment/world.py`) now streams real raw sensory tensors in `Observation.metadata` (`rgb_b64`, `rgb_size`, `touch_pressures`, 16-beam `lidar`, joint-FK `ee_xy`), removing `block_xy` from `metadata` and `block=()`/`goal=()` coordinates from `Observation.text`.
+  - `VisionCortex.process_rgb` (`marrow/perception/modalities.py`) uses color-coherent 4-connected segmentation (`RGB L1 <= 96`) so touching/nested differently colored objects remain separable; `ObjectPermanenceTracker.step` (`marrow/perception/temporal_tracking.py`) enforces color-consistent track-detection gating so occluded objects (e.g., red block hidden beneath blue gripper) cannot be hijacked by adjacent detections.
+  - `RepresentationCortex.project_belief_entities()` (`marrow/representation/cortex.py`) derives relational belief entities (`ee.at_block`, `ee.at_goal`, `ee.holding`, `block.at_goal`, `tactile`, `lidar`) from instantaneous visible detections + object permanence tracks (`_last_block_pos` / `_was_holding` containment) + tactile/LiDAR modalities, feeding directly into `UnifiedOrganism`'s observation dict while stripping simulator `entities`/`predicates` whenever raw physical sensors exist (`strip_privileged=True`).
+  - `UnifiedOrganism._extract_feature_vec` (`marrow/unified_organism.py`) now reads `rep_info["latent_z"]` (fixing prior zero-filled latent slots); `UnifiedWorldModel` adds `state_action_experience_count` + `expected_operator_reward` and precondition-scoped `_reliable_solve` checks, feeding `UnifiedActiveInferencePlanner` untargeted frontier curiosity and 1-step reward lookahead.
+- **Controlled Multi-Ablation Proof (`UnifiedOrganism`, post-edit measured):**
+  - `EmbodimentEnv` (`seed=7`, `8` eps): `FULL` **`6/8` (`75.7`)** vs `NO_PERCEPT` **`0/8` (`31.8`)**, `NO_REP` **`1/8` (`23.7`)**, `NO_LEARN` **`5/8` (`63.9`)**. Across 4 seeds (`3, 7, 17, 42`, `32` eps per mode): `FULL` `24/32` (`7, 6, 7, 4` / `8`), `NO_PERCEPT` **`0/32`**, `NO_REP` **`1/32`**. Adversarial `_RawSensorOnlyEnv` (zero text, zero entities, zero predicates, `seed=17`) still solves `>= 5/8` in `FULL` vs `0/8` in `NO_PERCEPT` and `NO_REP`.
+  - Discrete symbolic arenas (structured dict observations, `has_raw_sensors=False`): `causal_lab` `14/16` | test `9/10` (`80.0`, vs `NO_LEARN` `7/10` `40.0`); `catalyst_lab` `13/16` | test `10/10` (`100.0`, vs `NO_LEARN` `4/10` `-20.0`); `code_arena` `7/15` | test `10/10` (`100.0`, vs `NO_LEARN` `6/10` `20.0`); `social_arena` `13/16` (`62.5`).
+  - Remaining architectural honesty boundary: `causal_lab`, `catalyst_lab`, `code_arena`, and `social_arena` still emit pre-factored structured `entities` dicts (`has_raw_sensors=False`), so `PerceptualCortex` and `RepresentationCortex` do not yet gate behavior on those four discrete arenas (`FULL == NO_PERCEPT == NO_REP` there).
+
 ### UnifiedOrganism Canonical Convergence & 6-Layer Honesty Audit — 2026-12-20
 
 - **Canonical CLI & Runtime Convergence (`8270080`):** `marrow.main` now routes `--epcp`, `--unified`, and `--unified-cortex` through `_run_unified_cortex` (`UnifiedOrganism` + `RuntimeKernel` 2PC + `UnifiedWorldModel` + `UnifiedActiveInferencePlanner` + `BOCPDTrustEngine` + `MemoryCortex` + `LearningCortex` + `PerceptionCortex` + `RepresentationCortex`). `UnifiedOrganism` also exposes `consolidate()`, `explain_counterfactual()`, `diagnostics()`, `snapshot()`, `restore()`, and `SelfImprovementEngine` compatibility, with zero dependency on `CognitiveOrganism`.

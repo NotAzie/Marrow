@@ -285,7 +285,16 @@ class VisionCortex:
             if eff_d >= eff_thresh:
                 fg[idx] = True
 
-        # 4-connected foreground component labeling
+        def _same_color(a_idx, b_idx):
+            oa = a_idx * 3
+            ob = b_idx * 3
+            return (
+                abs(rgb_bytes[oa] - rgb_bytes[ob])
+                + abs(rgb_bytes[oa + 1] - rgb_bytes[ob + 1])
+                + abs(rgb_bytes[oa + 2] - rgb_bytes[ob + 2])
+            ) <= 96
+
+        # 4-connected color-coherent foreground component labeling
         visited = [False] * n_px
         objects = []
         for start in range(n_px):
@@ -299,16 +308,16 @@ class VisionCortex:
                 pixels.append(cur)
                 cx = cur % width
                 cy = cur // width
-                if cx > 0 and fg[cur - 1] and not visited[cur - 1]:
+                if cx > 0 and fg[cur - 1] and not visited[cur - 1] and _same_color(cur, cur - 1):
                     visited[cur - 1] = True
                     q.append(cur - 1)
-                if cx + 1 < width and fg[cur + 1] and not visited[cur + 1]:
+                if cx + 1 < width and fg[cur + 1] and not visited[cur + 1] and _same_color(cur, cur + 1):
                     visited[cur + 1] = True
                     q.append(cur + 1)
-                if cy > 0 and fg[cur - width] and not visited[cur - width]:
+                if cy > 0 and fg[cur - width] and not visited[cur - width] and _same_color(cur, cur - width):
                     visited[cur - width] = True
                     q.append(cur - width)
-                if cy + 1 < height and fg[cur + width] and not visited[cur + width]:
+                if cy + 1 < height and fg[cur + width] and not visited[cur + width] and _same_color(cur, cur + width):
                     visited[cur + width] = True
                     q.append(cur + width)
 

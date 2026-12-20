@@ -1,5 +1,6 @@
 """Closed-loop Embodied Physics & Multimodal Mobile-Manipulator World (`ConsequentialEnv` + visual/LiDAR/tactile/IMU feedback). Contract: contracts/embodiment/world.md"""
 
+import base64
 import math
 
 from marrow.embodiment.robotics import ActuatorSpec, SafeActuatorBus, planar_fk, planar_ik
@@ -170,7 +171,7 @@ class EmbodimentEnv(ConsequentialEnv):
 
         txt = (
             f"Step {self._step}/{self.step_limit} | ee=({ex:.3f},{ey:.3f}) "
-            f"block=({bx:.3f},{by:.3f}) goal=({gx:.3f},{gy:.3f}) holding={self._holding} min_lidar={min(lidar):.3f}"
+            f"min_lidar={min(lidar):.3f} sound_hz={self._last_sound_hz:.1f}"
         )
         entities = {
             "ee": {"at_block": at_block, "at_goal": at_goal_ee, "holding": self._holding},
@@ -188,7 +189,9 @@ class EmbodimentEnv(ConsequentialEnv):
             legal_actions=self.legal_actions(),
             metadata={
                 "ee_xy": (round(ex, 4), round(ey, 4)),
-                "block_xy": (round(bx, 4), round(by, 4)),
+                "rgb_b64": base64.b64encode(rgb).decode("ascii"),
+                "rgb_size": [w, h],
+                "touch_pressures": list(tactile.data),
                 "camera": cam_frame.metadata,
                 "tactile": tactile.metadata,
                 "lidar": lidar,
