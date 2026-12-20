@@ -14,9 +14,10 @@ from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.hypotheses import HypothesisEngine, extract_action_schema, extract_factored_features
 from marrow.epistemic.planner import EPCPPlanner, ThompsonPlanner
 from marrow.epistemic.text_grounding import (
-    classify_port_components,
+    _init_sw_belief,
+    _outcome_label,
+    _update_sw_belief,
     lift_action_roles,
-    parse_connect_ports,
     parse_relational_action,
 )
 from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
@@ -27,34 +28,6 @@ from marrow.runtime.actions import (
     EnvironmentActionAdapter,
     decode_environment_result,
 )
-
-_MOVE_TO_RE = re.compile(r"you move (?:through the door )?to the ([^.\n]+)\.", re.IGNORECASE)
-_FOCUS_MSG_RE = re.compile(r"you focus on (?:the )?([^.\n]+)\.", re.IGNORECASE)
-
-
-def _edge_for_connect_action(action, sw_belief):
-    """Map an executed `connect X to Y` command onto its canonical apparatus edge if applicable."""
-    schema, roles = parse_relational_action(action)
-    if schema != "connect_to":
-        return None
-    p = roles.get("primary", "")
-    s = roles.get("secondary", "")
-
-    def _node(expr):
-        if "anode in battery" in expr:
-            return "anode"
-        if "battery cathode" in expr:
-            return "cathode"
-        app = sw_belief.get("apparatus", {})
-        for w in app.get("wires", ()):
-            if expr.startswith(w + " ") or expr == w:
-                return w
-        b = app.get("bulb", "")
-        if b and b in expr:
-            return b
-        return expr
-
-    return tuple(sorted((_node(p), _node(s))))
 
 
 class CognitiveOrganism:
@@ -303,196 +276,8 @@ class CognitiveOrganism:
             min(0.95, max(0.50, r_ok / r_tot)) if r_tot > 2.0 else 0.55,
         )
 
-    @staticmethod
-    def _init_sw_belief(obs):
-        agent_room = str(obs.entities.get("agent", {}).get("room", "unknown_room")).lower()
-        room_graph = defaultdict(dict)
-        scanned = set()
-        visited = set()
-        if agent_room != "unknown_room":
-            scanned.add(agent_room)
-            visited.add(agent_room)
-            rs = obs.entities.get("room_state", {})
-            for d in rs.get("closed_doors", ()):
-                room_graph[agent_room][str(d).lower()] = "closed"
-            for d in rs.get("open_doors", ()):
-                room_graph[agent_room][str(d).lower()] = "open"
-        return {
-            "current_room": agent_room,
-            "visited_rooms": visited,
-            "scanned_rooms": scanned,
-            "room_graph": room_graph,
-            "focused": False,
-            "focused_object": None,
-            "picked_up_focused": False,
-            "connections": set(),
-            "circuit_checked": False,
-            "bulb_on": None,
-            "apparatus": {},
-            "port_edges": [],
-            "port_used": set(),
-            "waited_after_wire": False,
-            "checked_detector": False,
-            "detector_on": None,
-            "detector_obj": None,
-            "tried_detectors": set(),
-            "control_passed": False,
-            "bypass_mode": False,
-            "cached_ports": None,
-        }
-
-    @staticmethod
-    def _update_sw_belief(sw_belief, action, step_res, prev_obs, next_obs):
-        msg = step_res.observation.text.lower()
-        prev_room = sw_belief["current_room"]
-        parsed_room = str(next_obs.entities.get("agent", {}).get("room", "unknown_room")).lower()
-        move_match = _MOVE_TO_RE.search(msg)
-        if parsed_room != "unknown_room":
-            sw_belief["current_room"] = parsed_room
-            sw_belief["visited_rooms"].add(parsed_room)
-            sw_belief["scanned_rooms"].add(parsed_room)
-            rs = next_obs.entities.get("room_state", {})
-            for d in rs.get("closed_doors", ()):
-                sw_belief["room_graph"][parsed_room][str(d).lower()] = "closed"
-            for d in rs.get("open_doors", ()):
-                dest = str(d).lower()
-                sw_belief["room_graph"][parsed_room][dest] = "open"
-        elif move_match:
-            new_room = move_match.group(1).strip().lower()
-            if prev_room and prev_room != "unknown_room":
-                sw_belief["room_graph"][prev_room][new_room] = "open"
-                sw_belief["room_graph"][new_room][prev_room] = "open"
-            sw_belief["current_room"] = new_room
-            sw_belief["visited_rooms"].add(new_room)
-
-        if action.strip().lower() in ("look around", "look"):
-            if sw_belief["current_room"] and sw_belief["current_room"] != "unknown_room":
-                sw_belief["scanned_rooms"].add(sw_belief["current_room"])
-
-        cur_room = sw_belief["current_room"]
-        if ("the door is now open" in msg or "already open" in msg) and action.lower().startswith("open "):
-            alow = action.lower().strip()
-            if alow.startswith("open door to "):
-                dest = alow[len("open door to "):].strip()
-            elif alow.endswith(" door"):
-                dest = alow[len("open "):-len(" door")].strip()
-            else:
-                dest = ""
-            if dest and cur_room != "unknown_room":
-                sw_belief["room_graph"][cur_room][dest] = "open"
-
-        if action.strip().lower() in ("look around", "look") or next_obs.entities.get("room_state", {}).get("visible"):
-            comp = classify_port_components(next_obs)
-            if comp["sources"] and comp["detectors"] and len(comp["bridges"]) >= 3:
-                sw_belief["cached_ports"] = (
-                    tuple(comp["sources"]),
-                    tuple(comp["detectors"]),
-                    tuple(comp["bridges"]),
-                    tuple(comp["targets"]),
-                )
-        if "you focus on " in msg:
-            sw_belief["focused"] = True
-            fm = _FOCUS_MSG_RE.search(msg)
-            if fm:
-                sw_belief["focused_object"] = fm.group(1).strip().lower()
-        if action.lower().startswith("pick up ") and ("to the inventory" in msg or "already in inventory" in msg):
-            if sw_belief.get("focused"):
-                sw_belief["picked_up_focused"] = True
-        app = sw_belief.get("apparatus", {})
-        if action == "wait1":
-            sw_belief["waited_after_wire"] = True
-            if app:
-                if not sw_belief.get("circuit_checked"):
-                    app["waited"] = True
-                elif app.get("ctrl_stage") == 3:
-                    app["ctrl_stage"] = 4
-        if action.startswith("disconnect "):
-            disc_obj = action[len("disconnect "):].strip().lower()
-            sw_belief["port_edges"] = [
-                e for e in sw_belief.get("port_edges", []) if e[0][0] != disc_obj and e[1][0] != disc_obj
-            ]
-            sw_belief["port_used"] = {
-                pt for e in sw_belief["port_edges"] for pt in e
-            }
-            sw_belief["waited_after_wire"] = False
-            if disc_obj == sw_belief.get("detector_obj"):
-                sw_belief["tried_detectors"].add(disc_obj)
-                sw_belief["detector_obj"] = None
-                sw_belief["checked_detector"] = False
-                sw_belief["detector_on"] = None
-                sw_belief["bypass_mode"] = False
-                sw_belief["control_passed"] = False
-            elif sw_belief.get("checked_detector") and sw_belief.get("detector_on") is False:
-                sw_belief["bypass_mode"] = True
-        if action.startswith("disconnect ") and sw_belief.get("circuit_checked"):
-            if app.get("ctrl_stage", 0) == 0:
-                app["ctrl_stage"] = 1
-            elif app.get("ctrl_stage") == 1:
-                app["ctrl_stage"] = 2
-            elif app.get("ctrl_stage", 0) >= 5:
-                bulbs = sorted(
-                    a[len("look at "):].strip()
-                    for a in next_obs.legal_actions
-                    if a.lower().startswith("look at ")
-                    and "light bulb" in a.lower()
-                    and "anode" not in a.lower()
-                    and "cathode" not in a.lower()
-                )
-                preferred = [b for b in bulbs if "in room" not in b] or bulbs
-                if preferred:
-                    nxt_idx = app.get("bulb_idx", 0) + 1
-                    app["bulb_idx"] = nxt_idx
-                    app["bulb"] = preferred[nxt_idx % len(preferred)]
-                    app["stage"] = 0
-                    app["waited"] = False
-                    app["ctrl_stage"] = 0
-                    sw_belief["circuit_checked"] = False
-                    sw_belief["bulb_on"] = None
-        if "is now connected to" in msg:
-            parsed_conn = parse_connect_ports(action)
-            if parsed_conn is not None:
-                (oa, pa), (ob, pb) = parsed_conn
-                sw_belief["port_edges"].append(((oa, pa), (ob, pb)))
-                sw_belief["port_used"].add((oa, pa))
-                sw_belief["port_used"].add((ob, pb))
-                sw_belief["waited_after_wire"] = False
-            edge = _edge_for_connect_action(action, sw_belief)
-            if edge is not None:
-                sw_belief["connections"].add(edge)
-            if action == sw_belief.get("pending_connect_cmd") and "stage" in app:
-                app["stage"] += 1
-                sw_belief["pending_connect_cmd"] = None
-            elif action == sw_belief.get("pending_ctrl_cmd") and app.get("ctrl_stage") == 2:
-                app["ctrl_stage"] = 3
-                sw_belief["pending_ctrl_cmd"] = None
-        if action.lower().startswith("look at ") and ("which is on" in msg or "which is off" in msg):
-            det_name = action[len("look at "):].strip().lower()
-            is_on = "which is on" in msg
-            if not sw_belief.get("bypass_mode"):
-                sw_belief["detector_obj"] = det_name
-                sw_belief["detector_on"] = is_on
-                sw_belief["checked_detector"] = True
-            else:
-                if is_on:
-                    sw_belief["control_passed"] = True
-                else:
-                    sw_belief["tried_detectors"].add(det_name)
-                    sw_belief["detector_obj"] = det_name
-        if action.lower().startswith("look at ") and "light bulb" in action.lower():
-            app_bulb = app.get("bulb", "")
-            if not app_bulb or app_bulb in action.lower():
-                if not sw_belief.get("circuit_checked"):
-                    if "which is on" in msg:
-                        sw_belief["bulb_on"] = True
-                        sw_belief["circuit_checked"] = True
-                    elif "which is off" in msg:
-                        sw_belief["bulb_on"] = False
-                        sw_belief["circuit_checked"] = True
-                elif app.get("ctrl_stage") == 4:
-                    if "which is on" in msg:
-                        app["control_passed"] = True
-                    else:
-                        app["ctrl_stage"] = 5
+    _init_sw_belief = staticmethod(_init_sw_belief)
+    _update_sw_belief = staticmethod(_update_sw_belief)
 
     def run_episode(self, env, variation=0, regime="train", learn=True, step_limit=20):
         """Run one episode; persist learned experience and state before returning."""
@@ -956,33 +741,4 @@ class CognitiveOrganism:
             "action_lifecycle": self.actions.lifecycle_status(),
         }
 
-    @staticmethod
-    def _outcome_label(verb, step_res, prev_obs=None):
-        if step_res.info.get("destroyed"):
-            return "destroyed"
-        if step_res.info.get("solved"):
-            return "solved"
-        if verb == "submit":
-            return "wrong_submission"
-        if step_res.terminated and not step_res.info.get("solved") and step_res.external_score < 0:
-            txt = step_res.observation.text.lower()
-            if "goal" not in (prev_obs.entities if prev_obs else {}) and any(tok in txt for tok in ("fail", "wrong", "mismatch", "dispatched")):
-                return "wrong_submission"
-            return "terminal_failure"
-        if verb == "purify":
-            return "purified_ok"
-        if verb == "run_smoke":
-            smoke = step_res.observation.entities.get("workspace", {}).get("smoke_status")
-            return f"smoke_{smoke}"
-        if step_res.reward > 0:
-            return "progress"
-        if prev_obs is not None and "goal" in prev_obs.entities:
-            prev_room = prev_obs.entities.get("agent", {}).get("room")
-            next_room = step_res.observation.entities.get("agent", {}).get("room")
-            prev_doors = prev_obs.entities.get("room_state", {}).get("closed_doors")
-            next_doors = step_res.observation.entities.get("room_state", {}).get("closed_doors")
-            prev_inv = prev_obs.entities.get("agent", {}).get("inventory")
-            next_inv = step_res.observation.entities.get("agent", {}).get("inventory")
-            if prev_room != next_room or prev_doors != next_doors or prev_inv != next_inv:
-                return "state_changed"
-        return f"{verb}_done"
+    _outcome_label = staticmethod(_outcome_label)

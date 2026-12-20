@@ -405,7 +405,7 @@ SIGNATURES = {
         "main": ("argv",),
     },
     "runtime/kernel.py": {
-        "RuntimeKernel": ("data_root", "sandbox_root", "seed", "use_sim_clock", "allowed_permissions", "reconciliation_authorizer"),
+        "RuntimeKernel": ("data_root", "sandbox_root", "seed", "use_sim_clock", "allowed_permissions", "reconciliation_authorizer", "db_path"),
     },
     "embodiment/filesystem.py": {
         "FilesystemSession": ("sandbox_root", "read_only"),
@@ -541,7 +541,7 @@ SIGNATURES = {
         "LearningCortex": ("obs_dim", "latent_dim", "n_actions", "n_clusters", "seed"),
     },
     "unified_organism.py": {
-        "UnifiedOrganism": ("data_root", "sandbox_root", "seed", "obs_dim", "latent_dim", "n_actions", "reconciliation_authorizer"),
+        "UnifiedOrganism": ("data_root", "sandbox_root", "seed", "obs_dim", "latent_dim", "n_actions", "reconciliation_authorizer", "db_path"),
     },
     "config.py": {"settings": ("env",)},
     "storage.py": {

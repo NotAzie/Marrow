@@ -38,6 +38,7 @@ class RuntimeKernel(EpistemicConstitutionMixin):
         use_sim_clock=True,
         allowed_permissions=("telemetry.read", "event.emit", "task.schedule"),
         reconciliation_authorizer=None,
+        db_path=None,
     ):
         self.data_root = Path(data_root)
         self.sandbox_root = Path(sandbox_root)
@@ -52,7 +53,7 @@ class RuntimeKernel(EpistemicConstitutionMixin):
         self.events = EventBus(log_path=self.data_root / "events.jsonl", clock=self.clock)
         self.scheduler = Scheduler(clock=self.clock)
         self.plugins = PluginManager(allowed_permissions=allowed_permissions)
-        self.store = open_store(self.data_root / "marrow.db")
+        self.store = open_store(Path(db_path) if db_path is not None else self.data_root / "marrow.db")
         self.action_store = open_store(action_journal_path(self.data_root))
         self.actions = ActionExecutor(
             self.action_store,

@@ -470,6 +470,37 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
             finally:
                 env.close()
 
+    def test_unified_organism_supports_diagnostics_counterfactual_and_self_improvement(self):
+        from marrow.epistemic.self_improve import SelfImprovementEngine
+
+        with support.temp_dir() as root:
+            env = CausalLabEnv(step_limit=20)
+            try:
+                with UnifiedOrganism(data_root=root / "data", sandbox_root=root / "sbx", seed=17) as uo:
+                    st = uo.load_or_init_state()
+                    for v in range(4):
+                        r = uo.run_episode(env, episode_idx=v, state=st, regime="train", seed=17)
+                        st = r["state"]
+                    con = uo.consolidate()
+                    self.assertIn("world_model", con)
+                    diag = uo.diagnostics()
+                    self.assertIn("hypotheses", diag)
+                    self.assertIn("calibration", diag)
+                    cf = uo.explain_counterfactual(
+                        [{"action_schema": "heat", "outcome_label": "destroyed", "pre_features": {"target.purified": "False"}}],
+                        {"target.purified": "True"},
+                        "heat sample_0",
+                    )
+                    self.assertIn("abduced", cf)
+                    self.assertIn("prediction", cf)
+                    imp = SelfImprovementEngine(uo, min_score_gain=1.0)
+                    diagnosis = imp.diagnose()
+                    self.assertIn("issues", diagnosis)
+                    candidates = imp.propose_candidates()
+                    self.assertGreaterEqual(len(candidates), 2)
+            finally:
+                env.close()
+
 
 if __name__ == "__main__":
     unittest.main()

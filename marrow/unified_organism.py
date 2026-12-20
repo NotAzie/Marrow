@@ -10,8 +10,13 @@ from marrow.epistemic.abstraction import SkillInducer
 from marrow.epistemic.beliefs_v2 import BOCPDTrustEngine
 from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
-from marrow.epistemic.organism import CognitiveOrganism
-from marrow.epistemic.text_grounding import ContrastiveTextGrounder, lift_action_roles
+from marrow.epistemic.text_grounding import (
+    ContrastiveTextGrounder,
+    _init_sw_belief,
+    _outcome_label,
+    _update_sw_belief,
+    lift_action_roles,
+)
 from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
 from marrow.epistemic.unified_world import UnifiedWorldModel
 from marrow.learning.cortex import LearningCortex
@@ -125,7 +130,7 @@ def _infer_step_outcome(previous_action, reward, text_obs, obs_obj, prev_obs=Non
     verb, _ = extract_action_schema(previous_action)
     if step_res is not None and hasattr(step_res, "info") and hasattr(step_res, "observation"):
         prev_wrapped = SimpleNamespace(entities=prev_obs["entities"]) if isinstance(prev_obs, dict) else prev_obs
-        return CognitiveOrganism._outcome_label(verb, step_res, prev_obs=prev_wrapped)
+        return _outcome_label(verb, step_res, prev_obs=prev_wrapped)
     rew = float(reward)
     low = str(text_obs).lower()
     if rew <= -0.8 or any(tok in low for tok in ("destroyed", "explosion", "fatal", "rupture")):
@@ -151,6 +156,7 @@ class UnifiedOrganism:
         latent_dim=6,
         n_actions=8,
         reconciliation_authorizer=None,
+        db_path=None,
     ):
         if isinstance(obs_dim, bool) or not isinstance(obs_dim, int) or obs_dim < 4:
             raise ValueError("obs_dim must be int >= 4")
@@ -171,6 +177,7 @@ class UnifiedOrganism:
             sandbox_root=sbx,
             seed=self.seed,
             reconciliation_authorizer=reconciliation_authorizer,
+            db_path=db_path,
         )
         self.kernel.rep = RepresentationCortex(latent_dim=self.latent_dim, vsa_dim=256, seed=self.seed)
         self.kernel.mem = MemoryCortex(working_capacity=6, vsa_dim=64, seed=self.seed)
@@ -815,7 +822,7 @@ class UnifiedOrganism:
         if self._ground_raw_text:
             init_cands, init_txt, _, _ = self._unpack_obs(obs, env=env)
             self.text_grounder.start_episode(init_txt, init_cands)
-        sw_belief = CognitiveOrganism._init_sw_belief(obs) if isinstance(entities, dict) and "goal" in entities else None
+        sw_belief = _init_sw_belief(obs) if isinstance(entities, dict) and "goal" in entities else None
         visited_rooms = set(sw_belief["visited_rooms"]) if sw_belief else set()
 
         prev_act = None
@@ -909,7 +916,7 @@ class UnifiedOrganism:
                 if obs_live is not None:
                     next_obs = obs_live
             if sw_belief is not None and hasattr(res, "observation"):
-                CognitiveOrganism._update_sw_belief(sw_belief, act, res, obs, next_obs)
+                _update_sw_belief(sw_belief, act, res, obs, next_obs)
             if act_verb == "query_agent" and hasattr(res, "info") and res.info.get("agent_name"):
                 agent_name = res.info["agent_name"]
                 claimed = res.info.get("claimed_label") == "conductive"
@@ -1018,4 +1025,50 @@ class UnifiedOrganism:
         return {
             "world_model": wm_report,
             "skill_count": len(self._skills),
+        }
+
+    @property
+    def abstractor(self):
+        return self.world_model.abstractor
+
+    @property
+    def use_mdl(self):
+        return bool(getattr(self.world_model, "use_mdl", True))
+
+    @use_mdl.setter
+    def use_mdl(self, value):
+        self.world_model.use_mdl = bool(value)
+
+    def snapshot(self):
+        """Create transactional SQLite checkpoint."""
+        return self.kernel.store.snapshot()
+
+    def restore(self, checkpoint_id):
+        """Restore SQLite state and reload state."""
+        self.kernel.store.restore(checkpoint_id)
+        return self.load_or_init_state()
+
+    def explain_counterfactual(self, factual_trace, pre_features, alt_action):
+        """Evaluate Pearl counterfactual `do(alt_action)` over `factual_trace` and learned SCM."""
+        abduced = self.counterfactual.abduce(factual_trace)
+        return {
+            "abduced": abduced,
+            "prediction": self.counterfactual.predict_counterfactual(
+                abduced, pre_features, alt_action, self.world_model.causal, self.world_model.hypotheses
+            ),
+        }
+
+    def diagnostics(self):
+        """Return unified epistemic, causal, counterfactual, skill, and calibration summary."""
+        st = self.kernel.load_or_init_state()
+        return {
+            "tick": st.tick,
+            "drives": dict(st.drives),
+            "hypotheses": self.world_model.hypotheses.summary(),
+            "calibration": self.beliefs.calibration_report(),
+            "source_trust": self.beliefs.source_trust_report(),
+            "skills": list(self._skills),
+            "causal_edges": [data for _, _, data in self.world_model.causal.graph.edges(data=True)],
+            "counterfactual_ready": bool(self.world_model.causal._learned_hazard_rules),
+            "action_lifecycle": self.kernel.actions.lifecycle_status(),
         }
