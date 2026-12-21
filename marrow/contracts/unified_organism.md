@@ -1,6 +1,6 @@
 # unified_organism.py
 
-**Purpose:** Provide the single canonical closed-loop `UnifiedOrganism` pipeline coupling `PerceptualCortex`, `RepresentationCortex` + `ContrastiveTextGrounder`, `MemoryCortex` (precondition-aware safety screening & sleep consolidation), `UnifiedWorldModel` + `CausalModel` + `UnifiedActiveInferencePlanner` + `BOCPDTrustEngine` + `SkillInducer`, `LearningCortex` (TD(lambda)/Actor-Critic/CPC/EWC continual learning), and `RuntimeKernel` atomic 2PC + `ActionExecutor` persistence.
+**Purpose:** Provide the single canonical closed-loop `UnifiedOrganism` pipeline coupling `PerceptualCortex`, `RepresentationCortex` + `ContrastiveTextGrounder`, `MemoryCortex` (precondition-aware safety screening, `ProceduralMemory` Beta reliability weighting, semantic causal promotion & sleep consolidation), `UnifiedWorldModel` + `CausalModel` + `UnifiedActiveInferencePlanner` + `BOCPDTrustEngine` + `SkillInducer`, `LearningCortex` (TD(lambda)/Actor-Critic/CPC/EWC continual learning), and `RuntimeKernel` atomic 2PC + `ActionExecutor` persistence.
 
 **Signature:**
 - `UnifiedOrganism(data_root=None, sandbox_root=None, seed=17, obs_dim=16, latent_dim=6, n_actions=8, reconciliation_authorizer=None, db_path=None)`

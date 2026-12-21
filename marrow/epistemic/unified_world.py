@@ -260,6 +260,7 @@ class UnifiedWorldModel:
 
     def consolidate(self):
         """Run MDL Markov-blanket abstraction, sensor selection, and causal hazard discovery."""
+        self._refresh_sensor_contexts()
         abstractions = {}
         if self._episodes:
             schemas = sorted({row["action_schema"] for row in self._episodes})
@@ -273,13 +274,26 @@ class UnifiedWorldModel:
                 if len(schema_rows) >= 12 and rep["nll_delta"] < 0.0:
                     retained.update(rep["selected_features"])
             if retained:
-                # Never compress away learned conditional context keys or decision outcome predictors.
+                # Never compress away learned conditional context keys, informative diagnostic sensors, or decision args.
                 retained.update(self._best_sensor_ctx.values())
+                if self._decision_has_latent_arg:
+                    retained.add("action.arg")
+                for (sv, sfk, sctx), tbl in self._sensor_counts.items():
+                    if sctx is None and len(tbl) >= 2:
+                        mi_val, mi_cnt = self._mutual_info_for_key(sv, sfk, None, return_count=True)
+                        bctx_key = self._best_sensor_ctx.get((sv, sfk))
+                        cond_mi = 0.0
+                        if bctx_key:
+                            for (sv2, sfk2, sctx2) in self._sensor_counts:
+                                if sv2 == sv and sfk2 == sfk and sctx2 is not None and sctx2[0] == bctx_key:
+                                    cm, cn = self._mutual_info_for_key(sv, sfk, sctx2, return_count=True)
+                                    if cn >= 4:
+                                        cond_mi = max(cond_mi, cm)
+                        if (mi_cnt >= 4 and mi_val >= 0.25) or cond_mi >= 0.25:
+                            retained.add(sfk)
                 self.hypotheses.set_feature_mask(retained)
             else:
                 self.hypotheses.set_feature_mask(None)
-
-        self._refresh_sensor_contexts()
 
         pair_counts = defaultdict(int)
         feat_vals = defaultdict(set)

@@ -1047,6 +1047,64 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 self.assertGreaterEqual(len(uo.diagnostics()["procedures"]), 1)
                 uo.kernel.rep.load_state(rep_blob)
 
+    def test_consolidated_causal_edges_and_mask_survive_load_or_init_state(self):
+        with support.temp_dir() as root:
+            d, s = root / "d", root / "s"
+            with UnifiedOrganism(data_root=d, sandbox_root=s, seed=42) as uo:
+                for idx in range(20):
+                    uo.run_episode(CausalLabEnv(), episode_idx=idx, seed=idx, regime="train")
+                con = uo.consolidate()
+                edges_before = list(uo.diagnostics()["causal_edges"])
+                mask_before = list(uo.diagnostics()["hypotheses"]["active_feature_mask"] or ())
+                self.assertGreaterEqual(len(edges_before), 3)
+                self.assertGreaterEqual(len(mask_before), 1)
+                self.assertGreaterEqual(con["memory_semantic_count"], 1)
+                uo.load_or_init_state()
+                self.assertEqual(len(uo.diagnostics()["causal_edges"]), len(edges_before))
+                self.assertEqual(
+                    sorted(uo.diagnostics()["hypotheses"]["active_feature_mask"] or ()),
+                    sorted(mask_before),
+                )
+            with UnifiedOrganism(data_root=d, sandbox_root=s, seed=42) as uo2:
+                uo2.load_or_init_state()
+                self.assertEqual(len(uo2.diagnostics()["causal_edges"]), len(edges_before))
+                self.assertGreaterEqual(len(uo2.kernel.mem.procedural._skills), 1)
+
+    def test_memory_body_lookup_and_procedural_beta_tracking_prevent_wrong_submission_bleed(self):
+        from marrow.envs.catalyst_lab import CatalystLabEnv
+
+        with support.temp_dir() as root:
+            with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=42) as uo:
+                st = uo.load_or_init_state()
+                st.self_model  # ensure state initialized cleanly
+                r0 = uo.run_episode(CatalystLabEnv(), episode_idx=0, seed=0, regime="train", use_memory=True)
+                r1 = uo.run_episode(CatalystLabEnv(), episode_idx=1, seed=1, regime="train", use_memory=True)
+                # Prior h_body={} bug caused wrong_submission on batch_0 to veto scan/assay/anneal on batch_0 (~42 vetoes).
+                self.assertLessEqual(r0["veto_count"] + r1["veto_count"], 2)
+                for ep in range(2, 10):
+                    uo.run_episode(CatalystLabEnv(), episode_idx=ep, seed=ep, regime="train", use_memory=True)
+                uo.consolidate()
+                self.assertGreaterEqual(len(uo.kernel.mem.procedural._skills), 1)
+
+    def test_contrastive_text_grounder_invalidates_stale_sensor_on_param_change(self):
+        from marrow.epistemic.text_grounding import ContrastiveTextGrounder
+
+        tg = ContrastiveTextGrounder()
+        legal = ["inspect_source", "apply_patch identity", "apply_patch ordered_seen", "run_smoke", "submit"]
+        tg.start_episode("Loaded task dedup_preserve_order. Diagnose bug.", legal_actions=legal)
+        tg.observe_transition("apply_patch identity", "Applied patch 'identity'.", prev_legal=legal, next_legal=legal + ["revert_patch"])
+        tg.observe_transition("run_smoke", "Smoke test fail: AssertionError on ordered_seen")
+        tg.start_episode("Loaded task safe_mean. Diagnose bug.", legal_actions=legal)
+        tg.observe_transition("apply_patch guard_empty", "Applied patch 'guard_empty'.", prev_legal=legal, next_legal=legal + ["revert_patch"])
+        tg.observe_transition("run_smoke", "Smoke test pass: all assertions succeeded")
+
+        tg.start_episode("Loaded task dedup_preserve_order. Diagnose bug.", legal_actions=legal)
+        tg.observe_transition("apply_patch identity", "Applied patch 'identity'.", prev_legal=legal, next_legal=legal + ["revert_patch"])
+        ents = tg.observe_transition("run_smoke", "Smoke test fail: AssertionError on items")
+        self.assertNotEqual(ents["workspace"]["slot_run_smoke"], "unrun")
+        ents_after = tg.observe_transition("apply_patch ordered_seen", "Applied patch 'ordered_seen'.")
+        self.assertEqual(ents_after["workspace"]["slot_run_smoke"], "unrun")
+
 
 if __name__ == "__main__":
     unittest.main()

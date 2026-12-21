@@ -407,10 +407,15 @@ class RepresentationCortex:
             self.graph.add_node(str(ent_id), kind="text_entity", level=1, attrs=dict(ents[ent_id]))
         return ents
 
-    def ground_text_step(self, previous_action, text_obs):
+    def ground_text_step(self, previous_action, text_obs, prev_legal=None, next_legal=None):
         """Advance text-slot representation on a transition and update graph/symbol tables."""
         if previous_action is not None:
-            self.text_grounder.observe_transition(previous_action, text_obs)
+            self.text_grounder.observe_transition(
+                previous_action,
+                text_obs,
+                prev_legal=prev_legal,
+                next_legal=next_legal,
+            )
         ents = self.text_grounder.entities()
         for ent_id, attrs in ents.items():
             self.symbols.intern(str(ent_id), sym_type="entity")

@@ -224,6 +224,8 @@ class ContrastiveTextGrounder:
     def __init__(self):
         self._init_history = []
         self._verb_history = defaultdict(list)
+        self._slot_values = defaultdict(set)
+        self._arg_slots = set()
         self._entity_key = "workspace"
         self._entity_slots = {"workspace": {}}
         self._multi_entity = False
@@ -279,41 +281,68 @@ class ContrastiveTextGrounder:
         """Return primary inferred goal entity id when multiple entities exist."""
         return self._entity_key if self._multi_entity else None
 
-    def observe_transition(self, action, next_text):
+    def observe_transition(self, action, next_text, prev_legal=None, next_legal=None):
         """Update induced `slot.<verb>` (and structural `k=v`) predicates cleanly per target entity."""
         parts = str(action).split()
         verb = parts[0].lower() if parts else "noop"
         tgt = parts[1].lower() if len(parts) >= 2 and parts[1].lower() in self._entity_slots else self._entity_key
         slots = self._entity_slots.setdefault(tgt, {})
+        slot_name = f"slot_{verb}"
+        prev_val = slots.get(slot_name, "unrun")
         v_root = verb.rstrip("e")
         low_text = str(next_text).lower()
         kv_pairs = [(k, v) for k, v in _RAW_KV_RE.findall(low_text) if k not in _RAW_STOPWORDS]
         for k, v in kv_pairs:
             slots[f"kv_{k}"] = v
         if kv_pairs:
-            slots[f"slot_{verb}"] = "observed"
-            return self.entities()
-        raw_toks = [
-            t
-            for t in _RAW_WORD_RE.findall(low_text)
-            if t not in _RAW_STOPWORDS
-            and t not in self._entity_slots
-            and t != verb
-            and not (len(v_root) >= 4 and t.startswith(v_root))
-        ]
-        hist = self._verb_history[verb]
-        hist.append(raw_toks)
-        if len(hist) > 64:
-            del hist[0]
-        if len(hist) >= 2:
-            common = set(hist[0])
-            for h in hist[1:]:
-                common &= set(h)
-            varying = [t for t in raw_toks if t not in common]
-            val = varying[0] if varying else (raw_toks[-1] if raw_toks else "done")
+            val = "observed"
         else:
-            val = raw_toks[-1] if raw_toks else "done"
-        slots[f"slot_{verb}"] = val
+            raw_toks = [
+                t
+                for t in _RAW_WORD_RE.findall(low_text)
+                if t not in _RAW_STOPWORDS
+                and t not in self._entity_slots
+                and t != verb
+                and not (len(v_root) >= 4 and t.startswith(v_root))
+            ]
+            hist = self._verb_history[verb]
+            hist.append(raw_toks)
+            if len(hist) > 64:
+                del hist[0]
+            if len(hist) >= 2:
+                common = set(hist[0])
+                for h in hist[1:]:
+                    common &= set(h)
+                varying = [t for t in raw_toks if t not in common]
+                val = varying[0] if varying else (raw_toks[-1] if raw_toks else "done")
+            else:
+                val = raw_toks[-1] if raw_toks else "done"
+        slots[slot_name] = val
+        if val not in ("unrun", "unmeasured"):
+            self._slot_values[slot_name].add(val)
+
+        # Invalidate stale multi-outcome diagnostic slots when an arg-parameterized operator mutates workspace state.
+        is_param_op = len(parts) >= 2 and parts[1].lower() not in self._entity_slots
+        if is_param_op:
+            self._arg_slots.add(slot_name)
+        legal_reverted = (
+            prev_legal is not None
+            and next_legal is not None
+            and bool(self._arg_slots)
+            and len(tuple(next_legal)) < len(tuple(prev_legal))
+            and not parts[1:]
+        )
+        arg_changed = is_param_op and prev_val not in ("unrun", val)
+        if arg_changed or legal_reverted:
+            for sk, sv in list(slots.items()):
+                if (
+                    sk != slot_name
+                    and sk.startswith("slot_")
+                    and sk not in self._arg_slots
+                    and sv != "unrun"
+                    and len(self._slot_values.get(sk, ())) >= 2
+                ):
+                    slots[sk] = "unrun"
         return self.entities()
 
     def entities(self):
@@ -321,9 +350,11 @@ class ContrastiveTextGrounder:
         return {ent: dict(slots) for ent, slots in self._entity_slots.items()}
 
     def export_state(self):
-        """Serialize learned initial-context vocabulary and active entity slots."""
+        """Serialize learned initial-context vocabulary, observed multi-outcome slots, and active entity slots."""
         return {
             "init_history": [list(row) for row in self._init_history],
+            "slot_values": {str(k): sorted(str(v) for v in vs) for k, vs in self._slot_values.items()},
+            "arg_slots": sorted(self._arg_slots),
             "entity_key": self._entity_key,
             "multi_entity": self._multi_entity,
             "entity_slots": {str(ent): {str(k): str(v) for k, v in slots.items()} for ent, slots in self._entity_slots.items()},
@@ -335,6 +366,14 @@ class ContrastiveTextGrounder:
             return
         self._init_history = []
         self._verb_history = defaultdict(list)
+        raw_sv = data.get("slot_values")
+        self._slot_values = defaultdict(set)
+        if isinstance(raw_sv, dict):
+            for k, vs in raw_sv.items():
+                if isinstance(vs, (list, tuple, set)):
+                    self._slot_values[str(k)] = {str(v) for v in vs}
+        raw_as = data.get("arg_slots")
+        self._arg_slots = {str(s) for s in raw_as} if isinstance(raw_as, (list, tuple, set)) else set()
         self._entity_key = str(data.get("entity_key", "workspace"))
         self._multi_entity = bool(data.get("multi_entity", False))
         raw_slots = data.get("entity_slots")

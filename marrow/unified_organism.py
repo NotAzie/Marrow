@@ -213,6 +213,7 @@ class UnifiedOrganism:
         self.counterfactual = CounterfactualEngine()
         self.skill_inducer = SkillInducer(min_support=2)
         self._skills = []
+        self._consolidated = False
         self._trajectory_buffer = []
         self._rel_token_rewards = {}
         self._action_stats = {}
@@ -261,6 +262,7 @@ class UnifiedOrganism:
         self.counterfactual = CounterfactualEngine()
         self.skill_inducer = SkillInducer(min_support=2)
         self._skills = self.kernel.store.load_skills()
+        self._consolidated = False
         self._pos_claim_label = None
         ep_meta = self.kernel.store.load_trust_meta("unified_epistemic")
         if isinstance(ep_meta, dict):
@@ -272,6 +274,12 @@ class UnifiedOrganism:
                 self._rel_token_rewards = {k: list(v) for k, v in ep_meta["rel_token_rewards"].items()}
             if "pos_claim_label" in ep_meta:
                 self._pos_claim_label = ep_meta["pos_claim_label"]
+            if isinstance(ep_meta.get("inferred_pos_labels"), dict):
+                self.world_model._inferred_pos_labels.update({
+                    str(k): str(v) for k, v in ep_meta["inferred_pos_labels"].items()
+                })
+            if "consolidated" in ep_meta:
+                self._consolidated = bool(ep_meta["consolidated"])
         trust_meta = self.kernel.store.load_trust_meta("unified_trust")
         if isinstance(trust_meta, dict):
             self.beliefs.load_state(trust_meta)
@@ -297,6 +305,11 @@ class UnifiedOrganism:
                     episode_id=exp["episode_id"],
                     update_hypotheses=True,
                 )
+            if self._consolidated or len(experiences) >= 12:
+                wm_rep = self.world_model.consolidate()
+                if wm_rep.get("causal_edges"):
+                    self.kernel.rep.graph.sync_causal_edges(wm_rep["causal_edges"])
+        self._sync_unified_procedures()
         return st
 
     def _run_step_core(
@@ -390,7 +403,13 @@ class UnifiedOrganism:
 
         has_native_entities = bool(obs_obj["entities"])
         if not has_native_entities and self._ground_raw_text and use_representation:
-            grounded, inferred_target = rc.ground_text_step(previous_action, text_obs)
+            ep_ctx_g = episode_context if isinstance(episode_context, dict) else {}
+            grounded, inferred_target = rc.ground_text_step(
+                previous_action,
+                text_obs,
+                prev_legal=ep_ctx_g.get("prev_legal"),
+                next_legal=candidate_actions,
+            )
             if isinstance(grounded, dict) and grounded:
                 obs_obj["entities"] = dict(grounded)
             if inferred_target and "target" not in obs_obj["metadata"]:
@@ -555,6 +574,7 @@ class UnifiedOrganism:
             or getattr(getattr(mem, "retrieve", None), "__func__", None) is not MemoryCortex.retrieve
             or any(
                 r.get("kind") != "episodic"
+                or (r.get("body") or {}).get("outcome") in ("solved", "destroyed", "terminal_failure", "wrong_submission")
                 or float((r.get("body") or {}).get("reward", 0.0)) < -0.2
                 for r in mem.records.values()
             )
@@ -585,25 +605,31 @@ class UnifiedOrganism:
                     conf = float(h.get("confidence", 0.0))
                     if conf < 0.55:
                         continue
-                    h_body = h.get("body") or {}
+                    mem_rec = mem.records.get(h["id"]) or {}
+                    h_body = mem_rec.get("body") or h.get("body") or {}
+                    h_kind = h.get("kind") or mem_rec.get("kind") or "unknown"
                     rec_action = h_body.get("action")
                     h_txt = h.get("text", "").lower()
+                    words = {w.strip(".,!?:;") for w in h_txt.split()}
+                    if h_kind == "abstraction":
+                        continue
                     if rec_action is not None:
                         if rec_action != cand:
                             continue
                     elif not any(tok in h_txt for tok in cand_toks):
                         continue
                     rec_out = h_body.get("outcome", "")
+                    rec_sig = h_body.get("state_sig")
                     if rec_out == "wrong_submission":
+                        if rec_action == cand and rec_sig == c_feats:
+                            mem_bonus[cand] = mem_bonus.get(cand, 0.0) - 1.5 * conf
                         continue
-                    words = set(w.strip(".,!?:;") for w in h_txt.split())
                     is_hazard = (
                         rec_out in ("destroyed", "terminal_failure")
                         or float(h_body.get("reward", 0.0)) < -0.2
                         or ((words & _HAZARD_TOKENS) and not _has_negation(h_txt))
                     )
                     if is_hazard:
-                        rec_sig = h_body.get("state_sig")
                         # Semantic/explicit warnings and stateless traps veto immediately.
                         # In structured multi-state domains, require repeated catastrophic matches
                         # so a single noisy partial-observability step does not permanently ban valid actions.
@@ -622,7 +648,11 @@ class UnifiedOrganism:
                                 vetoed.add(cand)
                                 recalled_summary.append({"cand": cand, "veto": True, "id": h["id"]})
                                 break
-                    elif float(h_body.get("reward", 0.0)) > 0.2 or (words & _POSITIVE_WORDS):
+                    elif (
+                        (not has_native_entities and (float(h_body.get("reward", 0.0)) > 0.2 or (words & _POSITIVE_WORDS)))
+                        or (h_kind == "semantic" and (words & _POSITIVE_WORDS))
+                        or (rec_out == "solved" and rec_sig and rec_sig == c_feats)
+                    ):
                         mem_bonus[cand] = mem_bonus.get(cand, 0.0) + 0.5 * conf
 
         # 5. Unified Active Inference + Neural TD/Actor-Critic Policy Selection
@@ -650,14 +680,25 @@ class UnifiedOrganism:
                         learning_scores[c] = 15.0 * emp_mean + 5.0 * (q_blend + 0.4 * p_blend) + mem_bonus.get(c, 0.0) + (4.0 * ucb if not has_stats else 0.0)
                     elif abs(q_blend) > 1e-6:
                         learning_scores[c] = learning_scores.get(c, 0.0) + 0.15 * math.tanh(0.25 * (q_blend + 0.4 * p_blend))
+            if use_memory and mem_bonus:
+                for c in pool:
+                    mb = float(mem_bonus.get(c, 0.0))
+                    if abs(mb) <= 1e-9:
+                        continue
+                    if is_stateless:
+                        if not use_learning:
+                            learning_scores[c] = learning_scores.get(c, 0.0) + mb
+                    else:
+                        learning_scores[c] = learning_scores.get(c, 0.0) + max(-4.0, min(4.0, 2.0 * mb))
 
+            matched_skills = self._match_unified_skills(obs_obj, rc, mem, use_memory=use_memory)
             ep_ctx = dict(episode_context or {})
             plan_ctx = {
                 "target_belief_p": ep_ctx.get("target_belief_p", self.beliefs.posterior(self._active_prop_id)),
                 "goal_target": (obs_obj.get("metadata") or {}).get("target"),
                 "belief_engine": self.beliefs,
                 "world_model": self.world_model,
-                "matched_skills": self.skill_inducer.match_skills(obs_obj, self._skills),
+                "matched_skills": matched_skills,
                 "episode_actions": ep_ctx.get("episode_actions", []),
                 "episode_state_actions": ep_ctx.get("episode_state_actions", set()),
                 "stagnant_state_actions": stagnant_sa if isinstance(stagnant_sa, set) else set(),
@@ -728,6 +769,74 @@ class UnifiedOrganism:
         }
         return next_st, info
 
+    def _sync_unified_procedures(self, ep_actions=None, solved=None, steps=None, tick=None):
+        """Bridge induced skills & RepresentationCortex `ProceduralSchema` macros into MemoryCortex.procedural."""
+        mem = self.kernel.mem
+        t = max(
+            int(tick or 0),
+            max((e.tick for e in mem.autobiography._entries), default=0),
+            max((r["access_ticks"][-1] for r in mem.temporal._records.values() if r.get("access_ticks")), default=0),
+        )
+        ep_verbs = [extract_action_schema(a)[0] for a in (ep_actions or ())]
+        seen_names = set()
+        for proc in self.kernel.rep.procedures().values():
+            seen_names.add(proc.name)
+            proc_verbs = [s["verb"] for s in proc.steps]
+            matches_ep = bool(solved is not None and ep_verbs and proc_verbs == ep_verbs)
+            pre = [f"{k}={v}" for k, v in sorted((proc.preconditions or {}).items())]
+            eff = [f"{k}={v}" for k, v in sorted((proc.effects or {}).items())]
+            sid = f"rep:{proc.name}"
+            mem.record_procedure(
+                name=proc.name,
+                preconditions=pre,
+                steps=proc_verbs,
+                effects=eff,
+                tick=t,
+                success=bool(solved) if matches_ep else None,
+                steps_taken=float(steps) if (matches_ep and steps is not None) else None,
+                skill_id=sid,
+            )
+        for skill in self._skills:
+            sname = str(skill.get("name", skill.get("id", "skill")))
+            if sname in seen_names:
+                continue
+            skill_verbs = [s["verb"] for s in (skill.get("steps") or ()) if s.get("verb")]
+            if not skill_verbs:
+                continue
+            matches_ep = bool(solved is not None and ep_verbs and skill_verbs == ep_verbs)
+            pre = [f"{k}={v}" for k, v in sorted((skill.get("preconditions") or {}).items())]
+            eff = [f"{k}={v}" for k, v in sorted((skill.get("effects") or {}).items())]
+            mem.record_procedure(
+                name=sname,
+                preconditions=pre,
+                steps=skill_verbs,
+                effects=eff,
+                tick=t,
+                success=bool(solved) if matches_ep else None,
+                steps_taken=float(steps) if (matches_ep and steps is not None) else None,
+                skill_id=str(skill.get("id") or f"skill:{sname}"),
+            )
+
+    def _match_unified_skills(self, obs_obj, rc, mem, use_memory=True):
+        """Return reliability-ranked skill/procedure matches backed by MemoryCortex.procedural."""
+        matched = list(self.skill_inducer.match_skills(obs_obj, self._skills))
+        if not use_memory or not getattr(mem, "procedural", None):
+            return matched
+        proc_map = {e.name: e for e in mem.procedural._skills.values()}
+        filtered = []
+        for sk in matched:
+            p_entry = proc_map.get(sk.get("name")) or proc_map.get(sk.get("id"))
+            if p_entry is not None:
+                rel = float(p_entry.alpha) / max(1e-6, float(p_entry.alpha + p_entry.beta))
+                if p_entry.executions >= 3 and rel < 0.4:
+                    continue
+                sk = dict(sk)
+                sk["mem_reliability"] = rel
+                sk["mem_automaticity"] = p_entry.automaticity
+            filtered.append(sk)
+        filtered.sort(key=lambda s: (-(s.get("mem_automaticity", 0.0) + s.get("mem_reliability", 0.5)), -s.get("successes", 0), str(s.get("id", ""))))
+        return filtered
+
     def _persist_epistemic_store(self):
         self.kernel.store.save_trust_meta("unified_trust", self.beliefs.export_state())
         self.kernel.store.save_trust_meta(
@@ -737,6 +846,8 @@ class UnifiedOrganism:
                 "action_stats": self._action_stats,
                 "rel_token_rewards": self._rel_token_rewards,
                 "pos_claim_label": self._pos_claim_label,
+                "inferred_pos_labels": dict(self.world_model._inferred_pos_labels),
+                "consolidated": bool(self._consolidated),
             },
         )
         for _, _, data in self.world_model.causal.graph.edges(data=True):
@@ -959,10 +1070,19 @@ class UnifiedOrganism:
         self._ground_raw_text = (not has_raw_sensors) and isinstance(entities, dict) and not entities
         if self._ground_raw_text and use_representation:
             self.kernel.rep.start_text_episode(init_txt, init_cands)
+            st = State(
+                drives=st.drives,
+                memory_ref=st.memory_ref,
+                self_model={**st.self_model, "rep_state": self.kernel.rep.export_state()},
+                goal_queue=st.goal_queue,
+                tick=st.tick,
+                seed=st.seed,
+            )
         sw_belief = _init_sw_belief(obs) if (not has_raw_sensors and isinstance(entities, dict) and "goal" in entities) else None
         visited_rooms = set(sw_belief["visited_rooms"]) if sw_belief else set()
 
         prev_act = None
+        prev_legal = None
         prev_res = None
         last_rew = 0.0
         total_rew = 0.0
@@ -1009,6 +1129,7 @@ class UnifiedOrganism:
                 "sw_belief": sw_belief,
                 "step_limit": step_limit,
                 "epistemic_scale": epistemic_scale,
+                "prev_legal": prev_legal,
             }
             st, info = self.step(
                 st,
@@ -1066,6 +1187,7 @@ class UnifiedOrganism:
                 last_pred_conf = min(0.90, max(0.10, emp_p))
 
             episode_actions.append(act)
+            prev_legal = tuple(cands)
             pre_src = self._last_obs_obj if self._last_obs_obj is not None else obs
             pre_feats = extract_factored_features(pre_src, target_entity=act_roles.get("target"))
             episode_state_actions.add((act, tuple(sorted(pre_feats.items()))))
@@ -1200,6 +1322,12 @@ class UnifiedOrganism:
                     timestamp_ns=st.tick * 100_000_000,
                     causal_edges=causal_edges,
                 )
+            self._sync_unified_procedures(
+                ep_actions=episode_actions,
+                solved=solved,
+                steps=steps,
+                tick=st.tick,
+            )
             if len(self.world_model._episodes) >= 16 and len(self._trajectory_buffer) % 8 == 0:
                 wm_con = self.world_model.consolidate()
                 if use_representation and wm_con.get("causal_edges"):
@@ -1212,7 +1340,12 @@ class UnifiedOrganism:
                 "variation": int(episode_idx),
                 "final_tick": st.tick,
                 "solved": solved,
-                "oracle": {"solved": solved, "destroyed": destroyed, "external_score": external_score},
+                "oracle": {
+                    "solved": solved,
+                    "destroyed": destroyed,
+                    "external_score": external_score,
+                    **({"positive_label": ep_pos_lbl} if ep_pos_lbl is not None else {}),
+                },
                 "trajectory": ser_traj,
             })
             st = self.kernel.calibration_observe(st, env_id, (last_pred_conf, 1 if solved else 0))
@@ -1242,16 +1375,50 @@ class UnifiedOrganism:
         return episode_result
 
     def consolidate(self) -> dict[str, Any]:
-        """Consolidate world-model abstractions and induce procedural skills."""
+        """Consolidate world-model abstractions, memory semantics/sleep, and unified procedural skills."""
         wm_report = self.world_model.consolidate()
         if wm_report.get("causal_edges"):
             self.kernel.rep.graph.sync_causal_edges(wm_report["causal_edges"])
         if self._trajectory_buffer:
             self._skills = self.skill_inducer.induce(self._trajectory_buffer)
+        mem = self.kernel.mem
+        st = self.kernel.load_or_init_state(default_drives={"curiosity": 0.45, "safety": 0.25, "energy": 0.35})
+        mem_tick = max(
+            int(st.tick),
+            max((e.tick for e in mem.autobiography._entries), default=0),
+            max((r["access_ticks"][-1] for r in mem.temporal._records.values() if r.get("access_ticks")), default=0),
+        )
+        self._sync_unified_procedures(tick=mem_tick)
+        for edge in wm_report.get("causal_edges") or ():
+            if edge.get("status") != "causal_identified":
+                continue
+            ate = float(edge.get("ate") or 0.0)
+            cause = str(edge.get("cause", ""))
+            effect = str(edge.get("effect", ""))
+            if not cause or not effect or abs(ate) < 0.25:
+                continue
+            is_pos = effect in ("solved",) or effect.endswith("_ok")
+            if not is_pos or cause in self.world_model._decision_verbs:
+                continue
+            fid = f"causal:{cause}:{effect}"
+            if fid not in mem.records:
+                mem.record_semantic(
+                    fact_id=fid,
+                    statement=f"{cause} effective solved causal outcome {effect} ate={ate:.2f}",
+                    tick=mem_tick,
+                    source="consolidation",
+                    confidence=min(0.95, 0.60 + 0.30 * min(1.0, abs(ate))),
+                )
+        if any(r.get("kind") == "episodic" for r in mem.records.values()):
+            mem.consolidate_sleep(current_tick=mem_tick, batch_size=24, min_support=2)
+        self._consolidated = True
+        self._persist_epistemic_store()
+        self.commit_state(st)
         return {
             "world_model": wm_report,
             "skill_count": len(self._skills),
             "procedure_count": len(self.kernel.rep.procedures()),
+            "memory_semantic_count": sum(1 for r in mem.records.values() if r.get("kind") in ("semantic", "abstraction")),
         }
 
     @property
