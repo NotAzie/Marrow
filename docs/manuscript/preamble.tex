@@ -15,6 +15,7 @@
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage{microtype}
 \usepackage{fancyhdr}
+\usepackage{xurl}
 \usepackage[colorlinks=true,linkcolor=blue!55!black,citecolor=teal!55!black,urlcolor=blue!55!black]{hyperref}
 
 \pagestyle{fancy}
@@ -55,4 +56,5 @@
 \newcommand{\Entropy}{\mathrm{H}}
 \newcommand{\indep}{\perp\!\!\!\perp}
 \newcommand{\doop}[1]{\mathrm{do}(#1)}
-\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\code}[1]{\nolinkurl{#1}}
+\pdfstringdefDisableCommands{\def\code#1{#1}}

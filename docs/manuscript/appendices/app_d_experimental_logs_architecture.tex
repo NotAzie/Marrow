@@ -5,12 +5,12 @@
 
 Table~\ref{tab:package_inventory} records module and source line counts directly measured across \code{marrow/} on commit \code{40351c1}.
 
-\begin{table}[h]
+\begin{table}[ht]
 \centering
 \caption{Verified package and line-count inventory under \code{marrow/} at commit \code{40351c1}.}
 \label{tab:package_inventory}
 \small
-\begin{tabular}{@{}llrr@{}}
+\begin{tabularx}{\textwidth}{@{}p{3.4cm}Xrr@{}}
 \toprule
 \textbf{Package} & \textbf{Primary Role} & \textbf{Modules} & \textbf{LOC} \\
 \midrule
@@ -35,7 +35,7 @@ Table~\ref{tab:package_inventory} records module and source line counts directly
 \midrule
 \code{marrow/tests/} & Unit, integration, adversarial, conformance \& E2E verification suite & 30 & 18,234 \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
 \section{Reproducible Verification and Benchmark CLI Commands}

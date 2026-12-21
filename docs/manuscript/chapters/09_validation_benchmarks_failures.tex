@@ -8,8 +8,8 @@ All quantitative benchmarks and verification suites reported in this monograph w
 \begin{itemize}
     \item \textbf{Hardware:} \code{x86_64} host equipped with \code{13th Gen Intel(R) Core(TM) i5-1335U} ($10$ physical cores, $12$ logical hardware threads).
     \item \textbf{Operating System \& Browser:} Linux kernel \code{6.18.66-1-lts x86_64 GNU/Linux}; unprivileged Linux namespaces (\code{CLONE_NEWUSER}, \code{CLONE_NEWNET}, \code{CLONE_NEWPID}) and Landlock LSM ABI~7 enabled at UID~1000; Headless Chromium \code{158.0.8127.107}.
-    \item \textbf{Software & Dependency Pins (\code{.venv}):} \code{Python 3.14.10} (GCC 16.2.1), \code{numpy 2.4.1}, \code{scipy 1.18.0}, \code{networkx 3.7}, \code{z3-solver 5.4.1.0}, \code{pypdf 7.2.0}, \code{gymnasium 1.4.0}.
-    \item \textbf{Variance & Significance Treatment:} Random number generation is isolated cleanly inside \code{marrow.core.rng.Rng} with recorded integer seeds. Multi-seed comparisons report paired mean gains and two-sided paired $t$-tests (\code{scipy.stats.ttest_rel}) across identical variation seeds; Fisher's exact and 1-df Cochran-Mantel-Haenszel statistics govern interventional causal tables.
+    \item \textbf{Software \& Dependency Pins (\code{.venv}):} \code{Python 3.14.10} (GCC 16.2.1), \code{numpy 2.4.1}, \code{scipy 1.18.0}, \code{networkx 3.7}, \code{z3-solver 5.4.1.0}, \code{pypdf 7.2.0}, \code{gymnasium 1.4.0}.
+    \item \textbf{Variance \& Significance Treatment:} Random number generation is isolated cleanly inside \code{marrow.core.rng.Rng} with recorded integer seeds. Multi-seed comparisons report paired mean gains and two-sided paired $t$-tests (\code{scipy.stats.ttest_rel}) across identical variation seeds; Fisher's exact and 1-df Cochran-Mantel-Haenszel statistics govern interventional causal tables.
 \end{itemize}
 
 \section{Complete Quantitative Benchmarks}
@@ -18,12 +18,12 @@ All quantitative benchmarks and verification suites reported in this monograph w
 \subsection{Runtime, Checkpointing, Confinement, and Embodiment (\code{40351c1})}
 Fresh invocations of \code{python -m marrow.main --runtime-bench} and \code{--embodiment-bench} on commit \code{40351c1} yield the substrate performance summarized in Table~\ref{tab:runtime_embodiment_bench}.
 
-\begin{table}[h]
+\begin{table}[ht]
 \centering
 \caption{Substrate runtime and multimodal embodiment measurements on commit \code{40351c1}.}
 \label{tab:runtime_embodiment_bench}
 \small
-\begin{tabular}{@{}lll@{}}
+\begin{tabularx}{\textwidth}{@{}p{4.3cm}XX@{}}
 \toprule
 \textbf{Subsystem Benchmark} & \textbf{Measured Metric} & \textbf{Verification / Scope} \\
 \midrule
@@ -39,18 +39,18 @@ Live Headless Chromium 158 CDP & \code{318.982 ms} DOM click + AXTree + PNG & Lo
 SSRF + SigV4 + Cloud storage & Metadata/RFC1918 blocked; SigV4 verified & Socket/redirect boundary \\
 Robotics kinematics & \code{ik_error = 2.5e-05}; \code{440.0 Hz} audio; \code{swipe} MT & Closed-loop \code{EmbodimentEnv} \code{3.924 ms} \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
 \subsection{Cortices (Phases 3--6) Numerical Parity and Learning Benchmarks}
 Table~\ref{tab:cortices_bench} consolidates differential numerical checks and adversarial tests from \code{docs/research/phase_03..06.md} and \code{marrow/tests/test_*.py}.
 
-\begin{table}[h]
+\begin{table}[ht]
 \centering
 \caption{Measured numerical parity, latency, and benchmark performance across Phases 3--6.}
 \label{tab:cortices_bench}
 \small
-\begin{tabular}{@{}lll@{}}
+\begin{tabularx}{\textwidth}{@{}p{4.3cm}XX@{}}
 \toprule
 \textbf{Subsystem / Experiment} & \textbf{Measured Result} & \textbf{Differential / Control Anchor} \\
 \midrule
@@ -75,18 +75,18 @@ ACT-R \code{TemporalIndex} spacing (\code{t=160}) & Distributed \code{0.6803} vs
 \code{InterventionalCausalLearner} (shifted) & Interventional \code{1.00} vs observational \code{0.00} & Gap \code{2.2304} under confounder inversion \\
 \code{ReptileMetaLearner} (6-shot unseen) & \code{0.2912} loss vs \code{0.3252} scratch (\code{23.4 ms}) & First-order trajectory meta-init \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
 \subsection{Unified Epistemic Core and Five-Arena Continual Learning}
 Table~\ref{tab:epistemic_lifelong} reports controlled domain-general comparisons (\code{research/unified_cognition_experiment.py}, \code{research/phase0_frontier_experiments.py}) alongside the post-fix five-arena continual curriculum executed on commit \code{40351c1}.
 
-\begin{table}[h]
+\begin{table}[ht]
 \centering
 \caption{Controlled epistemic baselines and sequential five-arena lifelong non-forgetting (\code{UnifiedOrganism}, commit \code{40351c1}).}
 \label{tab:epistemic_lifelong}
 \small
-\begin{tabular}{@{}llll@{}}
+\begin{tabularx}{\textwidth}{@{}p{3.4cm}p{3.2cm}XX@{}}
 \toprule
 \textbf{Study / Arena} & \textbf{Protocol} & \textbf{Unified / MARROW Result} & \textbf{Baseline / Contrast} \\
 \midrule
@@ -102,13 +102,13 @@ NatLog + Z3 Contradictions & 24 contradiction probes & \code{0.8966} F1 (\code{1
 Strategic Social (\code{tactical_single}) & Non-stationary regime stream & Sticky-HMM \code{0.1811} / BMA \code{0.1877} & BOCPD \code{0.2096} / Stationary \code{0.2578} \\
 Strategic Social (\code{full_team}) & Colluding coordinated team & Sticky-HMM \code{0.0534} / BMA \code{0.0569} & Stationary \code{0.0856} \\
 \midrule
-\textbf{Lifelong Arena 1:} \code{CausalLab} & \multirow{5}{3.4cm}{Single \code{UnifiedOrganism}, \code{seed=7}, zero resets; Train (\code{16,16,16,16,8}) $\rightarrow$ Frozen Eval (\code{8} each)} & Train \code{11/16} $\rightarrow$ Test \textbf{\code{8/8}} & \multirow{5}{4.2cm}{Aggregate held-out Test: \textbf{\code{34/40} (\texttt{85.0\%})} across all 5 arenas; prior unisolated \code{288d345} baseline failed \code{catalyst_lab 2/8}, \code{embodiment 0/8}} \\
-\textbf{Lifelong Arena 2:} \code{CatalystLab} & & Train \code{14/16} $\rightarrow$ Test \textbf{\code{7/8}} & \\
-\textbf{Lifelong Arena 3:} \code{CodeArena} & & Train \code{8/16} $\rightarrow$ Test \textbf{\code{6/8}} & \\
-\textbf{Lifelong Arena 4:} \code{SocialArena(adv)} & & Train \code{14/16} $\rightarrow$ Test \textbf{\code{5/8}} & \\
-\textbf{Lifelong Arena 5:} \code{EmbodimentEnv} & & Train \code{7/8} $\rightarrow$ Test \textbf{\code{8/8}} & \\
+\textbf{Lifelong 1:} \code{CausalLab} & \multirow{5}{3.1cm}{Single \code{UnifiedOrganism}, \code{seed=7}, zero resets; Train (\code{16,16,16,16,8}) $\rightarrow$ Frozen Eval (\code{8} each)} & Train \code{11/16} $\rightarrow$ Test \textbf{\code{8/8}} & \multirow{5}{3.8cm}{Aggregate Test: \textbf{\code{34/40} (\texttt{85.0\%})} across all 5 arenas; prior \code{288d345} failed \code{catalyst_lab 2/8}, \code{embodiment 0/8}} \\
+\textbf{Lifelong 2:} \code{CatalystLab} & & Train \code{14/16} $\rightarrow$ Test \textbf{\code{7/8}} & \\
+\textbf{Lifelong 3:} \code{CodeArena} & & Train \code{8/16} $\rightarrow$ Test \textbf{\code{6/8}} & \\
+\textbf{Lifelong 4:} \code{SocialArena(adv)} & & Train \code{14/16} $\rightarrow$ Test \textbf{\code{5/8}} & \\
+\textbf{Lifelong 5:} \code{EmbodimentEnv} & & Train \code{7/8} $\rightarrow$ Test \textbf{\code{8/8}} & \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
 \section{Ablation Studies}
@@ -172,6 +172,6 @@ Cross-module breaker bugs (Phases~3--6) & Independent audits surfaced 15 defects
 
 \begin{itemize}
     \item \textbf{Pure Stdlib Determinism vs.\ GPU Neural Throughput:} Keeping Phase~1--6 cores inside pure Python stdlib (with \code{scipy}/\code{z3}/\code{networkx} isolated strictly to causal/epistemic modules under \code{NON_STDLIB_ALLOWED}) guarantees cross-platform zero-drift reproducibility and instant startup (\code{< 0.5s}), at the engineering cost that nested Python loops restrict dense neural models in \code{marrow/learning/} to $D \le 64$ latent embeddings rather than high-resolution convolutional backbones.
-    \item \textbf{Threats to Internal & External Validity:} Benchmark environments (\code{CausalLabEnv}, \code{CatalystLabEnv}, \code{CodeArenaEnv}, \code{SocialArenaEnv}, \code{EmbodimentEnv}) are finite laboratory worlds authored within the same research program; while \code{test_epistemic_planners_do_not_access_private_environment_oracles} prevents leakage at runtime, task families remain cleaner and lower-dimensional than unstructured web or robotics hardware deployments. Statistical tests over small $N = 8\text{--}30$ seed suites quantify observed reliability cleanly within those distributions without licensing open-ended real-world generalization claims.
+    \item \textbf{Threats to Internal \& External Validity:} Benchmark environments (\code{CausalLabEnv}, \code{CatalystLabEnv}, \code{CodeArenaEnv}, \code{SocialArenaEnv}, \code{EmbodimentEnv}) are finite laboratory worlds authored within the same research program; while \code{test_epistemic_planners_do_not_access_private_environment_oracles} prevents leakage at runtime, task families remain cleaner and lower-dimensional than unstructured web or robotics hardware deployments. Statistical tests over small $N = 8\text{--}30$ seed suites quantify observed reliability cleanly within those distributions without licensing open-ended real-world generalization claims.
     \item \textbf{Reproducibility Protocol:} Exact source state is tagged by git commit \code{40351c1}. Re-running the commands in Section~\ref{sec:stress_tests} plus \code{python -m marrow.tests.test_unified_organism_e2e} and \code{python -m marrow.research.unified_cognition_experiment} inside \code{.venv} reproduces every quantitative table deterministically.
 \end{itemize}

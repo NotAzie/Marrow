@@ -18,12 +18,12 @@ Early MARROW epistemic code (\code{epistemic/planner.py}, still retained solely 
 
 Table~\ref{tab:reasoning_status} audits all major reasoning paradigms against verified mechanisms in MARROW at commit \code{40351c1}, separating established subsystems from missing capabilities.
 
-\begin{table}[h]
+\begin{table}[ht]
 \centering
 \caption{Audit of reasoning paradigms across MARROW.}
 \label{tab:reasoning_status}
 \small
-\begin{tabular}{@{}lll@{}}
+\begin{tabularx}{\textwidth}{@{}p{3.4cm}p{2.3cm}X@{}}
 \toprule
 \textbf{Paradigm} & \textbf{Status} & \textbf{Mechanism / Empirical Boundary} \\
 \midrule
@@ -37,7 +37,7 @@ Natural Logic & \textbf{Emerging} & Morphological negation parity + Z3 numeric/t
 Abductive & \textbf{Absent (Tier~2)} & \code{CounterfactualEngine.abduce} solves fixed latent boolean variables; open-ended hypothesis/explanation generation outside candidate sets does not exist \\
 Analogical / Legal / Math & \textbf{Absent} & No general analogical structure mapping, statutory legal corpus reasoning, or symbolic algebra engine \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
 \section{Active-Inference Planning (\code{UnifiedActiveInferencePlanner})}

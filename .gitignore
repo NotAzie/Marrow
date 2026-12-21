@@ -10,3 +10,15 @@ __pycache__/
 build/
 dist/
 soak-report.json
+docs/manuscript/*.aux
+docs/manuscript/*.bbl
+docs/manuscript/*.blg
+docs/manuscript/*.fdb_latexmk
+docs/manuscript/*.fls
+docs/manuscript/*.log
+docs/manuscript/*.out
+docs/manuscript/*.toc
+docs/manuscript/*.lof
+docs/manuscript/*.lot
+docs/manuscript/chapters/*.aux
+docs/manuscript/appendices/*.aux

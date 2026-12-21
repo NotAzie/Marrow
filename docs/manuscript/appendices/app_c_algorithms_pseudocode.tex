@@ -15,12 +15,12 @@
 \EndIf
 \State $\mathcal{D}_t \gets \tau_{\text{dom}}(o_t.\text{entities})$; $\text{\code{_sync_rl_domain}}(\text{lrn}, \mathcal{D}_t)$
 \If{$a_{t-1} \neq \varnothing$}
-    \State Update signal log-odds $\ell_{\text{LLR}} \gets \text{\code{world_model.signal_log_likelihood_ratio}}(\text{pre}, v_{t-1}, \text{post}, \text{dom\_tag}=\mathcal{D}_t)$
-    \State Reset observation log-odds if \code{invalidates_sensor}; update \code{MemoryCortex.record_episode} & \code{LearningCortex}
+    \State $\ell_{\text{LLR}} \gets \text{\code{signal_log_likelihood_ratio}}(\text{pre}, v_{t-1}, \text{post}, \mathcal{D}_t)$
+    \State Reset observation log-odds if \code{invalidates_sensor}; record in \code{MemoryCortex} \& \code{LearningCortex}
 \EndIf
 \State Update homeostatic drives $\mathbf{d}_t$ (\code{safety} hazard shock, stagnation \code{curiosity} boost), \code{affect}, \code{risk_scale}, \code{ep_scale}
 \State Filter $\mathcal{A}_t$ via \code{MemoryCortex} exact \code{(action, state_sig)} hazard vetoes \& \code{CausalModel.verify_action_safety}
-\State $a_t \gets \text{\code{UnifiedActiveInferencePlanner.select_action}}(o_t, \mathcal{A}_t^{\text{safe}}, \text{beliefs}, \text{world\_model}, \text{learning\_scores})$
+\State $a_t \gets \text{\code{select_action}}(o_t, \mathcal{A}_t^{\text{safe}}, \text{beliefs}, \text{world\_model}, \text{learning\_scores})$
 \State Commit state / SQLite / sandbox checkpoint via \code{TransactionCoordinator} 2PC (if enabled)
 \end{algorithmic}
 \end{algorithm}
@@ -46,7 +46,7 @@
 \end{algorithm}
 
 \begin{algorithm}[h]
-\caption{Four-Way False-Memory & DRM Lure Screening (\code{integrity.py})}
+\caption{Four-Way False-Memory \& DRM Lure Screening (\code{integrity.py})}
 \label{alg:false_memory}
 \begin{algorithmic}[1]
 \Require Candidate memory record $m$, source trust model $\mathcal{T}$, active belief store $\mathcal{B}$
