@@ -1038,6 +1038,8 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 self.assertGreaterEqual(sum(1 for r in test_rows if r["solved"]), 7)
                 rep_blob = uo.kernel.rep.export_state()
                 self.assertIn("text_grounder", rep_blob)
+                self.assertGreaterEqual(len(uo.kernel.rep.episodes.all_traces()), 20)
+                self.assertGreaterEqual(len(uo.diagnostics()["procedures"]), 1)
                 uo.kernel.rep.load_state(rep_blob)
 
 

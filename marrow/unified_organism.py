@@ -1163,8 +1163,25 @@ class UnifiedOrganism:
                 "steps": ser_traj,
             })
             self._skills = self.skill_inducer.induce(self._trajectory_buffer)
+            if use_representation:
+                rep_steps = [
+                    {"action": s["action"], "outcome": s["outcome_label"], "reward": s["reward"]}
+                    for s in self._active_traj
+                ]
+                ep_outcome = "solved" if solved else ("destroyed" if destroyed else "incomplete")
+                causal_edges = [data for _, _, data in self.world_model.causal.graph.edges(data=True)]
+                self.kernel.rep.ingest_episode(
+                    ep_id,
+                    rep_steps,
+                    outcome=ep_outcome,
+                    solved=bool(solved),
+                    timestamp_ns=st.tick * 100_000_000,
+                    causal_edges=causal_edges,
+                )
             if len(self.world_model._episodes) >= 16 and len(self._trajectory_buffer) % 8 == 0:
-                self.world_model.consolidate()
+                wm_con = self.world_model.consolidate()
+                if use_representation and wm_con.get("causal_edges"):
+                    self.kernel.rep.graph.sync_causal_edges(wm_con["causal_edges"])
             self.kernel.store.log_experience({
                 "session_id": f"unified-{self.seed}",
                 "planner_mode": "unified-cortex",
@@ -1205,11 +1222,14 @@ class UnifiedOrganism:
     def consolidate(self) -> dict[str, Any]:
         """Consolidate world-model abstractions and induce procedural skills."""
         wm_report = self.world_model.consolidate()
+        if wm_report.get("causal_edges"):
+            self.kernel.rep.graph.sync_causal_edges(wm_report["causal_edges"])
         if self._trajectory_buffer:
             self._skills = self.skill_inducer.induce(self._trajectory_buffer)
         return {
             "world_model": wm_report,
             "skill_count": len(self._skills),
+            "procedure_count": len(self.kernel.rep.procedures()),
         }
 
     @property
@@ -1258,6 +1278,7 @@ class UnifiedOrganism:
             "reflection_policy": self.kernel._safe_reflection_policy(st),
             "source_trust": self.beliefs.source_trust_report(),
             "skills": list(self._skills),
+            "procedures": sorted(self.kernel.rep.procedures().keys()),
             "causal_edges": [data for _, _, data in self.world_model.causal.graph.edges(data=True)],
             "counterfactual_ready": bool(self.world_model.causal._learned_hazard_rules),
             "action_lifecycle": self.kernel.actions.lifecycle_status(),
