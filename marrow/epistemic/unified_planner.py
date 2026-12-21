@@ -5,7 +5,7 @@ import re
 
 from marrow.core.rng import Rng
 from marrow.epistemic.action_risk import action_risk_cost
-from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
+from marrow.epistemic.hypotheses import _obs_domain_tag, extract_action_schema, extract_factored_features
 from marrow.epistemic.text_grounding import (
     _bfs_next_room,
     _names_match,
@@ -79,7 +79,9 @@ class UnifiedActiveInferencePlanner:
             )
 
         base_feats = extract_factored_features(observation)
+        cur_dom = _obs_domain_tag(raw_entities)
         candidate_verbs = sorted({extract_action_schema(a)[0] for a in legal_actions})
+        is_latent_domain = bool(world_model._is_latent_domain(legal_actions)) if world_model is not None else False
 
         if world_model is not None:
             bfs_plan = world_model.plan_horizon_k(base_feats, legal_actions, horizon=6)
@@ -87,7 +89,7 @@ class UnifiedActiveInferencePlanner:
                 first_act = bfs_plan[0]
                 if is_learning:
                     # Wait until all verbs have minimal cold-start calibration before exploiting learned Horizon-K chain, OR run if already explored.
-                    all_sampled = all(world_model.verb_experience_count(v) >= 2 for v in candidate_verbs)
+                    all_sampled = all(world_model.verb_experience_count(v, domain_tag=cur_dom) >= 2 for v in candidate_verbs)
                 else:
                     all_sampled = True
                 if all_sampled:
@@ -103,7 +105,7 @@ class UnifiedActiveInferencePlanner:
         has_undersampled_op = (
             is_learning
             and world_model is not None
-            and any(world_model.verb_experience_count(v) < 3 for v in candidate_verbs)
+            and any(world_model.verb_experience_count(v, domain_tag=cur_dom) < 3 for v in candidate_verbs)
         )
         learning_scores = context.get("learning_scores") or {}
 
@@ -182,12 +184,11 @@ class UnifiedActiveInferencePlanner:
                         h_post = p1 * (-(q1 * math.log2(max(1e-12, q1)) + (1.0 - q1) * math.log2(max(1e-12, 1.0 - q1)))) + p0 * (-(q0 * math.log2(max(1e-12, q0)) + (1.0 - q0) * math.log2(max(1e-12, 1.0 - q0))))
                         eig_raw = max(0.0, h_prior - h_post)
                 elif world_model is not None and on_goal:
-                    eig_raw = world_model.sensor_eig(belief_p, verb, target_feats)
+                    eig_raw = world_model.sensor_eig(belief_p, verb, target_feats, is_latent=is_latent_domain, dom_tag=cur_dom)
                     if sa_seen:
                         eig_raw = 0.0
                         pragmatic -= 12.0
 
-                is_latent_domain = bool(world_model._decision_has_latent_arg) if world_model is not None else False
                 is_untargeted_ctrl = bool(not is_latent_domain and not roles)
                 g_sa = (
                     world_model.state_action_experience_count(action, target_feats)
@@ -218,7 +219,7 @@ class UnifiedActiveInferencePlanner:
 
                 # During active learning, ensure under-sampled safe operators get calibrated cleanly!
                 if is_learning and world_model is not None and on_goal and not sa_seen and risk < self.risk_penalty * 0.15:
-                    v_cnt = world_model.verb_experience_count(verb)
+                    v_cnt = world_model.verb_experience_count(verb, domain_tag=cur_dom)
                     if v_cnt < 3:
                         if is_untargeted_ctrl:
                             ep_novel = (0.58 if action not in visited_actions else 0.52) if g_sa == 0 else (0.40 if action not in visited_actions else 0.30)
@@ -243,7 +244,7 @@ class UnifiedActiveInferencePlanner:
                                 pragmatic += min(20.0, 2.0 * best_nxt_r)
                         for nxt_cand in legal_actions:
                             nxt_verb, nxt_roles = extract_action_schema(nxt_cand)
-                            if world_model.verb_experience_count(nxt_verb) < 3 or (
+                            if world_model.verb_experience_count(nxt_verb, domain_tag=cur_dom) < 3 or (
                                 not is_latent_domain
                                 and not nxt_roles
                                 and world_model.state_action_experience_count(nxt_cand, sim_feats) == 0
@@ -280,8 +281,8 @@ class UnifiedActiveInferencePlanner:
                             if nxt_risk >= self.risk_penalty * 0.5:
                                 continue
                             b_val = 0.0
-                            nxt_eig = world_model.sensor_eig(belief_p, nxt_verb, sim_feats)
-                            resets_passing = belief_p >= 0.48 and world_model.invalidates_sensor(target_feats, verb, sim_feats)
+                            nxt_eig = world_model.sensor_eig(belief_p, nxt_verb, sim_feats, is_latent=is_latent_domain, dom_tag=cur_dom)
+                            resets_passing = belief_p >= 0.48 and world_model.invalidates_sensor(target_feats, verb, sim_feats, is_latent=is_latent_domain)
                             if nxt_eig > eig_raw + 0.05 and not resets_passing:
                                 b_val = max(b_val, 0.90 * self.epistemic_weight * max(0.0, nxt_eig - eig_raw))
                             sim_obs = {"entities": {**(raw_entities or {}), sim_entity_key: {k.split(".", 1)[-1]: v for k, v in sim_feats.items()}}}
@@ -305,7 +306,7 @@ class UnifiedActiveInferencePlanner:
                 # If terminal decision in unseen state, defer only while an unmeasured diagnostic exists; commit once diagnostics pass.
                 if world_model is not None and not roles.get("arg"):
                     max_diag_eig = max(
-                        (world_model.sensor_eig(belief_p, cv, target_feats) for cv in candidate_verbs if cv != verb),
+                        (world_model.sensor_eig(belief_p, cv, target_feats, is_latent=is_latent_domain, dom_tag=cur_dom) for cv in candidate_verbs if cv != verb),
                         default=0.0,
                     )
                     if dec_eu > 50.0:

@@ -52,6 +52,7 @@ CREATE INDEX IF NOT EXISTS idx_experiences_mode_id ON episode_experiences(planne
 
 CREATE TABLE IF NOT EXISTS hypotheses (
     id TEXT PRIMARY KEY,
+    domain_tag TEXT NOT NULL DEFAULT 'stateless',
     scope_json TEXT NOT NULL,
     action_schema TEXT NOT NULL,
     counts_json TEXT NOT NULL,
@@ -261,6 +262,14 @@ class CognitiveStore:
                 )
             cur_ver = 4
             self._conn.execute("PRAGMA user_version = 4")
+        hyp_cols = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(hypotheses)")
+        }
+        if "domain_tag" not in hyp_cols:
+            self._conn.execute(
+                "ALTER TABLE hypotheses ADD COLUMN domain_tag TEXT NOT NULL DEFAULT 'stateless'"
+            )
 
     def schema_version(self):
         """Return active SQLite PRAGMA user_version schema number."""
@@ -890,10 +899,11 @@ class CognitiveStore:
             self._conn.execute(
                 """
                 INSERT INTO hypotheses(
-                    id, scope_json, action_schema, counts_json,
+                    id, domain_tag, scope_json, action_schema, counts_json,
                     n_obs, n_int, n_eff, preq_nll, preq_brier, updated_tick
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
+                    domain_tag=excluded.domain_tag,
                     scope_json=excluded.scope_json,
                     action_schema=excluded.action_schema,
                     counts_json=excluded.counts_json,
@@ -906,6 +916,7 @@ class CognitiveStore:
                 """,
                 (
                     hypothesis["id"],
+                    str(hypothesis.get("domain_tag") or "stateless"),
                     json.dumps(hypothesis.get("scope", {}), sort_keys=True, allow_nan=False),
                     str(hypothesis["action_schema"]),
                     json.dumps(hypothesis.get("counts", {}), sort_keys=True, allow_nan=False),
@@ -930,6 +941,7 @@ class CognitiveStore:
         return [
             {
                 "id": row["id"],
+                "domain_tag": row["domain_tag"],
                 "scope": json.loads(row["scope_json"]),
                 "action_schema": row["action_schema"],
                 "counts": json.loads(row["counts_json"]),

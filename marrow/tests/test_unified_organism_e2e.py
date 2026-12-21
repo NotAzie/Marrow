@@ -1105,6 +1105,39 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
         ents_after = tg.observe_transition("apply_patch ordered_seen", "Applied patch 'ordered_seen'.")
         self.assertEqual(ents_after["workspace"]["slot_run_smoke"], "unrun")
 
+    def test_lifelong_five_arena_curriculum_retains_zero_forgetting_across_domains(self):
+        arenas = [
+            ("causal_lab", CausalLabEnv, 16),
+            ("catalyst_lab", CatalystLabEnv, 16),
+            ("code_arena", CodeArenaEnv, 16),
+            ("social_adv", lambda: SocialArenaEnv(mode="adversarial"), 16),
+            ("embodiment", EmbodimentEnv, 8),
+        ]
+        with support.temp_dir() as root:
+            with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=7) as uo:
+                st = uo.load_or_init_state()
+                for _, fac, n_train in arenas:
+                    env = fac()
+                    for ep in range(n_train):
+                        res = uo.run_episode(env, episode_idx=ep, state=st, seed=ep, regime="train")
+                        st = res["state"]
+                    uo.consolidate()
+                scores = {}
+                for name, fac, _ in arenas:
+                    env = fac()
+                    wins = 0
+                    for ep in range(100, 108):
+                        res = uo.run_episode(env, episode_idx=ep, state=st, seed=ep, regime="test")
+                        st = res["state"]
+                        wins += int(bool(res["solved"]))
+                    scores[name] = wins
+                self.assertGreaterEqual(scores["causal_lab"], 6)
+                self.assertGreaterEqual(scores["catalyst_lab"], 6)
+                self.assertGreaterEqual(scores["code_arena"], 5)
+                self.assertGreaterEqual(scores["social_adv"], 4)
+                self.assertGreaterEqual(scores["embodiment"], 6)
+                self.assertGreaterEqual(sum(scores.values()), 30)
+
 
 if __name__ == "__main__":
     unittest.main()

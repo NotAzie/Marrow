@@ -1,6 +1,7 @@
 """Relational text-action parsing and goal-role lifting. Contract: contracts/epistemic/text_grounding.md"""
 
 import collections
+import math
 import re
 from collections import defaultdict
 
@@ -305,26 +306,41 @@ class ContrastiveTextGrounder:
                 and t != verb
                 and not (len(v_root) >= 4 and t.startswith(v_root))
             ]
-            hist = self._verb_history[verb]
+            hist_key = f"{self._entity_key}:{verb}"
+            hist = self._verb_history[hist_key]
             hist.append(raw_toks)
             if len(hist) > 64:
                 del hist[0]
-            if len(hist) >= 2:
-                common = set(hist[0])
-                for h in hist[1:]:
-                    common &= set(h)
+            if len(hist) >= 3:
+                df = collections.Counter()
+                for row_h in hist:
+                    df.update(set(row_h))
+                bp_thresh = max(2, math.ceil(0.85 * len(hist)))
+                boilerplate = {tok for tok, cnt in df.items() if cnt >= bp_thresh}
+                varying = [t for t in raw_toks if t not in boilerplate]
+                if varying:
+                    max_df = max(df[t] for t in varying)
+                    if max_df >= 2:
+                        val = next(t for t in varying if df[t] == max_df)
+                    else:
+                        val = varying[0]
+                else:
+                    val = raw_toks[-1] if raw_toks else "done"
+            elif len(hist) == 2:
+                common = set(hist[0]) & set(hist[1])
                 varying = [t for t in raw_toks if t not in common]
                 val = varying[0] if varying else (raw_toks[-1] if raw_toks else "done")
             else:
                 val = raw_toks[-1] if raw_toks else "done"
         slots[slot_name] = val
+        slot_scope_key = f"{self._entity_key}:{slot_name}"
         if val not in ("unrun", "unmeasured"):
-            self._slot_values[slot_name].add(val)
+            self._slot_values[slot_scope_key].add(val)
 
         # Invalidate stale multi-outcome diagnostic slots when an arg-parameterized operator mutates workspace state.
         is_param_op = len(parts) >= 2 and parts[1].lower() not in self._entity_slots
         if is_param_op:
-            self._arg_slots.add(slot_name)
+            self._arg_slots.add(slot_scope_key)
         legal_reverted = (
             prev_legal is not None
             and next_legal is not None
@@ -335,12 +351,13 @@ class ContrastiveTextGrounder:
         arg_changed = is_param_op and prev_val not in ("unrun", val)
         if arg_changed or legal_reverted:
             for sk, sv in list(slots.items()):
+                sk_scoped = f"{self._entity_key}:{sk}"
                 if (
                     sk != slot_name
                     and sk.startswith("slot_")
-                    and sk not in self._arg_slots
+                    and sk_scoped not in self._arg_slots
                     and sv != "unrun"
-                    and len(self._slot_values.get(sk, ())) >= 2
+                    and len(self._slot_values.get(sk_scoped, ())) >= 2
                 ):
                     slots[sk] = "unrun"
         return self.entities()

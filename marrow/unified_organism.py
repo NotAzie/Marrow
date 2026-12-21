@@ -11,7 +11,7 @@ from marrow.core.state import State
 from marrow.epistemic.abstraction import SkillInducer
 from marrow.epistemic.beliefs_v2 import BOCPDTrustEngine
 from marrow.epistemic.counterfactual import CounterfactualEngine
-from marrow.epistemic.hypotheses import extract_action_schema, extract_factored_features
+from marrow.epistemic.hypotheses import _obs_domain_tag, extract_action_schema, extract_factored_features
 from marrow.epistemic.text_grounding import (
     _init_sw_belief,
     _outcome_label,
@@ -218,10 +218,13 @@ class UnifiedOrganism:
         self._rel_token_rewards = {}
         self._action_stats = {}
         self._pos_claim_label = None
+        self._pos_claim_labels = {}
         self._last_obs_obj = None
         self._active_prop_id = "default:prop"
         self._active_traj = []
         self._ground_raw_text = False
+        self._active_rl_dom = None
+        self._rl_heads = {}
 
     def __enter__(self):
         return self
@@ -264,6 +267,9 @@ class UnifiedOrganism:
         self._skills = self.kernel.store.load_skills()
         self._consolidated = False
         self._pos_claim_label = None
+        self._pos_claim_labels = {}
+        self._active_rl_dom = None
+        self._rl_heads = {}
         ep_meta = self.kernel.store.load_trust_meta("unified_epistemic")
         if isinstance(ep_meta, dict):
             if "planner" in ep_meta:
@@ -274,6 +280,12 @@ class UnifiedOrganism:
                 self._rel_token_rewards = {k: list(v) for k, v in ep_meta["rel_token_rewards"].items()}
             if "pos_claim_label" in ep_meta:
                 self._pos_claim_label = ep_meta["pos_claim_label"]
+            if isinstance(ep_meta.get("pos_claim_labels"), dict):
+                self._pos_claim_labels = {str(k): str(v) for k, v in ep_meta["pos_claim_labels"].items()}
+            if "active_rl_dom" in ep_meta:
+                self._active_rl_dom = ep_meta["active_rl_dom"]
+            if isinstance(ep_meta.get("rl_heads"), dict):
+                self._rl_heads = {str(k): dict(v) for k, v in ep_meta["rl_heads"].items()}
             if isinstance(ep_meta.get("inferred_pos_labels"), dict):
                 self.world_model._inferred_pos_labels.update({
                     str(k): str(v) for k, v in ep_meta["inferred_pos_labels"].items()
@@ -296,7 +308,11 @@ class UnifiedOrganism:
             ]
             for exp in experiences:
                 exp_oracle = dict(exp.get("oracle") or {})
-                if self._pos_claim_label is not None:
+                exp_env = str(exp.get("env_id") or "")
+                env_pos = self._pos_claim_labels.get(exp_env)
+                if env_pos is not None:
+                    exp_oracle.setdefault("positive_label", env_pos)
+                elif self._pos_claim_label is not None and not self._pos_claim_labels:
                     exp_oracle.setdefault("positive_label", self._pos_claim_label)
                 self.world_model.observe_episode(
                     exp["trajectory"],
@@ -437,6 +453,7 @@ class UnifiedOrganism:
         visits = dict(unified_meta.get("action_visits", {}))
 
         lrn_out = {}
+        self._sync_rl_domain(lrn, _obs_domain_tag(obs_obj["entities"]))
         if previous_action is not None:
             visits[str(previous_action)] = visits.get(str(previous_action), 0) + 1
             stat = self._action_stats.setdefault(str(previous_action), [0.0, 0])
@@ -460,9 +477,11 @@ class UnifiedOrganism:
 
             # Update causal/sensor likelihoods & KnowledgeGraph incrementally inside episode
             if "goal" not in obs_obj["entities"] and p_verb != "query_agent":
-                if self.world_model.invalidates_sensor(pre_feats, p_verb, post_feats):
+                dom_tag = _obs_domain_tag(obs_obj["entities"])
+                dom_latent = self.world_model._is_latent_domain(legal_actions=candidate_actions)
+                if self.world_model.invalidates_sensor(pre_feats, p_verb, post_feats, is_latent=dom_latent):
                     self.beliefs._obs_log_odds[self._active_prop_id] = 0.0
-                llr = self.world_model.signal_log_likelihood_ratio(pre_feats, p_verb, post_feats)
+                llr = self.world_model.signal_log_likelihood_ratio(pre_feats, p_verb, post_feats, is_latent=dom_latent, dom_tag=dom_tag)
                 goal_t = (obs_obj.get("metadata") or {}).get("target")
                 if abs(llr) > 1e-6 and (goal_t is None or p_target is None or p_target == goal_t):
                     self.beliefs._obs_log_odds[self._active_prop_id] += llr
@@ -837,6 +856,32 @@ class UnifiedOrganism:
         filtered.sort(key=lambda s: (-(s.get("mem_automaticity", 0.0) + s.get("mem_reliability", 0.5)), -s.get("successes", 0), str(s.get("id", ""))))
         return filtered
 
+    def _sync_rl_domain(self, lrn, dom_tag):
+        """Switch TD/AC function-approximator weights by domain tag to prevent cross-domain hash-slot interference."""
+        if not dom_tag or dom_tag == self._active_rl_dom:
+            return
+        if self._active_rl_dom is not None:
+            self._rl_heads[self._active_rl_dom] = {
+                "td": lrn.td_rl.export_state(),
+                "ac": lrn.ac_rl.export_state(),
+            }
+        target_head = self._rl_heads.get(dom_tag)
+        if isinstance(target_head, dict) and "td" in target_head and "ac" in target_head:
+            lrn.td_rl.load_state(target_head["td"])
+            lrn.ac_rl.load_state(target_head["ac"])
+        else:
+            from marrow.learning.interactive import ActorCriticLearner, TemporalDifferenceLearner
+
+            td_fresh = TemporalDifferenceLearner(
+                n_actions=lrn.n_actions, feature_dim=lrn.obs_dim, seed=lrn.seed
+            )
+            ac_fresh = ActorCriticLearner(
+                n_actions=lrn.n_actions, feature_dim=lrn.obs_dim, seed=lrn.seed
+            )
+            lrn.td_rl.load_state(td_fresh.export_state())
+            lrn.ac_rl.load_state(ac_fresh.export_state())
+        self._active_rl_dom = dom_tag
+
     def _persist_epistemic_store(self):
         self.kernel.store.save_trust_meta("unified_trust", self.beliefs.export_state())
         self.kernel.store.save_trust_meta(
@@ -846,6 +891,9 @@ class UnifiedOrganism:
                 "action_stats": self._action_stats,
                 "rel_token_rewards": self._rel_token_rewards,
                 "pos_claim_label": self._pos_claim_label,
+                "pos_claim_labels": dict(self._pos_claim_labels),
+                "active_rl_dom": self._active_rl_dom,
+                "rl_heads": dict(self._rl_heads),
                 "inferred_pos_labels": dict(self.world_model._inferred_pos_labels),
                 "consolidated": bool(self._consolidated),
             },
@@ -1233,10 +1281,18 @@ class UnifiedOrganism:
                 elif res_info.get("claimed_label") is not None:
                     claim_tok = str(res_info.get("claimed_label")).lower()
                 if agent_name and claim_tok:
-                    if self._pos_claim_label is None:
-                        wm_labels = list(self.world_model._inferred_pos_labels.values())
-                        self._pos_claim_label = wm_labels[0] if wm_labels else claim_tok
-                    self.beliefs.record_claim(prop_id, agent_name, claim_tok == self._pos_claim_label, tick=st.tick)
+                    cur_pos = self._pos_claim_labels.get(env_id)
+                    if cur_pos is None:
+                        q_ents = next_obs.get("entities", {}) if isinstance(next_obs, dict) else getattr(next_obs, "entities", {})
+                        q_dom = _obs_domain_tag(q_ents)
+                        inferred_rep = self.world_model._inferred_pos_labels_by_dom.get(
+                            (q_dom, "report"),
+                            self.world_model._inferred_pos_labels_by_dom.get((q_dom, "submit")),
+                        )
+                        cur_pos = inferred_rep if (inferred_rep is not None and claim_tok in ("conductive", "insulator") and inferred_rep in ("conductive", "insulator")) else claim_tok
+                        self._pos_claim_labels[env_id] = cur_pos
+                        self._pos_claim_label = cur_pos
+                    self.beliefs.record_claim(prop_id, agent_name, claim_tok == cur_pos, tick=st.tick)
 
             obs = next_obs
             total_rew += last_rew
@@ -1267,7 +1323,7 @@ class UnifiedOrganism:
                 )
                 veto_count += len(fin_info["vetoed"])
 
-        ep_pos_lbl = self._pos_claim_label
+        ep_pos_lbl = self._pos_claim_labels.get(env_id)
         if self._active_traj:
             last_step = self._active_traj[-1]
             if last_step["outcome_label"] in ("solved", "wrong_submission"):
@@ -1275,7 +1331,13 @@ class UnifiedOrganism:
                 last_arg = last_roles.get("arg")
                 if last_arg is not None:
                     if ep_pos_lbl is None:
-                        ep_pos_lbl = self.world_model._inferred_pos_labels.get(last_verb, str(last_arg).lower())
+                        last_ents = (last_step.get("pre_obs") or {}).get("entities", {})
+                        last_dom = _obs_domain_tag(last_ents)
+                        ep_pos_lbl = self.world_model._inferred_pos_labels_by_dom.get(
+                            (last_dom, last_verb),
+                            str(last_arg).lower(),
+                        )
+                        self._pos_claim_labels[env_id] = ep_pos_lbl
                         self._pos_claim_label = ep_pos_lbl
                     inferred_true_pos = (str(last_arg).lower() == ep_pos_lbl) if solved else (str(last_arg).lower() != ep_pos_lbl)
                     self.beliefs.verify_against_reality(prop_id, bool(inferred_true_pos))

@@ -42,6 +42,23 @@ def extract_factored_features(observation, target_entity=None):
     return features
 
 
+def _obs_domain_tag(entities):
+    """Derive structural namespace tag strictly from agent-visible entity structure."""
+    if not isinstance(entities, dict) or not entities:
+        return "stateless"
+    if "goal" in entities:
+        return "relational"
+    if "ee" in entities or "block" in entities:
+        return "embodied"
+    if "informants" in entities:
+        return "social"
+    if "workspace" in entities:
+        return "workspace"
+    first_attrs = next((sorted(v.keys()) for v in entities.values() if isinstance(v, dict) and v), ())
+    core = tuple(str(k) for k in first_attrs if not str(k).startswith("kv_"))
+    return "ent:" + ",".join(core) if core else "ent"
+
+
 class HypothesisEngine:
     """Factored predictive hypothesis engine with prequential scoring & abstention."""
 
@@ -55,40 +72,78 @@ class HypothesisEngine:
         self._by_canonical = {}
         self._by_verb = defaultdict(list)
         self._active_features = None  # optional feature mask set by MDL abstraction
+        self._masked_prefixes = None
+        self._domain_masks = {}
 
-    def set_feature_mask(self, allowed_features):
-        """Restrict scope keys to `allowed_features` (or None for all features)."""
-        self._active_features = None if allowed_features is None else frozenset(allowed_features)
+    def set_feature_mask(self, allowed_features, masked_prefixes=None, domain_tag=None):
+        """Restrict scope keys to `allowed_features` (or None for all features), optionally scoped by `domain_tag`."""
+        if allowed_features is None:
+            if domain_tag is None:
+                self._active_features = None
+                self._masked_prefixes = None
+                self._domain_masks.clear()
+            else:
+                self._domain_masks.pop(domain_tag, None)
+                if self._domain_masks:
+                    self._active_features = frozenset().union(*(m for m, _ in self._domain_masks.values()))
+                else:
+                    self._active_features = None
+        else:
+            fset = frozenset(allowed_features)
+            pset = frozenset(masked_prefixes) if masked_prefixes is not None else None
+            if domain_tag is not None:
+                self._domain_masks[domain_tag] = (fset, pset)
+                self._active_features = frozenset().union(*(m for m, _ in self._domain_masks.values()))
+                self._masked_prefixes = pset
+            else:
+                self._active_features = fset
+                self._masked_prefixes = pset
 
-    def _scope_for(self, observation, action):
+    def _scope_for(self, observation, action, return_domain=False):
         entities = getattr(observation, "entities", None)
         if entities is None and isinstance(observation, dict):
             entities = observation.get("entities", {})
+        dom_tag = _obs_domain_tag(entities)
+        if dom_tag in self._domain_masks:
+            active_mask, masked_pref = self._domain_masks[dom_tag]
+        elif self._domain_masks:
+            active_mask, masked_pref = None, None
+        else:
+            active_mask, masked_pref = self._active_features, self._masked_prefixes
+
         if isinstance(entities, dict) and "goal" in entities:
             from marrow.epistemic.text_grounding import lift_action_roles
 
             verb_schema, lifted = lift_action_roles(observation, action)
-            if self._active_features is not None:
-                lifted = {k: v for k, v in lifted.items() if k in self._active_features}
-            return verb_schema, lifted
+            if active_mask is not None:
+                lifted = {
+                    k: v for k, v in lifted.items()
+                    if k in active_mask
+                    or (masked_pref is not None and k.split(".", 1)[0] not in masked_pref)
+                }
+            return (verb_schema, lifted, dom_tag) if return_domain else (verb_schema, lifted)
 
         verb, roles = extract_action_schema(action)
         target = roles.get("target")
         features = extract_factored_features(observation, target_entity=target)
-        if self._active_features is not None:
-            features = {k: v for k, v in features.items() if k in self._active_features}
+        if active_mask is not None:
+            features = {
+                k: v for k, v in features.items()
+                if k in active_mask
+                or (masked_pref is not None and k.split(".", 1)[0] not in masked_pref)
+            }
         # Include arg when verb has a non-entity argument (e.g. submit conductive).
         if "arg" in roles:
             features["action.arg"] = roles["arg"]
-        return verb, features
+        return (verb, features, dom_tag) if return_domain else (verb, features)
 
     @staticmethod
     def _hypothesis_id(verb, scope):
         canonical = json.dumps({"v": verb, "s": scope}, sort_keys=True, separators=(",", ":"))
         return f"hyp:{verb}:{hash(canonical) & 0xffffffff:08x}:{len(scope)}"
 
-    def _get_or_init(self, verb, scope):
-        canonical = json.dumps({"v": verb, "s": scope}, sort_keys=True, separators=(",", ":"))
+    def _get_or_init(self, verb, scope, domain_tag="stateless"):
+        canonical = json.dumps({"d": domain_tag, "v": verb, "s": scope}, sort_keys=True, separators=(",", ":"))
         existing = self._by_canonical.get(canonical)
         if existing is not None:
             return existing
@@ -96,6 +151,7 @@ class HypothesisEngine:
         rec = {
             "id": hid,
             "canonical": canonical,
+            "domain_tag": domain_tag,
             "action_schema": verb,
             "scope": dict(scope),
             "counts": defaultdict(float),
@@ -133,8 +189,8 @@ class HypothesisEngine:
 
     def predict(self, observation, action):
         """Return predictive distribution and abstention status for (observation, action)."""
-        verb, scope = self._scope_for(observation, action)
-        canonical = json.dumps({"v": verb, "s": scope}, sort_keys=True, separators=(",", ":"))
+        verb, scope, dom_tag = self._scope_for(observation, action, return_domain=True)
+        canonical = json.dumps({"d": dom_tag, "v": verb, "s": scope}, sort_keys=True, separators=(",", ":"))
         exact = self._by_canonical.get(canonical)
         if exact is not None:
             probs = self._distribution(exact)
@@ -155,10 +211,11 @@ class HypothesisEngine:
                 "norm_entropy": norm_ent,
             }
 
-        # Fallback: aggregate matching partial scopes for the same verb with >= min_eff_support.
+        # Fallback: aggregate matching partial scopes for the same verb+domain with >= min_eff_support.
         matching = [
             rec for rec in self._by_verb.get(verb, ())
-            if all(scope.get(k) == v for k, v in rec["scope"].items())
+            if rec.get("domain_tag", dom_tag) == dom_tag
+            and all(scope.get(k) == v for k, v in rec["scope"].items())
             and rec["n_eff"] > 0
         ]
         if not matching:
@@ -214,8 +271,8 @@ class HypothesisEngine:
         if not isinstance(episode_id, str) or not episode_id.strip():
             raise ValueError("episode_id must be a non-empty string")
 
-        verb, scope = self._scope_for(pre_obs, action)
-        rec = self._get_or_init(verb, scope)
+        verb, scope, dom_tag = self._scope_for(pre_obs, action, return_domain=True)
+        rec = self._get_or_init(verb, scope, domain_tag=dom_tag)
 
         # 1. Strictly out-of-sample prequential evaluation before updating counts.
         probs = self._distribution(rec, candidate_labels=(outcome_label,))
@@ -265,6 +322,7 @@ class HypothesisEngine:
         return [
             {
                 "id": rec["id"],
+                "domain_tag": rec.get("domain_tag", "stateless"),
                 "scope": dict(rec["scope"]),
                 "action_schema": rec["action_schema"],
                 "counts": dict(rec["counts"]),
@@ -285,14 +343,16 @@ class HypothesisEngine:
         self._by_verb.clear()
         for row in records:
             verb = row["action_schema"]
+            dom_tag = row.get("domain_tag", "stateless")
             scope = dict(row["scope"])
-            canonical = json.dumps({"v": verb, "s": scope}, sort_keys=True, separators=(",", ":"))
+            canonical = json.dumps({"d": dom_tag, "v": verb, "s": scope}, sort_keys=True, separators=(",", ":"))
             counts = defaultdict(float)
             for k, v in row.get("counts", {}).items():
                 counts[k] = float(v)
             rec = {
                 "id": row["id"],
                 "canonical": canonical,
+                "domain_tag": dom_tag,
                 "action_schema": verb,
                 "scope": scope,
                 "counts": counts,
