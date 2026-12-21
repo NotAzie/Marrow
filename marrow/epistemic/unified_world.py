@@ -269,8 +269,8 @@ class UnifiedWorldModel:
                 distinct_configs = len({tuple(sorted(r["pre_features"].items())) for r in schema_rows})
                 rep = self.abstractor.fit(self._episodes, schema)
                 abstractions[schema] = rep
-                # Guard against premature compression on under-sampled high-cardinality schemas (e.g. patch sets).
-                if len(schema_rows) >= max(16, 2 * distinct_configs) and rep["nll_delta"] <= 0.5:
+                # Guard against premature compression before sufficient schema support; apply when NLL+MDL strictly improves.
+                if len(schema_rows) >= 12 and rep["nll_delta"] < 0.0:
                     retained.update(rep["selected_features"])
             if retained:
                 # Never compress away learned conditional context keys or decision outcome predictors.

@@ -1037,13 +1037,35 @@ class UnifiedOrganism:
                 abstained = True
                 termination_reason = info["abstention_reason"] or "policy_abstained"
                 break
-            if abs(cur_belief_p - 0.5) >= 0.05:
-                last_pred_conf = min(0.95, max(0.05, max(cur_belief_p, 1.0 - cur_belief_p)))
+            act_verb, act_roles = extract_action_schema(act)
+            dec_eu = (
+                self.world_model.decision_expected_utility(
+                    self._last_obs_obj,
+                    act,
+                    cur_belief_p,
+                    goal_target=(self._last_obs_obj.get("metadata") or {}).get("target"),
+                )
+                if self._last_obs_obj is not None
+                else None
+            )
+            if dec_eu is not None and "arg" in act_roles and abs(cur_belief_p - 0.5) >= 0.02:
+                last_pred_conf = min(0.95, max(0.05, (dec_eu + 100.0) / 200.0))
+            elif act_verb in self.world_model._decision_verbs:
+                pred_h = (
+                    self.world_model.hypotheses.predict(self._last_obs_obj, act)
+                    if self._last_obs_obj is not None
+                    else {}
+                )
+                if pred_h.get("status") == "known" or float(pred_h.get("n_eff", 0.0)) >= 1.0:
+                    last_pred_conf = min(0.95, max(0.05, float((pred_h.get("probs") or {}).get("solved", 0.5))))
+                else:
+                    last_pred_conf = 0.5
             else:
-                last_pred_conf = min(0.95, max(0.05, 0.5 + 0.45 * math.tanh(float(info.get("planner_total", 0.0)) / 60.0)))
+                rew_sum, rew_cnt = self._action_stats.get(str(act), (0.0, 0))
+                emp_p = 0.5 + 0.35 * math.tanh(rew_sum / max(1, rew_cnt)) if rew_cnt >= 2 else 0.35
+                last_pred_conf = min(0.90, max(0.10, emp_p))
 
             episode_actions.append(act)
-            act_verb, act_roles = extract_action_schema(act)
             pre_src = self._last_obs_obj if self._last_obs_obj is not None else obs
             pre_feats = extract_factored_features(pre_src, target_entity=act_roles.get("target"))
             episode_state_actions.add((act, tuple(sorted(pre_feats.items()))))

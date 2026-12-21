@@ -880,6 +880,8 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                                 use_representation=use_rep,
                             )
                         uo.consolidate()
+                        if use_rep:
+                            self.assertIsNotNone(uo.diagnostics()["hypotheses"]["active_feature_mask"])
                         test_rows = [
                             uo.run_episode(
                                 _RawTextOnlyEnv(env_cls()),
@@ -995,6 +997,9 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                             use_representation=use_rep,
                         )
                     uo.consolidate()
+                    if use_rep:
+                        cal = uo.diagnostics()["domain_calibration"].get("code_arena") or uo.diagnostics()["domain_calibration"].get("arena", {})
+                        self.assertGreater(float(cal.get("reliability_slope", 0.0)), 0.5)
                     test_rows = [
                         uo.run_episode(
                             _RawTextOnlyEnv(CodeArenaEnv()),
