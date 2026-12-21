@@ -12,6 +12,8 @@ from marrow.embodiment.world import EmbodimentEnv
 from marrow.envs.base import Observation, StepResult
 from marrow.envs.catalyst_lab import CatalystLabEnv
 from marrow.envs.causal_lab import CausalLabEnv
+from marrow.envs.code_arena import CodeArenaEnv
+from marrow.envs.social_arena import SocialArenaEnv
 from marrow.tests import support
 from marrow.unified_organism import UnifiedOrganism
 
@@ -953,6 +955,90 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 self.assertIn("affect", res["summary"])
                 self.assertIn("selected_drive", res["summary"])
                 self.assertGreaterEqual(res["steps"], 1)
+
+    def test_oracle_free_code_arena_and_adversarial_social_arena_from_raw_text(self):
+        class _RawTextOnlyEnv:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def _strip(self, obs):
+                if isinstance(obs, dict):
+                    return {**obs, "entities": {}, "predicates": (), "metadata": {}}
+                return dataclasses.replace(obs, entities={}, predicates=(), metadata={})
+
+            def reset(self, *, seed=None, options=None):
+                obs, info = self._inner.reset(seed=seed, options=options)
+                return self._strip(obs), info
+
+            def step_result(self, action):
+                sr = self._inner.step_result(action)
+                return dataclasses.replace(sr, observation=self._strip(sr.observation))
+
+            def legal_actions(self):
+                return self._inner.legal_actions()
+
+        with support.temp_dir() as root:
+            # 1) CodeArena from stripped raw text only (workspace key + representation gating).
+            code_scores = {}
+            for label, use_rep in (("full", True), ("no_rep", False)):
+                with UnifiedOrganism(
+                    data_root=root / "code" / label / "d",
+                    sandbox_root=root / "code" / label / "s",
+                    seed=17,
+                ) as uo:
+                    for idx in range(20):
+                        uo.run_episode(
+                            _RawTextOnlyEnv(CodeArenaEnv()),
+                            episode_idx=idx,
+                            seed=idx,
+                            regime="train",
+                            use_representation=use_rep,
+                        )
+                    uo.consolidate()
+                    test_rows = [
+                        uo.run_episode(
+                            _RawTextOnlyEnv(CodeArenaEnv()),
+                            episode_idx=20 + idx,
+                            seed=100 + idx,
+                            regime="test",
+                            use_representation=use_rep,
+                        )
+                        for idx in range(10)
+                    ]
+                    code_scores[label] = (
+                        sum(1 for r in test_rows if r["solved"]),
+                        sum(r["external_score"] for r in test_rows) / len(test_rows),
+                    )
+            self.assertGreaterEqual(code_scores["full"][0], 7, f"{code_scores}")
+            self.assertGreater(code_scores["full"][1], code_scores["no_rep"][1], f"{code_scores}")
+
+            # 2) Adversarial SocialArena with raw text only and zero oracle_metrics / claimed_label info.
+            with UnifiedOrganism(
+                data_root=root / "social_adv" / "d",
+                sandbox_root=root / "social_adv" / "s",
+                seed=17,
+            ) as uo:
+                for idx in range(20):
+                    uo.run_episode(
+                        _RawTextOnlyEnv(SocialArenaEnv(mode="adversarial")),
+                        episode_idx=idx,
+                        seed=idx,
+                        regime="train",
+                    )
+                uo.consolidate()
+                test_rows = [
+                    uo.run_episode(
+                        _RawTextOnlyEnv(SocialArenaEnv(mode="adversarial")),
+                        episode_idx=20 + idx,
+                        seed=100 + idx,
+                        regime="test",
+                    )
+                    for idx in range(10)
+                ]
+                self.assertGreaterEqual(sum(1 for r in test_rows if r["solved"]), 7)
+                rep_blob = uo.kernel.rep.export_state()
+                self.assertIn("text_grounder", rep_blob)
+                uo.kernel.rep.load_state(rep_blob)
 
 
 if __name__ == "__main__":

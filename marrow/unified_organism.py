@@ -216,6 +216,7 @@ class UnifiedOrganism:
         self._trajectory_buffer = []
         self._rel_token_rewards = {}
         self._action_stats = {}
+        self._pos_claim_label = None
         self._last_obs_obj = None
         self._active_prop_id = "default:prop"
         self._active_traj = []
@@ -260,6 +261,7 @@ class UnifiedOrganism:
         self.counterfactual = CounterfactualEngine()
         self.skill_inducer = SkillInducer(min_support=2)
         self._skills = self.kernel.store.load_skills()
+        self._pos_claim_label = None
         ep_meta = self.kernel.store.load_trust_meta("unified_epistemic")
         if isinstance(ep_meta, dict):
             if "planner" in ep_meta:
@@ -268,6 +270,8 @@ class UnifiedOrganism:
                 self._action_stats = {k: list(v) for k, v in ep_meta["action_stats"].items()}
             if "rel_token_rewards" in ep_meta:
                 self._rel_token_rewards = {k: list(v) for k, v in ep_meta["rel_token_rewards"].items()}
+            if "pos_claim_label" in ep_meta:
+                self._pos_claim_label = ep_meta["pos_claim_label"]
         trust_meta = self.kernel.store.load_trust_meta("unified_trust")
         if isinstance(trust_meta, dict):
             self.beliefs.load_state(trust_meta)
@@ -283,10 +287,13 @@ class UnifiedOrganism:
                 for exp in experiences
             ]
             for exp in experiences:
+                exp_oracle = dict(exp.get("oracle") or {})
+                if self._pos_claim_label is not None:
+                    exp_oracle.setdefault("positive_label", self._pos_claim_label)
                 self.world_model.observe_episode(
                     exp["trajectory"],
                     solved=exp["solved"],
-                    oracle=exp["oracle"],
+                    oracle=exp_oracle,
                     episode_id=exp["episode_id"],
                     update_hypotheses=True,
                 )
@@ -729,6 +736,7 @@ class UnifiedOrganism:
                 "planner": self.planner.export_state(),
                 "action_stats": self._action_stats,
                 "rel_token_rewards": self._rel_token_rewards,
+                "pos_claim_label": self._pos_claim_label,
             },
         )
         for _, _, data in self.world_model.causal.graph.edges(data=True):
@@ -1067,10 +1075,24 @@ class UnifiedOrganism:
                     next_obs = obs_live
             if sw_belief is not None and hasattr(res, "observation"):
                 _update_sw_belief(sw_belief, act, res, obs, next_obs)
-            if act_verb == "query_agent" and hasattr(res, "info") and res.info.get("agent_name"):
-                agent_name = res.info["agent_name"]
-                claimed = res.info.get("claimed_label") == "conductive"
-                self.beliefs.record_claim(prop_id, agent_name, claimed, tick=st.tick)
+            if act_verb == "query_agent":
+                res_info = res.info if hasattr(res, "info") else (ep_info or {})
+                agent_name = act_roles.get("target") or res_info.get("agent_name")
+                q_txt = next_obs.get("text", "") if isinstance(next_obs, dict) else getattr(next_obs, "text", "")
+                q_toks = [w.strip(".,!?:;") for w in str(q_txt).lower().split() if w.strip(".,!?:;")]
+                claim_tok = None
+                if q_toks and (
+                    len(q_toks) >= 2 and q_toks[-2] in ("is", "be", "as")
+                    or q_toks[-1] in ("conductive", "insulator")
+                ):
+                    claim_tok = q_toks[-1]
+                elif res_info.get("claimed_label") is not None:
+                    claim_tok = str(res_info.get("claimed_label")).lower()
+                if agent_name and claim_tok:
+                    if self._pos_claim_label is None:
+                        wm_labels = list(self.world_model._inferred_pos_labels.values())
+                        self._pos_claim_label = wm_labels[0] if wm_labels else claim_tok
+                    self.beliefs.record_claim(prop_id, agent_name, claim_tok == self._pos_claim_label, tick=st.tick)
 
             obs = next_obs
             total_rew += last_rew
@@ -1101,21 +1123,25 @@ class UnifiedOrganism:
                 )
                 veto_count += len(fin_info["vetoed"])
 
+        ep_pos_lbl = self._pos_claim_label
         if self._active_traj:
             last_step = self._active_traj[-1]
             if last_step["outcome_label"] in ("solved", "wrong_submission"):
-                _, last_roles = extract_action_schema(last_step["action"])
+                last_verb, last_roles = extract_action_schema(last_step["action"])
                 last_arg = last_roles.get("arg")
                 if last_arg is not None:
-                    inferred_true_conductive = (last_arg == "conductive") if solved else (last_arg != "conductive")
-                    self.beliefs.verify_against_reality(prop_id, bool(inferred_true_conductive))
+                    if ep_pos_lbl is None:
+                        ep_pos_lbl = self.world_model._inferred_pos_labels.get(last_verb, str(last_arg).lower())
+                        self._pos_claim_label = ep_pos_lbl
+                    inferred_true_pos = (str(last_arg).lower() == ep_pos_lbl) if solved else (str(last_arg).lower() != ep_pos_lbl)
+                    self.beliefs.verify_against_reality(prop_id, bool(inferred_true_pos))
 
         if self._active_traj and use_learning:
             ep_id = f"unified:{env_id}:s{ep_seed}:v{episode_idx}:t{st.tick}"
             self.world_model.observe_episode(
                 self._active_traj,
                 solved=solved,
-                oracle={},
+                oracle={"positive_label": ep_pos_lbl} if ep_pos_lbl is not None else {},
                 episode_id=ep_id,
             )
             ser_traj = [

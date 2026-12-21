@@ -7,7 +7,7 @@
 - `lift_action_roles(observation, action) -> tuple[str, dict]`
 - `parse_connect_ports(action) -> tuple | None`
 - `classify_port_components(observation) -> dict`
-- `ContrastiveTextGrounder()` with `start_episode(init_text, legal_actions=())`, `observe_transition(action, next_text)`, `entities()`
+- `ContrastiveTextGrounder()` with `start_episode(init_text, legal_actions=())`, `observe_transition(action, next_text)`, `target_entity()`, `entities()`, `export_state()`, `load_state(data)`
 
 **Inputs:** Non-empty `action` string and structured `Observation` (or dict with `entities`).
 

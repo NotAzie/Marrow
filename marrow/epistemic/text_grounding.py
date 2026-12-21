@@ -222,6 +222,7 @@ class ContrastiveTextGrounder:
     """Unsupervised multi-entity predicate-slot induction from raw transition texts (zero domain lexicon)."""
 
     def __init__(self):
+        self._init_history = []
         self._verb_history = defaultdict(list)
         self._entity_key = "workspace"
         self._entity_slots = {"workspace": {}}
@@ -251,11 +252,21 @@ class ContrastiveTextGrounder:
             self._entity_key = init_matches[0] if init_matches else max(multi_entities, key=lambda t: arg_counts[t])
             entity_list = multi_entities
         else:
-            self._entity_key = max(arg_counts, key=arg_counts.get) if arg_counts else "workspace"
-            entity_list = [self._entity_key]
+            self._entity_key = "workspace"
+            entity_list = ["workspace"]
 
-        toks = [t for t in init_toks if t not in _RAW_STOPWORDS and t not in arg_verbs]
-        init_sig = toks[-1] if toks else "init"
+        toks = [t for t in init_toks if t not in _RAW_STOPWORDS and t not in entity_list and t not in arg_verbs]
+        self._init_history.append(toks)
+        if len(self._init_history) > 64:
+            del self._init_history[0]
+        if len(self._init_history) >= 2:
+            common = set(self._init_history[0])
+            for h in self._init_history[1:]:
+                common &= set(h)
+            varying = [t for t in toks if t not in common]
+            init_sig = varying[0] if varying else (toks[-1] if toks else "init")
+        else:
+            init_sig = toks[-1] if toks else "init"
         self._entity_slots = {}
         for ent in entity_list:
             slots = {"init_sig": init_sig}
@@ -299,7 +310,7 @@ class ContrastiveTextGrounder:
             for h in hist[1:]:
                 common &= set(h)
             varying = [t for t in raw_toks if t not in common]
-            val = varying[-1] if varying else (raw_toks[-1] if raw_toks else "done")
+            val = varying[0] if varying else (raw_toks[-1] if raw_toks else "done")
         else:
             val = raw_toks[-1] if raw_toks else "done"
         slots[f"slot_{verb}"] = val
@@ -308,6 +319,32 @@ class ContrastiveTextGrounder:
     def entities(self):
         """Return structured per-entity slot map built solely from induced text slots."""
         return {ent: dict(slots) for ent, slots in self._entity_slots.items()}
+
+    def export_state(self):
+        """Serialize learned initial-context vocabulary and active entity slots."""
+        return {
+            "init_history": [list(row) for row in self._init_history],
+            "entity_key": self._entity_key,
+            "multi_entity": self._multi_entity,
+            "entity_slots": {str(ent): {str(k): str(v) for k, v in slots.items()} for ent, slots in self._entity_slots.items()},
+        }
+
+    def load_state(self, data):
+        """Restore active entity slots (keeping contrastive histories stationary per episode)."""
+        if not isinstance(data, dict):
+            return
+        self._init_history = []
+        self._verb_history = defaultdict(list)
+        self._entity_key = str(data.get("entity_key", "workspace"))
+        self._multi_entity = bool(data.get("multi_entity", False))
+        raw_slots = data.get("entity_slots")
+        if isinstance(raw_slots, dict) and raw_slots:
+            self._entity_slots = {
+                str(ent): {str(k): str(val) for k, val in (slots or {}).items()}
+                for ent, slots in raw_slots.items()
+            }
+        else:
+            self._entity_slots = {"workspace": {}}
 
 
 _MOVE_TO_RE = re.compile(r"you move (?:through the door )?to the ([^.\n]+)\.", re.IGNORECASE)

@@ -4,6 +4,7 @@ import math
 import re
 from collections import deque
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from marrow.embodiment.sensors import (
     analyze_audio_pcm,
@@ -158,11 +159,18 @@ class VisionCortex:
                 zero_sad = 0.0
                 for dx, dy in offsets:
                     sad = 0.0
+                    aborted = False
                     for py in range(block):
                         row_cur = (by + py) * width + bx
                         row_prv = (by + py - dy) * width + (bx - dx)
                         for px in range(block):
                             sad += abs(cur_zm[row_cur + px] - prv_zm[row_prv + px])
+                        if dx != 0 or dy != 0:
+                            if sad >= best_sad + 1e-9:
+                                aborted = True
+                                break
+                    if aborted:
+                        continue
                     if dx == 0 and dy == 0:
                         zero_sad = sad
                     if sad + 1e-9 < best_sad:
@@ -424,17 +432,29 @@ class AuditoryCortex:
         self._prev_log_spec = None
 
     @staticmethod
-    def _goertzel_mag(samples, freq_hz, sample_rate):
+    @lru_cache(maxsize=32)
+    def _hann_window(n):
+        if n <= 1:
+            return (1.0,) * max(0, n)
+        step = 2.0 * math.pi / (n - 1)
+        return tuple(0.5 * (1.0 - math.cos(step * i)) for i in range(n))
+
+    @classmethod
+    def _goertzel_mag(cls, samples, freq_hz, sample_rate, _windowed=None):
         n = len(samples)
         if n == 0:
             return 0.0
-        dc = sum(samples) / n
+        if _windowed is None:
+            dc = sum(samples) / n
+            hann = cls._hann_window(n)
+            win = [(x - dc) * h for x, h in zip(samples, hann)]
+        else:
+            win = _windowed
         w = 2.0 * math.pi * freq_hz / sample_rate
         coeff = 2.0 * math.cos(w)
         s1 = s2 = 0.0
-        for i, x in enumerate(samples):
-            hann = 1.0 if n == 1 else 0.5 * (1.0 - math.cos(2.0 * math.pi * i / (n - 1)))
-            s0 = (x - dc) * hann + coeff * s1 - s2
+        for x in win:
+            s0 = x + coeff * s1 - s2
             s2 = s1
             s1 = s0
         power = max(0.0, s1 * s1 + s2 * s2 - coeff * s1 * s2)
@@ -601,25 +621,28 @@ class AuditoryCortex:
         best_mags = [0.0] * self.n_bands
         peak_flux = 0.0
         any_vad = False
-        best_base = None
         best_seg = norm_all[:win_len]
+        best_pcm_seg = pcm_all[:win_len]
         best_rms = -1.0
 
         starts = [0] if len(norm_all) <= 1024 else list(range(0, max(1, len(norm_all) - win_len + 1), hop))
         if len(norm_all) > win_len and starts[-1] + win_len < len(norm_all):
             starts.append(len(norm_all) - win_len)
+        hann = self._hann_window(win_len)
         for st_idx in starts:
             seg = norm_all[st_idx : st_idx + win_len]
             pcm_seg = pcm_all[st_idx : st_idx + win_len]
             rms_seg = math.sqrt(sum(x * x for x in seg) / len(seg))
-            base = analyze_audio_pcm(pcm_seg, sample_rate=sr)
-            if base["voice_active"]:
+            dbfs_seg = 20.0 * math.log10(max(rms_seg, 1e-9))
+            if dbfs_seg >= -35.0:
                 any_vad = True
             if rms_seg >= best_rms:
                 best_rms = rms_seg
-                best_base = base
                 best_seg = seg
-            mags = [self._goertzel_mag(seg, f, sr) for f in band_freqs]
+                best_pcm_seg = pcm_seg
+            seg_dc = sum(seg) / len(seg)
+            win_seg = [(x - seg_dc) * h for x, h in zip(seg, hann)] if len(seg) == win_len else None
+            mags = [self._goertzel_mag(seg, f, sr, _windowed=win_seg) for f in band_freqs]
             for bi in range(self.n_bands):
                 if mags[bi] > best_mags[bi]:
                     best_mags[bi] = mags[bi]
@@ -649,7 +672,13 @@ class AuditoryCortex:
 
         onset = peak_flux >= self.onset_flux_thresh and any_vad
         f0_acf, harmonicity = self._estimate_f0_acf(best_seg, sr)
-        dom_hz = f0_acf if (harmonicity >= 0.45 and f0_acf > 0.0 and rms_val > 1e-4) else float(best_base["dominant_hz"])
+        best_dbfs = round(20.0 * math.log10(max(best_rms, 1e-9)), 3)
+        if harmonicity >= 0.45 and f0_acf > 0.0 and rms_val > 1e-4:
+            dom_hz = f0_acf
+        else:
+            base = analyze_audio_pcm(best_pcm_seg, sample_rate=sr)
+            dom_hz = float(base["dominant_hz"])
+            best_dbfs = float(base["rms_dbfs"])
         # Noise-calibrated SNR scales down precision cleanly under high spectral flatness / background noise
         snr_lin = max(0.1, (rms_val / 0.02) * (0.4 + 0.8 * harmonicity))
         precision = min(200.0, max(1.0, snr_lin * (1.5 - 0.65 * flatness) * 8.0))
@@ -679,7 +708,7 @@ class AuditoryCortex:
         )
         return {
             "rms": rms_val,
-            "dbfs": float(best_base["rms_dbfs"]),
+            "dbfs": best_dbfs,
             "vad": any_vad,
             "dominant_hz": dom_hz,
             "harmonicity": harmonicity,

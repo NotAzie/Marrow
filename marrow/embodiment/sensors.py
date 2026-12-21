@@ -224,24 +224,37 @@ def analyze_audio_pcm(samples, sample_rate=16000, vad_dbfs_thresh=-35.0):
     peak_dbfs = 20.0 * math.log10(max(peak, 1e-9))
     zcr = sum(1 for i in range(1, n) if (norm[i - 1] < 0) != (norm[i] < 0)) / max(1, n - 1)
 
-    # Goertzel DFT scan across 80..4000 Hz bands for clean fundamental estimation
+    # Two-stage Goertzel DFT scan (40 Hz coarse -> +/-20 Hz fine around top peaks) across 80..4000 Hz.
     win_n = min(n, 1024)
     seg = norm[:win_n]
-    best_freq = 0.0
-    best_mag = -1.0
-    step_hz = 20
-    for freq in range(80, min(4001, sample_rate // 2), step_hz):
-        k = (win_n * freq) / float(sample_rate)
-        w = 2.0 * math.pi * k / win_n
+    upper_hz = min(4001, sample_rate // 2)
+
+    def _goertzel_at(freq):
+        w = (2.0 * math.pi * freq) / float(sample_rate)
         coeff = 2.0 * math.cos(w)
         q1 = q2 = 0.0
         for x in seg:
             q0 = coeff * q1 - q2 + x
             q2, q1 = q1, q0
-        mag = q1 * q1 + q2 * q2 - q1 * q2 * coeff
-        if mag > best_mag:
-            best_mag = mag
-            best_freq = float(freq)
+        return q1 * q1 + q2 * q2 - q1 * q2 * coeff
+
+    coarse = [(_goertzel_at(f), f) for f in range(80, upper_hz, 40)]
+    best_mag = -1.0
+    best_freq = 0.0
+    checked = set()
+    if coarse:
+        coarse.sort(reverse=True)
+        for mag_c, f_c in coarse:
+            checked.add(f_c)
+            if mag_c > best_mag:
+                best_mag, best_freq = mag_c, float(f_c)
+        for _, f_c in coarse[:3]:
+            for f_fine in (f_c - 20, f_c + 20):
+                if 80 <= f_fine < upper_hz and f_fine not in checked:
+                    checked.add(f_fine)
+                    m_f = _goertzel_at(f_fine)
+                    if m_f > best_mag:
+                        best_mag, best_freq = m_f, float(f_fine)
 
     return {
         "sample_rate": int(sample_rate),

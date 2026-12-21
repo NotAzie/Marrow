@@ -460,6 +460,7 @@ class RepresentationCortex:
             "episodes": self.episodes.export_state(),
             "schemas": self.schemas.export_state(),
             "procedures": {k: v.export_state() for k, v in self._procedures.items()},
+            "text_grounder": self.text_grounder.export_state(),
         }
 
     def load_state(self, data):
@@ -485,6 +486,8 @@ class RepresentationCortex:
                 str(k): ProceduralSchema.from_state(v)
                 for k, v in (data.get("procedures") or {}).items()
             }
+            if isinstance(data.get("text_grounder"), dict):
+                self.text_grounder.load_state(data["text_grounder"])
         except Exception:
             if backup != data:
                 self._step_count = int(backup["step_count"])
@@ -500,4 +503,5 @@ class RepresentationCortex:
                 self.schemas.load_state(backup["schemas"])
                 from marrow.representation.schemas import ProceduralSchema
                 self._procedures = {str(k): ProceduralSchema.from_state(v) for k, v in backup["procedures"].items()}
+                self.text_grounder.load_state(backup.get("text_grounder"))
             raise
