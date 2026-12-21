@@ -1,0 +1,60 @@
+\chapter{Core Algorithms and Canonical Pseudocode}
+\label{app:algorithms}
+
+\begin{algorithm}[h]
+\caption{Canonical 8-Stage \code{UnifiedOrganism.step} Loop (\code{marrow/unified_organism.py})}
+\label{alg:unified_step}
+\begin{algorithmic}[1]
+\Require Durable state $S_t$, observation $(o_t, \text{raw\_sensors}_t)$, legal actions $\mathcal{A}_t$, previous action $a_{t-1}$, reward $r_t$
+\Ensure Next durable state $S_{t+1}$, selected action $a_t$ (or abstention)
+\State $scene_t \gets \text{\code{PerceptualCortex.process_step}}(\text{raw\_sensors}_t, o_t.\text{text})$
+\If{$\text{has\_raw\_sensors}(o_t)$}
+    \State Strip simulator \code{entities} and \code{predicates}; $o_t.\text{entities} \gets \text{\code{RepresentationCortex.project_belief_entities}}(scene_t, \text{ee\_xy})$
+\ElsIf{$\text{raw\_text\_only}(o_t)$}
+    \State $o_t.\text{entities} \gets \text{\code{ContrastiveTextGrounder.observe_transition}}(a_{t-1}, o_t.\text{text}, \mathcal{A}_{t-1}, \mathcal{A}_t)$
+\EndIf
+\State $\mathcal{D}_t \gets \tau_{\text{dom}}(o_t.\text{entities})$; $\text{\code{_sync_rl_domain}}(\text{lrn}, \mathcal{D}_t)$
+\If{$a_{t-1} \neq \varnothing$}
+    \State Update signal log-odds $\ell_{\text{LLR}} \gets \text{\code{world_model.signal_log_likelihood_ratio}}(\text{pre}, v_{t-1}, \text{post}, \text{dom\_tag}=\mathcal{D}_t)$
+    \State Reset observation log-odds if \code{invalidates_sensor}; update \code{MemoryCortex.record_episode} & \code{LearningCortex}
+\EndIf
+\State Update homeostatic drives $\mathbf{d}_t$ (\code{safety} hazard shock, stagnation \code{curiosity} boost), \code{affect}, \code{risk_scale}, \code{ep_scale}
+\State Filter $\mathcal{A}_t$ via \code{MemoryCortex} exact \code{(action, state_sig)} hazard vetoes \& \code{CausalModel.verify_action_safety}
+\State $a_t \gets \text{\code{UnifiedActiveInferencePlanner.select_action}}(o_t, \mathcal{A}_t^{\text{safe}}, \text{beliefs}, \text{world\_model}, \text{learning\_scores})$
+\State Commit state / SQLite / sandbox checkpoint via \code{TransactionCoordinator} 2PC (if enabled)
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[h]
+\caption{Context-Conditioned Markov-Blanket Sensor Discovery (\code{UnifiedWorldModel})}
+\label{alg:markov_blanket}
+\begin{algorithmic}[1]
+\Require Completed trajectory table $\mathcal{E}$, sensor counts $C(v, k, \text{ctx})$, causal deltas $\Delta$
+\Ensure Consolidated domain feature masks $\{\mathcal{M}_{\mathcal{D}}\}$ and causal safety axioms
+\For{each candidate sensor $(v, k)$ and deterministic context key $c \in \Delta$}
+    \State Compute unconditioned $\MI(Z; Y_{v,k} \mid \varnothing)$ and stratified $\MI(Z; Y_{v,k} \mid C=c)$ across strata $n_c \ge 4$
+    \State Select best conditioning context $c^*$ if stratified MI improves over base MI
+\EndFor
+\State Prune redundant downstream collider context $B$ whenever upstream $A$ entails $B$ asymmetrically ($\ge 0.85$)
+\For{each structural domain $\mathcal{D}$ and action schema $v$}
+    \State Run greedy backward elimination \code{MDLAbstractor.fit} on $\mathcal{E}_{\mathcal{D}, v}$ ($|\mathcal{E}_{\mathcal{D}, v}| \ge 12$, $\Delta\mathrm{NLL} < 0$)
+    \State Retain context variables $c^*$ and high-MI diagnostic sensors ($\MI \ge 0.25$ on $n \ge 4$) inside $\mathcal{M}_{\mathcal{D}}$
+    \State Register $(\mathcal{M}_{\mathcal{D}}, \text{prefixes}_{\mathcal{D}}, \text{domain\_tag}=\mathcal{D})$ via \code{HypothesisEngine.set_feature_mask}
+\EndFor
+\State Build CMH / Fisher interventional hazard edges in \code{CausalModel.build_graph} for Z3 safety verification
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[h]
+\caption{Four-Way False-Memory & DRM Lure Screening (\code{integrity.py})}
+\label{alg:false_memory}
+\begin{algorithmic}[1]
+\Require Candidate memory record $m$, source trust model $\mathcal{T}$, active belief store $\mathcal{B}$
+\Ensure Verdict $\in \{\text{\code{valid}}, \text{\code{tampered}}, \text{\code{untrusted}}, \text{\code{paradox}}, \text{\code{contradicted}}, \text{\code{drm_lure}}\}$
+\If{\code{payload_digest}(m) $\neq m.\text{checksum}$} \Return \code{tampered} \EndIf
+\If{$\mathcal{T}.\text{lower\_bound}(m.\text{source\_id}) < \theta_{\min}$ and no independent corroboration} \Return \code{untrusted} \EndIf
+\If{chronological timestamp paradox or semantic/negation contradiction with verified $b \in \mathcal{B}$} \Return \code{contradicted} \EndIf
+\If{high embedding similarity to episodic gist cluster without non-stopword witness token overlap} \Return \code{drm_lure} \EndIf
+\State \Return \code{valid}
+\end{algorithmic}
+\end{algorithm}

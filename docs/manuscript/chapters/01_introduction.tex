@@ -1,0 +1,34 @@
+\chapter{Introduction}
+\label{chap:introduction}
+
+\section{Motivation}
+\label{sec:motivation}
+
+Modern autonomous systems face a foundational gap between benchmark problem solving and durable, self-consistent existence over extended lifetimes. Classic cognitive architectures separate planning logic from systems durability; statistical reinforcement learning systems excel on episodic stationary MDPs but overwrite prior representations under sequential task switches; and contemporary text agents frequently rely on ungrounded prompt heuristics or privileged oracle metadata that silently bypass sensory and representational inference.
+
+MARROW was initiated to investigate whether a single, inspectable, deterministic cognitive architecture can close these gaps from the ground up without treating infrastructure, epistemology, perception, memory, learning, and planning as isolated software projects. Rather than assembling loosely coupled demos that optimize aggregate line count or synthetic pass rates, the MARROW research program enforces a strict falsification criterion: \emph{every subsystem must justify its existence by demonstrating measurable causal contribution under controlled ablation, survive transactional failpoint injection and adversarial input corruption, and acknowledge its exact negative boundaries.}
+
+\section{Research Questions}
+\label{sec:research_questions}
+
+The development of MARROW from Phase~0 through Phase~6.5 has been organized around six overarching research questions:
+
+\begin{enumerate}[label=\textbf{RQ\arabic*:},leftmargin=1.5cm]
+    \item \textbf{Causal Closure of the Organism Loop.} Can perception, neuro-symbolic representation, multi-store memory, statistical/RL learning, causal world modeling, and belief-space planning be fused into one canonical execution loop such that ablating perception or representation measurably degrades downstream behavioral competence rather than allowing planners to shortcut via simulator state?
+    \item \textbf{Zero-Script Domain Generalization.} Without domain-hardcoded verb rules (\code{purify}, \code{probe_conductivity}, etc.) or curated scripts, can a unified active-inference planner and world model learn causal hazard strata, sensor mutual-information structure, Markov-blanket feature masks, and multi-step operator transitions purely from interaction trajectories?
+    \item \textbf{Epistemic Soundness Under Non-Stationarity and Collusion.} How can an agent integrate testimony from unreliable, correlated, sleeper, or strategically oscillating sources alongside direct physical measurements while maintaining calibrated out-of-sample (prequential) uncertainty and principled abstention?
+    \item \textbf{Crash-Recoverable Persistence Without Non-Determinism.} Can multi-store cognitive state---comprising JSON durable runtime state, SQLite WAL tables with FTS5 indexes, and content-addressed filesystem sandboxes---remain bit-exact deterministic under fixed seeds while surviving arbitrary failpoints and unprivileged Linux kernel isolation?
+    \item \textbf{Continual Lifelong Stability Without Cross-Domain Aliasing.} When a single organism sequentially traverses heterogeneous symbolic, program-repair, adversarial social, and continuous physical domains without resets, what mechanisms are necessary to eliminate hypothesis collision, feature-mask starvation, exploration starvation on shared verbs, and RL hash-bucket destructive interference?
+    \item \textbf{Falsification Discipline and Safe Self-Modification.} What verification protocols prevent an autonomous improvement mechanism from Goodhart overfitting to development proxies or tampering with its own evaluator?
+\end{enumerate}
+
+\section{Scientific Objectives}
+\label{sec:scientific_objectives}
+
+MARROW pursues four concrete scientific objectives rather than open-ended rhetorical milestones:
+\begin{enumerate}
+    \item \textbf{Domain-Agnostic Unification.} Collapse redundant domain-specific branches into mathematically unified mechanisms (e.g., prequential Minimum Description Length compression, stratified Cochran-Mantel-Haenszel + Fisher causal testing, Bayesian Online Changepoint Detection, Modern Hopfield associative recall, and Belief-Space Expected Free Energy).
+    \item \textbf{Behavioral Grounding Over Architectural Appearance.} Promote cognitive capabilities only when verified across independent test harnesses, blind runs, and explicit ablation tables (Section~\ref{sec:self_metacog} and Chapter~\ref{chap:validation}).
+    \item \textbf{Explicit Rejection Tracking.} Preserve negative results---including failed neural RL baselines, unstable gradient approximations, brittle intersection text grounders, and passive Bayesian blind spots---so future revisions address known mathematical limits rather than repeating sunk-cost patches.
+    \item \textbf{Traceable Living Synthesis.} Maintain a strict bidirectional traceability chain between this monograph, interface contracts in \code{marrow/contracts/}, conformance invariants in \code{marrow/tests/test_conformance.py}, and reproducible executable studies in \code{marrow/research/}.
+\end{enumerate}

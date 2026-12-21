@@ -5,7 +5,7 @@
 
 MARROW is a persistent, local-first, contract-verified autonomous cognitive architecture spanning **active-inference & causal world modeling (Phase 0)**, a **crash-recoverable kernel-isolated core runtime (Phase 1)**, a **multimodal reality embodiment stack (Phase 2)**, **precision-weighted multimodal perception (Phase 3)**, **neuro-symbolic representation (Phase 4)**, **unified closed-loop memory & integrity (Phase 5)**, and **continual, causal, SSL, RL & meta-learning (Phase 6)** — built around pure Python standard library primitives with optional formal-verification and environment adapters.
 
-MARROW ties every capability claim directly to automated tests, benchmarks, and falsifiable boundaries rather than rhetorical claims. It makes no claim of consciousness, sentience, or subjective experience. See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md), [`docs/progress/STATUS.md`](docs/progress/STATUS.md), and [`docs/research/ROADMAP.md`](docs/research/ROADMAP.md).
+MARROW ties every capability claim directly to automated tests, benchmarks, and falsifiable boundaries rather than rhetorical claims. It makes no claim of consciousness, sentience, or subjective experience. For researchers, the complete formal theory, derivations, ablations, negative results, and bibliography are maintained in the canonical living LaTeX monograph at [`docs/manuscript/main.tex`](docs/manuscript/main.tex) ([build guide](docs/manuscript/README.md)); see also [`ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md), [`docs/progress/STATUS.md`](docs/progress/STATUS.md), and [`docs/research/ROADMAP.md`](docs/research/ROADMAP.md).
 
 ---
 
@@ -100,8 +100,9 @@ Measured on Linux `6.18.66-1-lts` (`x86_64`, Python 3.14, Chromium `158.0.8127.1
 
 ---
 
-## Documentation & Governance
+## Scientific Monograph & Documentation Governance
 
+- **Canonical Living LaTeX Monograph:** [`docs/manuscript/main.tex`](docs/manuscript/main.tex) (chapters [`00`–`10`](docs/manuscript/chapters/), formal glossary/proofs/algorithms/logs [`appendices/`](docs/manuscript/appendices/), [`references.bib`](docs/manuscript/references.bib), [`docs/manuscript/README.md`](docs/manuscript/README.md))
 - **Cognitive Constitution Scorecard & Evidence:** [`scorecard.md`](scorecard.md), [`evidence/`](evidence/), [`ablate/`](ablate/), [`beliefs/`](beliefs/), [`failures/`](failures/)
 - **Architecture & Boundaries:** [`ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/architecture/MODULES.md`](docs/architecture/MODULES.md), [`docs/architecture/INTEGRATION_MAP.md`](docs/architecture/INTEGRATION_MAP.md)
 - **Capability Scorecard & Roadmap:** [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md), [`docs/research/ROADMAP.md`](docs/research/ROADMAP.md)

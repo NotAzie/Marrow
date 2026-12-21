@@ -1,0 +1,56 @@
+\chapter{Epistemic World Modeling, Reasoning, Planning, and Skill Emergence}
+\label{chap:world_planning}
+
+\section{Domain-General Structural World Model (\code{UnifiedWorldModel})}
+\label{sec:world_model}
+
+Early MARROW epistemic code (\code{epistemic/planner.py}, still retained solely for backwards legacy comparison) hardcoded domain vocabulary (\code{purify}, \code{probe_conductivity}, \code{smoke_status == "pass"}) and ranked candidate features by post-state marginal entropy, which failed when worlds contained high-entropy noisy distractors (such as randomized sample colors and beaker tints in \code{CatalystLabEnv}). Falsification of that design led to \code{UnifiedWorldModel} (\code{marrow/epistemic/unified_world.py}), which induces environment physics purely from interaction trajectories without a single hardcoded environment verb:
+
+\begin{enumerate}
+    \item \textbf{Precondition-Effect Operator Induction (\code{_operator_transitions}):} Every state-changing or rewarding step induces a factored transition rule $(a, \mathrm{req}, \mathrm{eff})$ preserving discrete non-numeric preconditions (including string status flags like \code{workspace.slot_run_smoke}) alongside boolean invariants, enabling deterministic Horizon-6 breadth-first search (\code{plan_horizon_k}) gated by latent-domain detection and reliability thresholds (\code{hits >= 2} or single-hit non-failing verification).
+    \item \textbf{Context-Conditioned Markov-Blanket Sensor Mutual Information:} Many scientific and physical domains contain interactive XOR sensors whose output flips polarity conditioned on a state flag (e.g., whether an artifact was \code{heated} or \code{annealed}). Naive unconditioned sensor counts collapse near $\MI(Z; Y) \approx 0$. \code{UnifiedWorldModel} computes stratified mutual information $\MI(Z; Y \mid v, C = c)$ across candidate deterministic state controls $C$, applies causal-ancestor subsumption (preferring upstream controllable condition $A$ when downstream collider $B$ asymmetrically entails $A$ with confidence $\ge 0.85$), filters attributes by domain tag $\tau_{\text{dom}}$ (\code{_sensor_domains}, minimum stratum count $\ge 4$, $\MI_{\max} - 0.05$ with $\ge 0.38$ dominance), and protects discovered blanketing sensors inside \code{consolidate()}.
+    \item \textbf{Interventional Hazard Verification (\code{CausalModel}):} Distinguishes associational correlation from causal action risk via episode-deduplicated Cochran-Mantel-Haenszel (CMH) tests across multi-stratum interventions, automatically falling back to exact Fisher's tests when only a single informative stratum exhibits hazard variance (\code{informative == 1}), and compiling significant risk strata ($\mathrm{ATE} > 0.05$, $p \le 0.05$) into parameterized Z3 SMT axioms queried at planning time (\code{verify_action_safety}).
+    \item \textbf{Contrastive Raw-Text Grounding (\code{ContrastiveTextGrounder}):} When discrete arenas strip structured \code{entities} and expose raw English logs, \code{ContrastiveTextGrounder} extracts inline \code{key=value} predicates, identifies candidate goals from action syntax, tracks \code{(entity_key, verb)}-scoped output token history, suppresses recurrent boilerplate via document frequency thresholding ($\mathrm{df} \ge \max(2, \lceil 0.85 N \rceil)$ for $N \ge 3$), and invalidates stale multi-outcome diagnostic slots whenever parameterized mutator operators alter workspace configuration or revert legal-action sets.
+\end{enumerate}
+
+\section{Reasoning Paradigms: Verified Scope vs.\ Absent Capabilities}
+\label{sec:reasoning}
+
+Table~\ref{tab:reasoning_status} audits all major reasoning paradigms against verified mechanisms in MARROW at commit \code{40351c1}, separating established subsystems from missing capabilities.
+
+\begin{table}[h]
+\centering
+\caption{Audit of reasoning paradigms across MARROW.}
+\label{tab:reasoning_status}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Paradigm} & \textbf{Status} & \textbf{Mechanism / Empirical Boundary} \\
+\midrule
+Deductive / SMT & \textbf{Emerging} & Z3 checks finite causal hazard axioms and typed file predicates; not general FOL theorem proving \\
+Causal & \textbf{Emerging} & CMH + Fisher exact ATE with Z3 hazard strata; assumes observed confounders \\
+Counterfactual & \textbf{Emerging} & Pearl Abduction--Action--Prediction in \code{CounterfactualEngine} (\code{30/30} on finite CausalLab replays; abstains \code{"unknown"} on unidentifiable exogenous latents) \\
+Probabilistic & \textbf{Emerging} & Log-odds Bayesian fusion + Adams--MacKay BOCPD + prequential Dirichlet predictions \\
+Temporal / Spatial & \textbf{Emerging} & \code{TemporalPerceptor} IOI/order, graph BFS, and SSP continuous Fourier coordinate binding \\
+Inductive & \textbf{Emerging} & Prequential MDL backward elimination (\code{MDLAbstractor}) + operator $\Delta$-rules \\
+Natural Logic & \textbf{Emerging} & Morphological negation parity + Z3 numeric/temporal inequality contradiction checks (\code{0.8966} F1 on $24$ probes; \code{0.0} on out-of-lexicon open-world paraphrases) \\
+Abductive & \textbf{Absent (Tier~2)} & \code{CounterfactualEngine.abduce} solves fixed latent boolean variables; open-ended hypothesis/explanation generation outside candidate sets does not exist \\
+Analogical / Legal / Math & \textbf{Absent} & No general analogical structure mapping, statutory legal corpus reasoning, or symbolic algebra engine \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Active-Inference Planning (\code{UnifiedActiveInferencePlanner})}
+\label{sec:planning}
+
+At each decision tick, \code{UnifiedActiveInferencePlanner} merges relational text navigation (for multi-room \code{goal}-structured environments, inducing port-cycle wiring topologies and positive-control short circuits cleanly without domain circuit scripts) with general belief-space planning:
+\begin{enumerate}
+    \item \textbf{Deterministic Multi-Step Exploitation:} Queries \code{world_model.plan_horizon_k(..., horizon=6)} when all candidate verbs in $\tau_{\text{dom}}$ have reached minimal cold-start calibration ($\ge 2$ samples) and the domain lacks unresolved binary latent terminal args;
+    \item \textbf{2-Step Stochastic Lookahead:} Propagates empirical transition branches \code{simulate_outcomes} with parametric target homomorphism, penalizing moves that invalidate already-passing diagnostic sensors while valuing downstream uncertainty reduction and terminal utility;
+    \item \textbf{Arbitration Objective:} Combines pragmatic utility (bounded below $-5.0$ during low-support exploration without erasing negative learned \code{decision_expected_utility}), shrinkage-gated EIG, safety risk \code{action_risk_cost}, and domain-scoped RL/memory priors, resolving ties via canonical lexical sorting fed to \code{Rng}.
+\end{enumerate}
+
+\section{Skill Formation and Honest Causal Findings}
+\label{sec:skills}
+
+MARROW implements three skill/procedure layers: ground lifted templates (\code{SkillInducer} in \code{epistemic/abstraction.py}), alpha-parameterized procedural options (\code{ProcedureInducer} in \code{representation/schemas.py}), and Beta-tracked automaticity schemas (\code{ProceduralMemory} in \code{memory/stores.py}). During our falsification audit on \code{UnifiedOrganism}, an explicit \code{NO_SKILLS} ablation across five arenas revealed a critical finding: suppressing \code{SkillInducer} within \code{UnifiedOrganism} produced \textbf{$0.00$ performance delta} across all five benchmarks because \code{UnifiedWorldModel.plan_horizon_k} already induces and plans over complete precondition-effect operator graphs natively. \code{SkillInducer} is presently retained solely for \code{SelfImprovementEngine} schema compatibility and relational tasks, and is explicitly documented as redundant rather than claimed as an independent causal gain outside relational transfer.

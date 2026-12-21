@@ -1,0 +1,51 @@
+\chapter{Core Runtime and Reality Embodiment}
+\label{chap:runtime_embodiment}
+
+\section{Phase 1: Crash-Recoverable, Confinement-Hardened Core Runtime}
+\label{sec:core_runtime}
+
+An autonomous cognitive organism whose internal state splits across memory buffers, relational indices, and workspace artifacts cannot rely on best-effort file writes. Crashes mid-tick, process termination signals (\code{KeyboardInterrupt}, \code{os._exit}), clock skew, or non-deterministic PRNG leakage would silently sever autobiographical and causal continuity.
+
+\subsection{Multi-Root Two-Phase Commit (\code{TransactionCoordinator})}
+\label{sec:2pc}
+MARROW's \code{RuntimeKernel} (\code{marrow/runtime/kernel.py}) coordinates all durable mutations through \code{TransactionCoordinator} (\code{marrow/runtime/transactions.py}) across three heterogeneous storage roots:
+\begin{enumerate}
+    \item \textbf{Durable JSON Organism State} (\code{state.json}), holding validated schema version (\code{STATE_SCHEMA_VERSION}), drives, goal ledger, tick counter, seed, and exported cortex states;
+    \item \textbf{SQLite WAL + FTS5 Store} (\code{CognitiveStore} in \code{marrow/memory/sqlite_store.py}), storing episodic logs, predictive hypotheses (namespaced by \code{domain_tag}), sourced beliefs, FTS5 Porter full-text indices, causal edges, skills, trust metadata, and action/episode scopes;
+    \item \textbf{Content-Addressed Filesystem Sandbox Checkpoints} (\code{marrow/hands/checkpoint.py}), stored via SHA-256 content-addressed blobs under \code{fcntl.flock} mutual exclusion with stat cache acceleration (\code{(inode, mtime_ns, size)} caching yields \code{0.353 ms} cached vs \code{3.279 ms} uncached snapshots on \code{50} files, a \code{9.29x} speedup, with \code{8.321 ms} delta rollback).
+\end{enumerate}
+
+A write-ahead intent file (\code{txn_intent.json}) records target checkpoint IDs prior to staging. If any exception (including \code{BaseException} interrupts) or injected crash failpoint triggers between \code{after_cp_protect} and \code{after_state_write}, startup recovery (\code{main.py --recover} or \code{load_or_init_state()}) deterministically restores SQLite WAL backup \code{dbcp-N}, reverts sandbox snapshot \code{cp-N} newest-first, rolls back state, and purges unreferenced blobs. Exhaustive failpoint sweeps confirm zero orphan state across all failure stages (\code{test_runtime.py}).
+
+\subsection{Idempotent Environment Execution (\code{ActionExecutor})}
+Because external side effects (tool execution, filesystem mutations, simulated environment steps) cannot always be wrapped directly inside SQLite transactions, \code{ActionExecutor} (\code{marrow/runtime/actions.py}) implements an outbox intent state machine across nine states: \code{PREPARED}, \code{DISPATCHING}, \code{ACKNOWLEDGED}, \code{UNKNOWN}, \code{CANCELLED}, and four reconciled terminal outcomes (\code{RECONCILED_APPLIED}, \code{RECONCILED_NOT_APPLIED}, \code{RECONCILED_PARTIAL}, \code{RECONCILED_INDETERMINATE}). Duplicate dispatches under the same idempotency key replay persisted receipts without double execution; process loss mid-dispatch leaves the intent in \code{UNKNOWN} until reconciled with explicit identity and evidence, preventing episode-scope completion while ambiguous side effects remain open.
+
+\subsection{Determinism, Isolation, Scheduling, and Diagnostics}
+\label{sec:kernel_isolation}
+\begin{itemize}
+    \item \textbf{Bit-Exact Reproducibility:} \code{SimulatedClock}, SHA-256 hierarchical \code{split_seed} derivation, fixed-horizon per-tick drive decay (\code{TICK_DECAY_SECONDS} rather than wall-clock deltas), and pure stdlib \code{Rng} containment (checked statically by \code{test_only_rng_touches_randomness}) enforce deterministic state evolution under fixed seeds (\code{bit_exact_reproducible = true} verified in \code{runtime/bench.py}).
+    \item \textbf{Unprivileged Kernel Isolation (\code{runtime/isolation.py}):} Probing Linux \code{6.18.66-1-lts} capabilities at runtime, MARROW executes isolated child workloads inside \code{unshare --user --net --pid --fork}, sets \code{prctl(PR_SET_NO_NEW_PRIVS)}, enforces \textbf{Landlock LSM ABI~7} (\code{READ_ONLY} root filesystem access with \code{RW_ALL} confined to the active sandbox directory), and sets POSIX \code{RLIMIT} resource caps (\code{45.143 ms} subprocess execution, outside-sandbox writes fail with \code{PermissionError}, PID \code{== 1}, \code{CLONE_NEWNET} disabled network egress).
+    \item \textbf{DAG Scheduling, Eventing, Versioning, and Bisection:} \code{Scheduler} rejects cyclic dependency graphs before execution and sustains \code{3,145.6 tasks/sec} sequentially (\code{9,107.1 tasks/sec} parallel wave); \code{EventBus} sustains \code{12,604.1 events/sec} with CRC-32 record framing and dead-letter recovery; monotonic \code{STATE_MIGRATIONS} and SQLite \code{PRAGMA user_version} migrations (\code{apply_migrations()}) upgrade legacy stores cleanly; and \code{bisect_checkpoints} isolates regression-inducing ticks in $O(\log N)$ evaluations.
+\end{itemize}
+
+\begin{limitation}[Runtime Storage and Isolation Boundaries]
+Unprivileged kernel confinement does not invoke root-only overlay mounts, cgroup~v2 hard I/O bandwidth throttling, or custom compiled C \code{seccomp-bpf} filters. Furthermore, atomic crash recovery is established across failpoints and process aborts (\code{os._exit}), whereas physical NVMe/block-device bit-rot or un-synced power loss requires hardware fault-injection emulation beyond userspace software testing.
+\end{limitation}
+
+\section{Phase 2: Pure-Stdlib Multimodal Embodiment}
+\label{sec:embodiment}
+
+To connect MARROW to digital, networked, sensory, and physical workspaces without inheriting fragile external client wrappers, \code{marrow/embodiment/} ($10$ modules, $3{,}359$ LOC) bridges directly into POSIX/Linux interfaces through a unified capability- and 2PC-guarded \code{EmbodimentToolBus} (\code{tools.py}) requiring zero non-stdlib PyPI packages.
+
+\begin{enumerate}
+    \item \textbf{Digital Surfaces:}
+    \code{FilesystemSession} provides SHA-256 content-addressed staging, unified diffs, MIME sniffing, and Merkle manifests (\code{0.332 ms} CAS patch); \code{TerminalSession} drives live POSIX PTYs paired with an ANSI \code{VT100Screen} state buffer (\code{69.833 ms} roundtrip); \code{BrowserSession} implements an RFC~6455 loopback WebSocket client controlling live Headless Chromium CDP (\code{DOM} clicks, typing, accessibility tree extraction, and PNG viewport screenshots in \code{318.982 ms}, alongside deterministic offline DOM simulation); \code{DesktopSession} queries KDE/FreeDesktop D-Bus and AT-SPI2 trees, builds \code{struct input_event} / \code{uinput_setup} payloads, and maintains Set-of-Mark virtual GUI testing with explicit live injection disabled unless \code{mode="live"} is explicitly authorized.
+    \item \textbf{SSRF-Hardened Network and Cloud Interfaces (\code{network.py}):}
+    \code{HttpClient} validates origins and redirects via \code{validate_public_url} against loopback, private RFC~1918, link-local, and cloud metadata IPs before socket dial; synthesizes typed clients from OpenAPI~3.x specs; validates HMAC-SHA256 webhook signatures; and implements AWS Signature Version~4 (\code{AWS4-HMAC-SHA256}) request signing over object storage and queues (\code{CloudStorageClient}).
+    \item \textbf{Sensory Codecs, Ring Buffers, and Robotics Control (\code{sensors.py}, \code{robotics.py}, \code{world.py}):}
+    \code{sensors.py} interfaces with V4L2/ALSA metadata (\code{2} video / \code{3} ALSA devices detected on host), decodes raw RGB/PPM images and WAV PCM16 chunks, decodes 24-byte Linux Type-B multi-touch gestures, processes 16-beam planar LiDAR clearances, and buffers streaming packets in bounded \code{MediaStreamRing} structures. \code{robotics.py} implements $\mathrm{SE}(2)/\mathrm{SE}(3)$ homogeneous transforms, damped least-squares inverse kinematics (\code{ik_error = 2.5e-05}), PID loops, image-based visual servoing (\code{VisualServoController}), and an E-stop deadman watchdog (\code{SafeActuatorBus}). All actuators and sensors couple into \code{EmbodimentEnv} (\code{marrow/embodiment/world.py}), a 2D obstacle-avoidance pick-and-place task (\code{3.924 ms} benchmark closed-loop solve).
+\end{enumerate}
+
+\begin{limitation}[Reality Embodiment Scope]
+No physical robotic arm or servo hardware is wired to the host; physical kinematics, visual servoing, collisions, and tactile slips are verified inside \code{EmbodimentEnv} and synthetic multi-sensor streams, whereas Linux host probes establish live PTY, Chromium~158 CDP, V4L2, ALSA, D-Bus, and Wayland availability.
+\end{limitation}

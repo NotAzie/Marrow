@@ -1,0 +1,16 @@
+\chapter{Glossary and Formal Definitions}
+\label{app:glossary}
+
+\begin{description}[leftmargin=2.8cm,style=nextline]
+    \item[\textbf{2PC (Two-Phase Commit)}] Coordinated atomic commit protocol in \code{TransactionCoordinator} binding JSON durable \code{State}, SQLite WAL checkpoints (\code{dbcp-N}), and content-addressed filesystem snapshots (\code{cp-N}) with startup crash compensation via \code{txn_intent.json}.
+    \item[\textbf{Bayes-Ball Algorithm}] Linear-time graphical reachability algorithm \citep{shachter1998bayesball} implemented in \code{KnowledgeGraph.is_d_separated} deciding conditional independence $X \indep Y \mid Z$ over learned causal DAGs.
+    \item[\textbf{BOCPD}] Bayesian Online Changepoint Detection \citep{adams2007bayesian} maintaining an exact run-length posterior distribution $P(r_t \mid x_{1:t})$ with constant hazard $h = 0.06$ and prior-evaluated change-point mass.
+    \item[\textbf{ConsequentialEnv}] Sealed Gymnasium-compatible simulator contract separating policy-visible observations from private ground-truth state and external evaluation verification ($\mathcal{V}_{\text{ext}}$).
+    \item[\textbf{Domain Tag ($\tau_{\text{dom}}$)}] Structural schema hash computed from agent-visible entity layouts (\code{_obs_domain_tag} / \code{_feat_domain_tag}) isolating hypothesis tables, Markov-blanket feature masks, experience counts, sensor domains, and RL weight heads across lifelong arenas without exposing environment IDs.
+    \item[\textbf{DRM Lure}] Associatively high-similarity false-memory distractor \citep{roediger1995creating} blocked in \code{FalseMemoryDetector} via checksum digests and witness content-overlap requirements.
+    \item[\textbf{EFE / EIG}] Expected Free Energy surrogate combining pragmatic utility, shrinkage-gated Expected Information Gain $\MI(Z; Y \mid v, C)$, and causal hazard penalty.
+    \item[\textbf{Joseph-Form Covariance}] Numerically positive-semidefinite Kalman covariance update $P = (I - KH)P^-(I - KH)^T + KRK^T$ used in \code{ObjectPermanenceTracker}.
+    \item[\textbf{MAP-VSA \& SSP}] Multiply-Add-Permute bipolar Hyperdimensional Vector-Symbolic Architecture \citep{kanerva2009hyperdimensional} paired with Fourier Fractional Power Binding Spatial Semantic Pointers \citep{komer2019ssp}.
+    \item[\textbf{Prequential Scoring}] Strict sequential evaluation computing log loss / Brier loss on item $t$ \emph{before} updating posterior counts from $y_t$, paired with episode-clustered $n_{\text{eff}} = |E|$.
+    \item[\textbf{Landlock LSM ABI 7}] Linux kernel unprivileged path-confinement security module enforced in \code{runtime/isolation.py} alongside \code{unshare --user --net --pid --fork}.
+\end{description}

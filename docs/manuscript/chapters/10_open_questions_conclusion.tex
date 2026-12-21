@@ -1,0 +1,40 @@
+\chapter{Open Questions, Scientific Boundaries, and Future Roadmap}
+\label{chap:conclusion}
+
+\section{Tri-Category Classification of Remaining Limitations}
+\label{sec:tri_category}
+
+MARROW prohibits hiding unsolved engineering work behind vague claims of ``scientific impossibility''. Every open limitation at commit \code{40351c1} is therefore classified strictly into one of three operational categories:
+
+\subsection{Category A: Repository Engineering Limitations (Actionable Next Targets)}
+\begin{enumerate}
+    \item \textbf{Unified Text-Sensor Multimodal Unification Across Discrete Arenas:} While \code{EmbodimentEnv} proves causal necessity of \code{PerceptualCortex} and \code{RepresentationCortex}, discrete labs still run via \code{ContrastiveTextGrounder} or native entity maps (\code{has_raw_sensors=False}) rather than end-to-end joint sensory token/vision encoding.
+    \item \textbf{Pruning Non-Causal \code{SkillInducer} Dual Paths:} \code{UnifiedOrganism} retains \code{SkillInducer} alongside \code{ProcedureInducer} and \code{UnifiedWorldModel.plan_horizon_k} despite measured $0.00$ marginal gain on the 5-arena suite; unifying relational skill induction with generalized schema extraction eliminates dual code paths.
+    \item \textbf{High-Dimensional Neural Feature Throughput:} Introducing optional SIMD/C/PyTorch feature front-ends behind clean adapter contracts would scale Phase~3--6 representations beyond $D \le 64$ low-dimensional arrays while retaining pure-stdlib fallbacks.
+    \item \textbf{Privileged OS Container Primitives:} Root-level \code{overlayfs}, cgroup~v2 bandwidth quotas, custom C \code{seccomp-bpf} filters, and simulated block-device power-cut fault injection remain unimplemented outside unprivileged UID~1000 containment.
+\end{enumerate}
+
+\subsection{Category B: State-of-the-Art Scientific Limitations (Active Research Frontiers)}
+\begin{enumerate}
+    \item \textbf{Feedback-Reactive Adversarial Game Equilibrium:} Passive Bayesian filters (\code{BOCPDTrustEngine}, \code{RegimeSwitchingTrustEngine}) are beaten by adversaries reacting to real-time listener posterior weights (\code{0.2525} vs \code{0.2377} Brier). Closing this requires integrating online game-theoretic minimax exploration (e.g., \code{EXP3} / randomized policy commitments) against adaptive deceivers.
+    \item \textbf{Open-Domain Zero-Shot Thermodynamic Discovery (\code{boil 3.0}):} Discovering long-horizon physical option preconditions (e.g., filling vessels, relocating to heat sources, waiting across state phase boundaries) without hand-authored procedural scripts or large pretrained priors.
+    \item \textbf{Out-of-Lexicon Semantic Paraphrase NLI:} Purely morphological NatLog + Z3 yields \code{0.0} recall when semantic contradictions share zero stemmed lexical anchors; closing this cleanly requires grounded compositional vector-NLI integration without sacrificing calibration or provenance.
+    \item \textbf{Byzantine Sensor Coalition Robustness:} Distinguishing $> 50\%$ precision-matched spoofing coalitions in Cholesky multi-sensor fusion remains theoretically fragile without external physical invariants or active physical probing interventions.
+\end{enumerate}
+
+\subsection{Category C: Fundamental Scientific Unknowns}
+\begin{enumerate}
+    \item \textbf{Objective Verification of Subjective Consciousness, Qualia, and Sentience:} Behavioral functionalism and telemetry inspection cannot establish whether any artificial information-processing trajectory instantiates phenomenal experience. Tier~5 properties remain permanently tagged \textbf{Unknown} in \code{scorecard.md}.
+    \item \textbf{Unrestricted Autonomous Value Genesis:} Synthesizing intrinsically aligned values from scratch without any seed preference priors or oversight constraints remains an open philosophical and alignment problem; MARROW restricts value adaptation strictly to bounded $[0.5, 1.5]$ updates gated by externally verified task performance.
+    \item \textbf{Unbounded Causal Discovery Without Structural/Observability Assumptions:} Recovering cyclic or unmeasured hidden-confounder causal models purely passively without interventional assumptions encounters fundamental non-identifiability \citep{pearl2009causality}.
+\end{enumerate}
+
+\section{Long-Horizon Roadmap (Phases 7--26)}
+\label{sec:future_roadmap}
+
+Having established the deterministic runtime substrate (Phase~1), reality interfaces (Phase~2), multimodal perception (Phase~3), neuro-symbolic representation (Phase~4), multi-store memory (Phase~5), continually isolated learning (Phase~6), and canonical closed-loop organism convergence (Phase~6.5), MARROW's continuing scientific agenda progresses systematically through counterfactual latent World Models (Phase~7), open-ended Reasoning & Analogical Transfer (Phase~8), Hierarchical Planning under partial observability (Phase~9), Tacit Skill Compilation (Phase~10), Epistemic Curiosity & Intrinsic Motivation (Phase~11), Adaptive Drives & Affect Regulation (Phases~12--13), Integrated Self/Metacognition (Phases~14--15), Grounded Discourse Language (Phase~16), Game-Theoretic Social Intelligence & Morality (Phases~17--18), and Bounded Recursive Self-Improvement & Distributed Cognition (Phases~19--26). Every phase addition requires passing the hard canonical-loop integration gate before promoting downstream capabilities.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+MARROW demonstrates that crash-recoverable two-phase systems engineering, kernel-level containment, calibrated active-inference world modeling, interventional causal axioms, non-stationary collusion-aware Bayesian trust, Modern Hopfield continual memory, and multi-paradigm learning can coexist inside a single deterministic, reproducible cognitive operating system. Its primary methodological contribution is not rhetorical breadth, but a falsification discipline grounded in ablation tables, prequential scoring, negative-result preservation, and domain isolation across five disparate arenas (\texttt{85.0\%} post-curriculum held-out mastery with zero cross-domain forgetting). This monograph will evolve alongside every architectural revision as MARROW pushes across its remaining scientific frontiers.

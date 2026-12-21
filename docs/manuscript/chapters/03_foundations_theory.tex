@@ -1,0 +1,123 @@
+\chapter{Foundations, Theoretical Framework, and System Architecture}
+\label{chap:foundations}
+
+\section{Architectural Philosophy and Principle of Reduction}
+\label{sec:arch_philosophy}
+
+From Phase~0 onward, MARROW adopted three methodological commitments derived from falsificationist systems science:
+\begin{enumerate}
+    \item \textbf{Environment Separation (\code{ConsequentialEnv}):} Environments own ground-truth dynamics, latent properties, and hidden test evaluators. The organism accesses only partial, potentially noisy observations (and, on multimodal worlds, raw sensory byte streams) through deterministic adapters. No planner or learner may inspect private simulator attributes (\code{_objects}, \code{oracle_metrics}, gold scripts), an invariant checked statically by AST inspection in \code{test_conformance.py}.
+    \item \textbf{Prequential Honesty Over In-Sample Fit:} Predictive hypotheses and trust estimators score every forecast \emph{strictly before} assimilating the observed outcome, enforcing true out-of-sample prequential log loss (NLL) and Brier loss tracking paired with episode-clustered effective sample size $n_{\text{eff}}$ so repeated observations within a single correlated episode never inflate epistemic certainty.
+    \item \textbf{Causal Unity Over Parallel Scaffolding:} A subsystem whose removal yields indistinguishable benchmark performance is empirically non-causal. Earlier decoupled prototypes (\code{CognitiveOrganism} reading pre-factored simulator entities directly) were falsified by ablation and superseded by a single canonical organism loop (\code{UnifiedOrganism}).
+\end{enumerate}
+
+\section{Mathematical Foundations and Formal Definitions}
+\label{sec:math_foundations}
+
+\begin{definition}[Consequential Interaction Episode]
+A consequential environment is a seeded partial-observable Markov decision structure
+\[
+\mathcal{E} = \langle \mathcal{S}, \mathcal{A}, \mathcal{O}, \mathcal{T}, \Omega, R, \mathcal{V}_{\text{ext}} \rangle
+\]
+where $\mathcal{S}$ is latent world state (inaccessible to policy), $\mathcal{A}(o_t)$ is the step-dependent legal action set, $o_t \sim \Omega(s_t)$ exposes structured entities and/or raw sensory arrays (\code{rgb_b64}, \code{touch_pressures}, \code{lidar}, \code{ee_xy}, \code{text}), and $\mathcal{V}_{\text{ext}}$ is an external verification score (distinct from step reward $r_t$) owning outcome termination (\code{solved}, \code{destroyed}, \code{wrong_submission}, \code{terminal_failure}).
+\end{definition}
+
+\begin{definition}[Episode-Clustered Prequential Hypothesis Evaluation]
+For lifted action verb $v$, domain-scoped masked feature signature $\phi_{\mathcal{D}}(o_t)$, and outcome alphabet $\mathcal{Y}$, each hypothesis maintains Dirichlet-smoothed counts $c(y)$ with prior $\alpha > 0$ and episode set $E$. Before updating $c(y_{\text{obs}})$ on outcome $y_{\text{obs}}$ in episode $e$, the hypothesis incurs prequential losses under $K = \max(2, |\mathcal{Y}|)$:
+\begin{equation}
+p(y \mid v, \phi_{\mathcal{D}}(o_t)) = \frac{c(y) + \alpha}{\sum_{y' \in \mathcal{Y}} c(y') + K\alpha}, \qquad
+\ell_{\text{NLL}} = -\ln p(y_{\text{obs}}), \qquad
+\ell_{\text{Brier}} = \sum_{y \in \mathcal{Y}} \big(p(y) - \mathbb{I}[y = y_{\text{obs}}]\big)^2,
+\end{equation}
+while effective sample support is cluster-bounded by distinct episodes $n_{\text{eff}} = |E|$ rather than raw transition count. A hypothesis abstains (\code{status="unknown"}) whenever $n_{\text{eff}} < n_{\min}$ or normalized predictive entropy $\Entropy(p)/\ln K > \tau_H$.
+\end{definition}
+
+\begin{definition}[Prequential Minimum Description Length Abstraction]
+For an action verb $v$ and candidate feature subset $S$, let $n_S$ denote distinct observable context keys and $k_v$ observed outcomes. In \code{MDLAbstractor}, feature selection minimizes cumulative prequential code length plus BIC/MDL structural penalty:
+\begin{equation}
+\mathrm{MDL}(S; \kappa) = \sum_{t=1}^{N} -\ln p_t(y_t \mid x_{t,S}) + \kappa \Big( n_S \max(1, k_v - 1) + |S| \Big), \qquad \kappa = 0.75.
+\end{equation}
+To prevent greedy backward elimination from pruning high-order XOR sensors whose marginal predictive delta is masked without conditioning context, \code{UnifiedWorldModel.consolidate} protects Markov-blanket attributes whose conditional mutual information $\MI(Z; Y \mid v, C) \ge 0.25$ bits across $n \ge 4$ observations.
+\end{definition}
+
+\begin{definition}[Structural Domain Namespace Mapping]
+Let $\mathcal{D} = \tau_{\text{dom}}(\text{entities})$ map visible entity schemas deterministically to a structural domain namespace:
+\begin{itemize}
+    \item \code{"relational"} if \code{"goal"} $\in \text{entities}$;
+    \item \code{"embodied"} if \code{"ee"} $\in \text{entities}$ or \code{"block"} $\in \text{entities}$;
+    \item \code{"social"} if \code{"informants"} $\in \text{entities}$;
+    \item \code{"workspace"} if \code{"workspace"} $\in \text{entities}$;
+    \item \code{"ent:" + core_attrs} derived from sorted non-\code{kv_} entity attribute keys otherwise, or \code{"stateless"} when empty.
+\end{itemize}
+Notice $\tau_{\text{dom}}$ inspects solely agent-visible structural shape and never accesses simulator \code{env_id} strings inside epistemic planners.
+\end{definition}
+
+\begin{definition}[Shrinkage-Gated Expected Free Energy Surrogate]
+For legal candidate action $a = (v, \text{roles})$ evaluated at belief $p_Z$ over latent target state $Z$ and prior $n_{\text{eff}}$, \code{UnifiedActiveInferencePlanner} selects among candidates maximizing:
+\begin{equation}
+U(a) = U_{\text{prag}}(a, p_Z) + w_{\text{epi}} \, s_{\text{epi}}(\mathbf{d}) \cdot \max\!\left(0,\; \mathrm{EIG}(a, p_Z) - \frac{c_{\text{shrink}}}{\sqrt{n_{\text{eff}} + 1}}\right) - \mathrm{Risk}(a, s, s_{\text{risk}}) + U_{\text{RL}}(a),
+\end{equation}
+subject to pre-selection safety vetoes from episodic/causal hazard memory and homeostatic drive scaling $(s_{\text{epi}}, s_{\text{risk}})$.
+\end{definition}
+
+\section{Biological Inspiration vs.\ Computational Principles}
+\label{sec:bio_vs_comp}
+
+MARROW draws architectural hypotheses from biological intelligence without claiming neural fidelity or subjective equivalence:
+\begin{table}[h]
+\centering
+\caption{Separation of biological inspiration from implemented mathematical mechanisms.}
+\label{tab:bio_vs_comp}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Biological Concept} & \textbf{MARROW Mechanism} & \textbf{Distinction / Engineering Boundary} \\
+\midrule
+Predictive coding & Precision $\tau = \sigma^{-2}$ + Joseph Kalman & Deterministic finite-state filter, no cortical microcircuits \\
+Grid/place spatial cells & SSP Fractional Power Binding ($D=512$) & Explicit Fourier phase products, exact unbinding \\
+Hippocampal CLS replay & \code{PrioritizedReplayBuffer} + greedy MDL & Exact symbolic token/schema compression ratio \\
+Synaptic reconsolidation & Lability window + \code{AuditRevision} Beta log-odds & Hash-chained immutable log, no protein synthesis analog \\
+Neuromodulatory drives & Fixed homeostatic decay + deficit arbitration & Bounded scalar dictionary; \emph{no felt affect or qualia} \\
+Prefrontal active inference & Horizon-6 BFS + 2-step Belief-Space EFE & Closed symbolic/binary belief approximation \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{System Overview: Canonical Organism Loop}
+\label{sec:system_overview}
+
+At commit \code{40351c1}, MARROW comprises $16$ primary implementation packages under \code{marrow/} totaling $39{,}993$ lines of production/research Python code (excluding $18{,}234$ lines across $30$ test modules in \code{marrow/tests/}). Figure~\ref{fig:organism_loop} illustrates the canonical closed-loop information flow implemented in \code{UnifiedOrganism} (\code{marrow/unified_organism.py}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+    node distance=0.8cm and 1.1cm,
+    box/.style={draw, rounded corners=3pt, minimum width=2.7cm, minimum height=0.9cm, align=center, font=\small, fill=black!3},
+    core/.style={draw=blue!55!black, thick, rounded corners=3pt, minimum width=3.1cm, minimum height=1.0cm, align=center, font=\small\bfseries, fill=blue!5},
+    arr/.style={-{Stealth[length=2.3mm]}, thick}
+]
+\node[box] (env) {Reality / Env\\(\code{ConsequentialEnv})};
+\node[box, right=of env] (per) {Perception\\(\code{PerceptualCortex})};
+\node[box, right=of per] (rep) {Representation\\(\code{RepresentationCortex})};
+\node[box, below=of rep] (mem) {Memory\\(\code{MemoryCortex} + FTS5)};
+\node[core, left=of mem] (wm) {World Model\\(\code{UnifiedWorldModel} + Z3)};
+\node[core, left=of wm] (pln) {Planner\\(\code{UnifiedActiveInference})};
+\node[box, above=of pln, xshift=1.2cm, yshift=0.15cm, opacity=0] (pad) {};
+\node[box, below=of pln] (lrn) {Learning\\(\code{LearningCortex} + RL Heads)};
+\node[box, right=of lrn] (drv) {Drives / Self / Meta\\(Constitution + 2PC)};
+\node[box, right=of drv] (act) {Action / Embodiment\\(\code{ActionExecutor} + Sandbox)};
+
+\draw[arr] (env) -- node[above, font=\scriptsize]{raw/obs} (per);
+\draw[arr] (per) -- node[above, font=\scriptsize]{ScenePercept} (rep);
+\draw[arr] (rep) -- node[right, font=\scriptsize]{latents/VSA/slots} (mem);
+\draw[arr] (mem) -- node[above, font=\scriptsize]{priors/veto} (wm);
+\draw[arr] (wm) -- node[above, font=\scriptsize]{EIG/Horizon-6} (pln);
+\draw[arr] (pln) -- node[left, font=\scriptsize]{action} (lrn);
+\draw[arr] (lrn) -- node[above, font=\scriptsize]{TD/A2C} (drv);
+\draw[arr] (drv) -- node[above, font=\scriptsize]{2PC} (act);
+\draw[arr] (act.east) -- ++(0.45,0) |- (env.east);
+\end{tikzpicture}
+\caption{Canonical 8-stage closed cognitive loop in \code{UnifiedOrganism}, verified by \code{test_hard_architectural_gate_full_8_stage_closed_loop} and multimodal ablation.}
+\label{fig:organism_loop}
+\end{figure}
+
+Whenever physical sensors (\code{rgb_b64}, \code{touch_pressures}, \code{lidar}, \code{ee_xy}) are present, \code{UnifiedOrganism} strips simulator-provided \code{entities} and \code{predicates} (\code{strip_privileged=True}), compelling behavior to emerge from \code{PerceptualCortex} decoding and \code{RepresentationCortex.project_belief_entities()} rather than bypassing perception. Conversely, in text-only arenas without structured entities, \code{ContrastiveTextGrounder} induces domain-scoped workspace slots from observation diffs. Every cognitive step commits atomically through \code{RuntimeKernel}'s two-phase commit protocol across State, SQLite WAL, and filesystem checkpoints.

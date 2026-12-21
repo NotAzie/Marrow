@@ -1,0 +1,30 @@
+\chapter{Formal Proof Sketches}
+\label{app:proofs}
+
+\begin{proposition}[Strict Prequential Non-Leakage and Cluster Support Boundedness]
+For any sequence of transitions $\{(o_t, a_t, y_t, e_t)\}_{t=1}^T$ processed by \code{HypothesisEngine.observe_transition}, cumulative predictive log loss $\sum_{t=1}^T -\ln p_t(y_t \mid o_t, a_t)$ equals the exact sequential predictive log marginal likelihood without in-sample contamination, and $n_{\text{eff}} \le |\{e_t\}|$ holds identically across arbitrary repeated observations within episode $e_t$.
+\end{proposition}
+\begin{proof}[Proof Sketch]
+At step $t$, \code{observe_transition} invokes \code{_distribution(rec, candidate_labels=(y_t,))} prior to incrementing \code{rec["counts"][y_t]} or inserting \code{e_t} into the set \code{rec["episodes"]}. Thus $p_t(y_t)$ depends strictly on counts accumulated over $\{1, \dots, t-1\}$. Because \code{rec["n_eff"] := float(len(rec["episodes"]))} tracks set cardinality rather than integer increment count, repeating an observation $k$ times within one episode leaves $|\text{episodes}|$ invariant.
+\end{proof}
+
+\begin{proposition}[Exact Mass Conservation and Prior Reset in \code{BOCPDTrustEngine}]
+For any binary source stream $x_{1:t}$ processed by \code{BOCPDTrustEngine}, the normalized unpruned run-length posterior sums strictly to $1$, and changepoint mass $P(r_t = 0, x_{1:t})$ isolates post-regime observations from contaminated pre-shift run parameters $(\alpha_{r_{t-1}}, \beta_{r_{t-1}})$.
+\end{proposition}
+\begin{proof}[Proof Sketch]
+At each verified transition, unnormalized growth terms satisfy $w'_{r+1} = w_r \, p(x_t \mid \alpha_r, \beta_r) (1 - h)$ while changepoint term satisfies $w'_0 = \big(\sum_r w_r\big) h \, \pi_0(x_t)$ with $\pi_0 = \alpha_0 / (\alpha_0 + \beta_0)$ independent of $(r_{t-1} > 0)$. When run length exceeds $R_{\max}$, moment merging maps tail mass $\sum_{r \ge R_{\max}-1} w_r = w_{\text{tail}}$ with probability-weighted conjugate parameters $(\bar{\alpha}, \bar{\beta})$, preserving total probability mass $w_{\text{tail}} + \sum_{r < R_{\max}-1} w_r = 1$ before division by normalization constant $Z_t > 0$.
+\end{proof}
+
+\begin{proposition}[SSRF Redirect Safety and Zero-Leak 2PC Crash Atomicity]
+(1) Every network request routed through \code{HttpClient} prevents resolution to RFC~1918, loopback, link-local, or cloud metadata CIDRs even under HTTP 3xx redirection chains. (2) Any failpoint or \code{BaseException} occurring prior to final intent release in \code{TransactionCoordinator} leaves durable state, SQLite WAL, and sandbox files consistent at the pre-transaction checkpoint.
+\end{proposition}
+\begin{proof}[Proof Sketch]
+(1) \code{validate_public_url} resolves hostname addresses via \code{socket.getaddrinfo} and validates every returned address against \code{ipaddress} non-public prefixes before opening any socket; HTTP redirect loops re-invoke \code{validate_public_url} on every resolved \code{Location} target prior to follow-up dispatch. (2) \code{txn_intent.json} flushes durable checkpoint identifiers \code{cp_id} and \code{db_cp} prior to state/sandbox mutation; on abort or process restart with live intent, startup reconciliation executes \code{restore(db_cp)}, sandbox \code{_revert_root(cp_id)} newest-first, and replays valid pre-commit \code{state.json} before marking the intent resolved.
+\end{proof}
+
+\begin{proposition}[Zero Cross-Domain Interference Under \code{_sync_rl_domain}]
+Let $\mathcal{D}_1 \neq \mathcal{D}_2$ denote two distinct structural domains (\code{_obs_domain_tag}). Executing arbitrarily many episodes in $\mathcal{D}_1$ leaves the initial \code{TemporalDifferenceLearner} and \code{ActorCriticLearner} action-value matrices evaluated on first entry to $\mathcal{D}_2$ identically zero, and restores exact weights when returning to $\mathcal{D}_1$.
+\end{proposition}
+\begin{proof}[Proof Sketch]
+Before step updates or action selection, \code{_sync_rl_domain(lrn, dom_tag)} checkpoints current \code{(td_rl, ac_rl)} parameters into \code{_rl_heads[_active_rl_dom]}. Because $\mathcal{D}_2 \notin \text{keys}(\text{\_rl\_heads})$ on initial encounter, \code{lrn.td_rl} and \code{lrn.ac_rl} are loaded from freshly zero-initialized states, yielding zero initial \code{q_blend} / \code{p_blend} regardless of hash collisions with $\mathcal{D}_1$'s actions. Re-entering $\mathcal{D}_1$ reloads \code{_rl_heads[D_1]} identically.
+\end{proof}

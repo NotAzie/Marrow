@@ -1,0 +1,54 @@
+\chapter{Precision-Weighted Perception and Neuro-Symbolic Representation}
+\label{chap:perception_representation}
+
+\section{Phase 3: Multimodal Precision-Weighted Perception}
+\label{sec:perception}
+
+Stateless per-frame feature extractors fail when objects become occluded, sensors drift or suffer adversarial spoofing, or compute bandwidth restricts attention. MARROW's \code{PerceptualCortex} (\code{marrow/perception/}: $4$ modules, $2{,}274$ LOC) converts raw sensory streams into unified \code{Percept} objects parameterized by position, attribute map, saliency, inverse-variance precision $\tau = \sigma^{-2}$, and existence confidence, updated atomically inside \code{RuntimeKernel.perceive_multimodal()}.
+
+\subsection{Sensory Modality Front-Ends (\code{modalities.py})}
+\begin{itemize}
+    \item \textbf{\code{VisionCortex}:} Computes quantized 3D background mode subtraction, centered integral-image Difference-of-Gaussians (DoG) center-surround distances, color-coherent 4-connected blob segmentation ($\|\Delta \mathrm{RGB}\|_1 \le 96$, resolving touching distinct objects), canonical HSV color classification, block-matching optic flow with early sum-of-absolute-differences (SAD) abort, and noise-floor signal-to-noise precision scaling $\tau$.
+    \item \textbf{\code{AuditoryCortex}:} Performs per-chunk DC offset removal (\code{dc_raw}), cached Hann windowing over trailing tail windows, exact Goertzel DFT bank evaluation (\code{max_abs_err = 1.110e-16} vs NumPy \code{exp(-i w n)}), and anti-aliased decimated YIN/autocorrelation fundamental frequency tracking achieving $\le 0.07\text{ Hz}$ max error at $16\text{ kHz}$ and $\le 0.36\text{ Hz}$ across $100\text{--}1600\text{ Hz}$ at $48\text{ kHz}$.
+    \item \textbf{\code{LanguageCortex}:} Extracts grounded subject-predicate-object clauses with determiner/auxiliary skipping, spatial copular parsing, modifier flushing across conjunctions, and negation-parity certainty flipping.
+\end{itemize}
+
+\subsection{Kalman Object Permanence, Events, and Temporal Perception (\code{temporal_tracking.py})}
+\code{ObjectPermanenceTracker} binds detections to persistent object files with state $\mathbf{x}_t = [x, y, v_x, v_y]^T$ using Joseph-stabilized Kalman covariance updates ($P_{t|t} = (I - K_t H)P_{t|t-1}(I - K_t H)^T + K_t R K_t^T$), Gaussian negative log-likelihood association gating ($d_M^2 + \ln |S|$) with color-consistency locks so an occluded object (e.g., red block beneath blue gripper) cannot be stolen by an adjacent manipulator detection, inferred bounding-box velocity scaling, and monotonic survival probability decay $P_{\text{exists}} \leftarrow (1 - \lambda)P_{\text{exists}}$ across unobserved steps. Monte Carlo blackout sweeps ($N = 200$) confirm calibrated covariance coverage: $71.5\%$ empirical within $1\sigma$ (nominal $68.3\%$) and $92.5\%$ within $2\sigma$ (nominal $95.0\%$). Event boundaries emerge via cumulative-sum (CUSUM) z-score change detection (\code{EventDetector}), while \code{TemporalPerceptor} tracks inter-onset intervals (IOI), serial event order, and next-event prediction.
+
+\subsection{Outlier-Gated Fusion, Scene Graphs, Affordances, and Attention (\code{scene.py})}
+\code{BayesianPerceptionFusion} computes robust precision-weighted consensus across heterogeneous sensors:
+\begin{equation}
+\hat{\mathbf{x}}_{\text{fused}} = \left(\sum_{i \in \mathcal{I}} \Sigma_i^{-1}\right)^{-1} \sum_{i \in \mathcal{I}} \Sigma_i^{-1} \mathbf{x}_i, \qquad
+\Sigma_{\text{fused}} = \left(\sum_{i \in \mathcal{I}} \Sigma_i^{-1}\right)^{-1},
+\end{equation}
+where inlier set $\mathcal{I}$ excludes corrupted sensors via leave-one-out / MAD Mahalanobis residuals ($r_i^2 > \chi^2_{1, 0.99} = 6.635$), scale-normalized Cholesky inversion (\code{diag / scale > 1e-14}, \code{max_abs_err = 8.882e-16} vs \code{numpy.linalg.inv}), and Birge dispersion inflation under residual sensor conflict. \code{SceneGraphBuilder} joins grounded visual objects with spatial language clauses and cross-modal contradiction flags; \code{AffordanceDetector} computes Gibsonian reachability and obstacle-clearance envelopes; \code{PerceptualAnomalyDetector} flags frozen streams, Welford z-score excursions, and regime shifts; and \code{AttentionRouter} selects top-$B$ percepts ranking:
+\[
+U_i = w_{\text{sal}} \cdot \text{saliency}_i + w_{\text{goal}} \cdot \text{goal\_match}_i + w_{\text{anom}} \cdot \text{anom}_i + w_{\text{prec}} \cdot \ln(1 + \tau_i).
+\]
+
+\section{Phase 4: Unified Neuro-Symbolic Representation}
+\label{sec:representation}
+
+Raw percept streams require internal encodings supporting similarity search, continuous coordinate binding, relational composition, causal d-separation, and state equivalence reduction. \code{RepresentationCortex} (\code{marrow/representation/}: $4$ modules, $2{,}101$ LOC) unifies these across three modules:
+
+\subsection{Continuous Latents, VSA/SSP, Symbols, and Conceptual Spaces (\code{spaces.py})}
+\begin{itemize}
+    \item \textbf{\code{LatentSpace} (Pivoted from Oja to Scale-Safe Welford Subspace Iteration):} Following experimental falsification of Sanger/Oja gradient updates (which plateaued at $1.56 / 2.0$ PCA overlap after $300$ observations), \code{LatentSpace} computes scale-normalized Welford covariance with $3$ warm-started orthogonal power iterations and Modified Gram--Schmidt orthonormalization. Across 8D $\to$ 2D differential checks ($N = 300$), \code{LatentSpace} achieves $1.969802 / 2.0$ principal subspace overlap and $1.110 \times 10^{-16}$ orthogonality error in $0.065\text{ ms}/\text{step}$, remaining finite up to $[-10^{308}, +10^{308}]$ and surfacing out-of-distribution residual $\|x - \hat{x}\|_2^2$.
+    \item \textbf{\code{SymbolicSpace} and \code{SymbolTable}:} Combines invertible MAP-VSA binding ($D = 512$ bipolar vectors $\{-1/\sqrt{D}, +1/\sqrt{D}\}^D$) using circular permutation $\rho$ for non-commutative role-filler pairs $b(r, x) = \rho(\mathbf{v}_r) \odot \mathbf{v}_x$ (\code{map_cos = 1.000000} unbinding accuracy) with Spatial Semantic Pointer (SSP) Fourier Fractional Power Binding $\phi(x, y) = \mathcal{F}^{-1}(e^{i(x \omega_X + y \omega_Y)})$ (\code{0.0099} 2D localization error in \code{3.294 ms/step}).
+    \item \textbf{\code{ConceptSpace}:} Represents concepts via diagonal Mahalanobis precision ellipsoids $(\boldsymbol{\mu}_c, \boldsymbol{\tau}_c)$, graded confidence $\exp(-\frac{1}{2d} d_M^2(\mathbf{x}, c))$, exemplar retention with deterministic eviction, and \code{is_a} taxonomic inheritance.
+\end{itemize}
+
+\subsection{Graphs, Episodic Traces, Bisimulation, and Lifted Schemas (\code{graphs.py}, \code{schemas.py})}
+\code{KnowledgeGraph} maintains typed directional semantic, hierarchical ($L_0 \leftrightarrow L_3$), and causal multigraph edges, answering conditional independence $X \indep Y \mid Z$ via Shachter's Bayes-Ball reachability algorithm (\code{300/300} exact parity vs \code{networkx.is_d_separator} across $100$ random 8-node DAGs in \code{0.022 ms/query}). \code{EpisodicTraceStore} indexes normalized latent/VSA traces for temporal subsequence retrieval; \code{StateAbstractor} merges behaviorally equivalent transitions via bisimulation cliques; and \code{schemas.py} implements slot-unifying \code{FrameSchema} expectation mismatch detectors alongside alpha-renamed variable-bound \code{ProceduralSchema} macros (\code{?x0}, \code{?x1}).
+
+\section{Embodied Causal Closure and Palette-Invariant Grounding}
+\label{sec:causal_closure_embodied}
+
+Early integrated tests revealed an architectural falsification: when simulators passed oracle entity dicts alongside raw images, \code{UnifiedActiveInferencePlanner} solved tasks with \code{PerceptualCortex} disabled, making perception decorative. Three coupled redesigns closed the loop (\code{test_perception_and_representation_ablations_degrade_embodied_cognition}):
+\begin{enumerate}
+    \item \textbf{Privileged-State Stripping:} In \code{EmbodimentEnv}, block coordinates were removed from \code{metadata} and prose coordinates from \code{text}, emitting raw sensory bytes (\code{rgb_b64}, \code{touch_pressures}, \code{lidar}, \code{ee_xy}). Whenever raw sensors exist, \code{UnifiedOrganism} strips simulator \code{entities} and \code{predicates} before perception.
+    \item \textbf{Visuo-Proprioceptive Palette-Invariant Projection:} \code{RepresentationCortex.project_belief_entities()} stopped hardcoding RGB class labels (\code{"red"}, \code{"blue"}, \code{"green"}). Instead, it identifies self-effector morphology via correlation with joint FK position \code{ee_xy}, learns color-role bindings (\code{_role_colors}) from morphology/motion, and recovers across sudden palette swaps (\code{RGB} $\rightarrow$ \code{Yellow/Cyan/Magenta} at episode~4: \code{7/8} seeds~3 and~17, \code{6/8} seed~7; vs prior hardcoded \code{1/8} failure).
+    \item \textbf{Causal Degradation Under Ablation:} Across 4 seeds ($3, 7, 17, 42$; $32$ episodes per condition), full closed-loop \code{UnifiedOrganism} achieves $24/32$ solves (\code{7, 6, 7, 4}), whereas \code{NO_PERCEPT} drops to $0/32$ and \code{NO_REP} drops to $1/32$; on an adversarial zero-text/zero-entity \code{_RawSensorOnlyEnv} wrapper, \code{FULL} passes (\code{>= 5/8}) while \code{NO_PERCEPT} and \code{NO_REP} score $0/8$.
+\end{enumerate}
+Wait to be equally explicit about what remains \emph{unclosed}: discrete text-and-entity arenas (\code{CausalLabEnv}, \code{CatalystLabEnv}, \code{CodeArenaEnv}, \code{SocialArenaEnv}) lack physical vision/audio tensors (\code{has_raw_sensors=False}) and therefore still run \code{ContrastiveTextGrounder} / structured dicts rather than pixel decoding.

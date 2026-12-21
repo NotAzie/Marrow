@@ -1,0 +1,52 @@
+\chapter{Motivation, Affect, Self-Model, Social Cognition, and Self-Improvement}
+\label{chap:higher_faculties}
+
+\section{Drives, Curiosity, and Functional Affect}
+\label{sec:drives_affect}
+
+MARROW maintains an explicit homeostatic state vector $\mathbf{d} \in [0, 1]^k$ over core drives (\code{curiosity}, \code{safety}, \code{energy}) updated deterministically in \code{marrow/core/drives.py}:
+\begin{equation}
+d_i^{(t+1)} = \operatorname{clip}_{[0,1]}\!\left(d_i^{(t)} e^{-0.1 \Delta t_{\text{tick}}} + u_i^{\text{deficit}} - u_i^{\text{satisfy}}\right), \qquad \Delta t_{\text{tick}} = 0.25\text{ s}.
+\end{equation}
+Earlier Phase~0 auditing exposed a critical sign inversion in \code{resolve_conflict}: priority previously used $1 - d_i$ (promoting already-satisfied drives); correcting the sign to \code{deficit == level} with monotonic hazard urgency above \code{safety_floor = 0.55} aligned arbitration across \code{drives.py}, \code{goals.py}, and \code{UnifiedOrganism}, where safety shocks ($+0.35$) scale risk aversion ($s_{\text{risk}} = 1 + 0.40 d_{\text{safety}} + 0.25 \mathbb{I}[\text{selected}=\text{safety}]$) and stagnation boosts \code{curiosity}, scaling epistemic weight $s_{\text{epi}} = 1.20$ under \code{curious}/\code{bored}/\code{frustrated} affect labels.
+
+\begin{limitation}[Distinction Between Functional Affect and Subjective Emotion]
+The label function \code{affect(d)} partitions drive mean and spread deterministically into \code{\{"content", "curious", "anxious", "frustrated", "bored"\}}. In \code{scorecard.md}, functional affect control is classified as \textbf{Emerging}; \textbf{subjective emotion}, \textbf{qualia}, \textbf{phenomenal consciousness}, and \textbf{sentience} remain strictly \textbf{Unknown} without behavioral or physical verification criteria.
+\end{limitation}
+
+\section{Non-Stationary Social Cognition and Trust Inference}
+\label{sec:social_cognition}
+
+In multi-informant environments (\code{SocialArenaEnv} in \code{marrow/envs/social_arena.py}), agents encounter honest analysts, noisy sensors, sleeper betrayers flipping reliability mid-horizon, cloning collusion teams, oscillatory informants, tactical single-deceivers, and reactive adversaries. MARROW implements a suite of collusion-aware Bayesian trust engines in \code{marrow/epistemic/beliefs_v2.py}:
+\begin{enumerate}
+    \item \textbf{\code{BOCPDTrustEngine} (Exact Adams--MacKay 2007):} Propagates a posterior over run-lengths $r_t \in \{0, \dots, R_{\max}\}$ ($R_{\max} = 48$, hazard $h = 0.06$):
+    \begin{align}
+    P(r_t = r_{t-1} + 1, x_{1:t}) &= P(r_{t-1}, x_{1:t-1}) \, \pi(x_t \mid r_{t-1}) \, (1 - h), \\
+    P(r_t = 0, x_{1:t}) &= h \sum_{r_{t-1}} P(r_{t-1}, x_{1:t-1}) \, \pi_0(x_t),
+    \end{align}
+    critically evaluating change-point mass against the fresh conjugate Beta prior $\pi_0(x_t)$ rather than old run likelihoods, capped cleanly via weighted moment merging of tail runs.
+    \item \textbf{\code{RegimeSwitchingTrustEngine} \& \code{HybridTrustEngine}:} Models discrete honest/deceptive Markov states (Sticky-HMM) and computes Bayesian Model Averaging (BMA) over Sticky-HMM and BOCPD.
+    \item \textbf{Pairwise Phi Collusion De-Weighting:} Downweights correlated redundant testimonies using $\phi_{ij}$ excess error correlation above threshold $0.25$: $w_i = \big(1 + \sum_{j \neq i} \max(0, \phi_{ij} - 0.25)/0.25\big)^{-1}$, ensuring cloned deceivers cannot overwhelm independent testimony by brute vote count.
+\end{enumerate}
+
+Wait: experiments in \code{phase0_frontier_experiments.py} establish a crisp boundary on passive inference: while Sticky-HMM and BMA dominate tactical switching (\code{0.1811}/\code{0.1877} Brier vs BOCPD \code{0.2096} and stationary \code{0.2578}) and coordinated colluding teams (\code{0.0534}/\code{0.0569} Brier, \code{0.0491} ECE vs stationary \code{0.0856}), a feedback-reactive \code{reactive_bait_adversary} conditioned directly on the listener's real-time trust weights exploits passive Bayesian updaters (\code{0.2525--0.2586} Brier vs stationary \code{0.2377}), proving equilibrium randomized minimax defenses (\code{EXP3} / Blackwell approachability) remain open work.
+
+\section{Self-Model, Metacognition, Confidence Calibration, and Autopoiesis}
+\label{sec:self_metacog}
+
+Both \code{RuntimeKernel} (\code{epistemic/constitution.py}) and \code{SelfModel} track operation-effect correctness separately from independently verified task success, compute 5-bin calibration ECE and prequential Brier diagnostics (\code{test_epistemic_architecture.py}), revoke domain action authority automatically if overconfidence exceeds threshold under \code{domain_authorized}, and damp step epistemic scaling under post-episode reflection (\code{reflect_episode}). Structural drift and checkpoint/store corruption are detected via canonical commitments, SQLite FTS5 repairs, and transactional 2PC healing (\code{evidence/t0_autopoiesis.md}). In \code{scorecard.md}, all $5/5$ Tier~0 Substrate capabilities and all $9/9$ Tier~1 Epistemic Core capabilities pass $20/20$ blind randomized trials with component ablation and independent skeptical review (\code{14/42} \code{FUNCTIONAL}).
+
+\section{Guarded Self-Improvement (\code{SelfImprovementEngine})}
+\label{sec:self_improvement}
+
+\code{SelfImprovementEngine} (\code{marrow/epistemic/self_improve.py}) optimizes bounded cognitive hyperparameters (\code{epistemic_weight}, \code{shrinkage_c}, \code{mdl_kappa}) guided by live bottlenecks rather than unconstrained source AST rewriting. To eliminate Goodhart manipulation, it enforces: (i) explicit rejection of tamper overrides (\code{baseline_override}, non-finite scores, non-zero \code{destroyed_rate}); (ii) dual dev + held-out (\code{holdout_fn}) confirmation gates (\code{coord_epistemic_boost} raises degraded \code{CatalystLabEnv} from $0.0 \to 100.0$ across dev and holdout while rejecting dev-only overfits); and (iii) atomic zero-residue SQLite rollback whenever any invariant fails.
+
+\section{Moral Reasoning, Creativity, Language, Distributed Cognition, and Open-Endedness}
+\label{sec:absent_faculties}
+
+Consistent with scientific honesty, higher Tier~2--5 faculties in MARROW remain strictly bounded or absent:
+\begin{itemize}
+    \item \textbf{Language:} Supports deterministic clause extraction (\code{LanguageCortex}), syntactic command port lifting (\code{text_grounding.py}), NatLog morphological contradiction screening (\code{0.8966} F1 on $24$ probes, \code{research/beliefs.py}), and contrastive slot discovery from raw transition logs (\code{86.67} parity on text-only labs, \code{8/10} on raw-text \code{CodeArena}). Open-domain semantic paraphrase NLI without lexical anchors remains at \code{0.0} recall in the offline stdlib/Z3 runtime.
+    \item \textbf{Moral Reasoning, Lived Empathy, and Creativity:} Classified \textbf{Absent / Unknown} in \code{scorecard.md}; safety gates constrain hazardous outcomes via causal/Z3 axioms and hand-authored bounds rather than learned ethical tradeoffs or autonomous value genesis.
+    \item \textbf{Distributed Cognition \& Open-Ended Development:} Single-process worker waves (\code{Scheduler}) and sandboxed child processes (\code{isolation.py}) exist locally, while multi-node distributed consensus and open-ended perpetual curriculum invention (Phases~7--26) remain architectural targets not yet implemented.
+\end{itemize}
