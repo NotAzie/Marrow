@@ -28,6 +28,11 @@ class UnifiedActiveInferencePlanner:
         self._cached_plan = []
         self._expected_next_feats = None
         self.replan_count = 0
+        self._metacog_n = 0
+        self._metacog_brier_sum = 0.0
+        self._metacog_conf_sum = 0.0
+        self._metacog_acc_sum = 0.0
+        self._metacog_ema_error = 0.0
 
     def export_state(self):
         return {"rng": self._rng.export_state()}
@@ -140,6 +145,68 @@ class UnifiedActiveInferencePlanner:
         self._cached_plan = []
         self._expected_next_feats = None
         self.replan_count = 0
+        self._metacog_n = 0
+        self._metacog_brier_sum = 0.0
+        self._metacog_conf_sum = 0.0
+        self._metacog_acc_sum = 0.0
+        self._metacog_ema_error = 0.0
+
+    def observe_outcome(self, predicted_success_p, actual_success, surprise=0.0):
+        """Record prequential decision outcome for closed-loop metacognitive calibration."""
+        p = max(0.0, min(1.0, float(predicted_success_p)))
+        y = 1.0 if bool(actual_success) else 0.0
+        err = (p - y) ** 2
+        self._metacog_n += 1
+        self._metacog_brier_sum += err
+        self._metacog_conf_sum += p
+        self._metacog_acc_sum += y
+        surp = max(abs(p - y), float(surprise))
+        self._metacog_ema_error = 0.7 * self._metacog_ema_error + 0.3 * surp
+        return self.metacognitive_report()
+
+    def metacognitive_report(self):
+        """Return prequential Brier score, overconfidence gap, surprise EMA, and executive mode."""
+        n = max(1, self._metacog_n)
+        brier = self._metacog_brier_sum / n if self._metacog_n else 0.0
+        overconf = (self._metacog_conf_sum - self._metacog_acc_sum) / n if self._metacog_n else 0.0
+        cautious = bool(self._metacog_n >= 3 and (overconf > 0.15 or self._metacog_ema_error > 0.35))
+        return {
+            "samples": self._metacog_n,
+            "brier_score": round(brier, 6),
+            "overconfidence_gap": round(overconf, 6),
+            "ema_surprise": round(self._metacog_ema_error, 6),
+            "executive_mode": "cautious_epistemic" if cautious else "calibrated",
+        }
+
+    def propose_epistemic_goals(self, observation, legal_actions, world_model=None, budget=5.0):
+        """Autonomously generate and budget-allocate epistemic subgoals from current uncertainty."""
+        raw_entities = getattr(observation, "entities", None)
+        if raw_entities is None and isinstance(observation, dict):
+            raw_entities = observation.get("entities", {})
+        feats = extract_factored_features(observation) if observation is not None else {}
+        candidates = []
+        if isinstance(raw_entities, dict):
+            for ent_id, ent_vals in sorted(raw_entities.items()):
+                if not isinstance(ent_vals, dict):
+                    continue
+                unknown_cnt = sum(1 for v in ent_vals.values() if str(v).lower() in {"unknown", "unrun", "none", ""})
+                val = 1.0 + 1.5 * unknown_cnt
+                if world_model is not None and hasattr(world_model, "hypotheses"):
+                    val += float((world_model.hypotheses.summary() or {}).get("mean_entropy", 0.0))
+                candidates.append({"id": f"inspect:{ent_id}", "cost": 1.0 + 0.5 * len(ent_vals), "value": round(val, 6)})
+        for act in sorted(legal_actions or ()):
+            verb = extract_action_schema(act)[0]
+            exp = world_model.verb_experience_count(verb) if world_model is not None else 0
+            eig_est = float(world_model.sensor_eig(0.5, verb, feats)) if world_model is not None and hasattr(world_model, "sensor_eig") else 0.0
+            val = (2.0 / (1.0 + exp)) + eig_est
+            candidates.append({"id": f"probe:{act}", "cost": 1.0, "value": round(val, 6)})
+        alloc = self.allocate_budget(candidates, budget=budget)
+        return {
+            "candidates": candidates,
+            "selected_goals": alloc["selected_ids"],
+            "total_value": alloc["total_value"],
+            "budget": alloc["budget"],
+        }
 
     def select_action(self, observation, legal_actions, context=None):
         """Maximize E[Utility(pi)] + lambda * EIG(pi) - Risk(pi) over 1- and 2-step belief rollouts."""
@@ -157,6 +224,13 @@ class UnifiedActiveInferencePlanner:
         visited_state_actions = set(context.get("episode_state_actions", ()))
         stagnant_sa = set(context.get("stagnant_state_actions", ()))
         eff_risk_penalty = self.risk_penalty * float(context.get("risk_scale", 1.0))
+        metacog = self.metacognitive_report()
+        is_cautious_metacog = metacog["executive_mode"] == "cautious_epistemic"
+        if is_cautious_metacog:
+            eff_risk_penalty *= 1.35
+            context["epistemic_scale"] = float(context.get("epistemic_scale", 1.0)) * 1.35
+            self._cached_plan = []
+            self._expected_next_feats = None
         visited_rooms = set(context.get("visited_rooms", ()))
         is_learning = bool(context.get("is_learning", False))
         rel_token_rewards = context.get("rel_token_rewards") or {}
@@ -614,6 +688,17 @@ class UnifiedActiveInferencePlanner:
             })
 
         best_score = max(row["total"] for row in scored)
+        if is_cautious_metacog and bool(context.get("allow_abstain")) and best_score < 0.0:
+            return {
+                "action": None,
+                "abstained": True,
+                "abstention_reason": "metacognitive_overconfidence_abstain",
+                "total": 0.0,
+                "pragmatic": 0.0,
+                "eig_raw": 0.0,
+                "eig_gated": 0.0,
+                "risk": 0.0,
+            }
         ties = sorted(
             (row for row in scored if abs(row["total"] - best_score) <= 1e-6),
             key=lambda row: row["action"],

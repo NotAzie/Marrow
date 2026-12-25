@@ -1404,6 +1404,50 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
         self.assertEqual(uct_sel["action"], "probe core")
         self.assertGreater(uct_sel["total"], 1.0)
 
+    def test_phase10_metacognitive_calibration_abstention_and_goal_budgeting(self):
+        from types import SimpleNamespace
+        from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
+        from marrow.epistemic.unified_world import UnifiedWorldModel
+
+        planner = UnifiedActiveInferencePlanner(seed=11)
+        self.assertEqual(planner.metacognitive_report()["executive_mode"], "calibrated")
+
+        # 1. Overconfidence mechanically shifts executive_mode to cautious_epistemic.
+        for _ in range(4):
+            rep = planner.observe_outcome(0.95, False, surprise=0.9)
+        self.assertEqual(rep["executive_mode"], "cautious_epistemic")
+        self.assertGreater(rep["overconfidence_gap"], 0.15)
+
+        # 2. Cautious metacognition invalidates stale plan cache and abstains when only negative-EV risky actions remain.
+        wm = UnifiedWorldModel()
+        wm.observe_episode(
+            [{"pre_obs": {"entities": {"core": {"state": "bad"}}}, "action": "hazard_op", "action_schema": "hazard_op", "pre_features": {"core.state": "bad"}, "post_features": {"destroyed": "true"}, "outcome_label": "fatal", "reward": -100.0}],
+            solved=False,
+            episode_id="p10_haz",
+        )
+        planner._cached_plan = ["hazard_op"]
+        planner._expected_next_feats = {"core.state": "bad"}
+        obs = SimpleNamespace(step=1, entities={"core": {"state": "bad"}})
+        res = planner.select_action(obs, ["hazard_op"], context={"world_model": wm, "is_learning": False, "allow_abstain": True})
+        self.assertTrue(res.get("abstained"))
+        self.assertEqual(res.get("abstention_reason"), "metacognitive_overconfidence_abstain")
+        self.assertEqual(planner._cached_plan, [])
+
+        # 3. Autonomous epistemic goal generation & budgeted selection.
+        goal_obs = SimpleNamespace(step=0, entities={"sensor_a": {"reading": "unknown", "status": "unrun"}, "sensor_b": {"reading": "ok"}})
+        goals = planner.propose_epistemic_goals(goal_obs, ["probe_a", "probe_b", "commit"], world_model=wm, budget=3.0)
+        self.assertGreaterEqual(len(goals["selected_goals"]), 1)
+        self.assertGreater(goals["total_value"], 0.0)
+
+        # 4. UnifiedOrganism diagnostics exposes live metacognition metrics after run_episode.
+        with support.temp_dir() as root:
+            with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=7) as uo:
+                st = uo.load_or_init_state()
+                uo.run_episode(CausalLabEnv(), episode_idx=0, state=st, seed=7, regime="train")
+                diag = uo.diagnostics()
+                self.assertIn("metacognition", diag)
+                self.assertGreaterEqual(diag["metacognition"]["samples"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

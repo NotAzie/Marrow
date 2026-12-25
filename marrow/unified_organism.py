@@ -1459,6 +1459,7 @@ class UnifiedOrganism:
                 "trajectory": ser_traj,
             })
             st = self.kernel.calibration_observe(st, env_id, (last_pred_conf, 1 if solved else 0))
+            self.planner.observe_outcome(last_pred_conf, bool(solved))
             st, _ = self.kernel.reflect_episode(
                 st,
                 [{"committed": not abstained, "error": not solved, **({"steps_to_recover": steps} if not solved else {})}],
@@ -1694,6 +1695,7 @@ class UnifiedOrganism:
                 for dom in sorted((st.self_model.get("calibration_domains") or {}).keys())
             },
             "reflection_policy": self.kernel._safe_reflection_policy(st),
+            "metacognition": self.planner.metacognitive_report(),
             "source_trust": self.beliefs.source_trust_report(),
             "skills": list(self._skills),
             "procedures": sorted(self.kernel.rep.procedures().keys()),
