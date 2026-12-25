@@ -118,7 +118,6 @@ def audit_p6_continual_capacity(seeds=(11, 13, 17, 19, 23, 29)):
             cl = ContinualLearner(input_dim=4, hidden_dim=hdim, output_dim=1, lr=0.08, ewc_lambda=25.0, replay_capacity=rcap, seed=s)
             for tname, tr, _ in tasks:
                 cl.train_task(tname, tr, epochs=12, replay_per_step=2)
-                cl.consolidate(tname, tr)
             tot_correct = 0
             tot_n = 0
             for _, _, te in tasks:
