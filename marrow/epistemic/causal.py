@@ -333,3 +333,108 @@ class CausalModel:
         res = {"status": "safe", "reason": "Z3 proved hazard unsatisfiable"}
         self._safety_cache[cache_key] = res
         return dict(res)
+
+    def _cond_indep_g2(self, rows, x_var, y_var, cond_vars):
+        """Conditional G^2 (log-likelihood ratio) independence test X _||_ Y | S."""
+        strata = defaultdict(lambda: defaultdict(int))
+        x_vals_by_s = defaultdict(set)
+        y_vals_by_s = defaultdict(set)
+        for r in rows:
+            s_key = tuple(str(r.get(c, "<missing>")) for c in cond_vars)
+            xv = str(r.get(x_var, "<missing>"))
+            yv = str(r.get(y_var, "<missing>"))
+            strata[s_key][(xv, yv)] += 1
+            x_vals_by_s[s_key].add(xv)
+            y_vals_by_s[s_key].add(yv)
+
+        g2 = 0.0
+        df = 0
+        for s_key, counts in strata.items():
+            n_s = sum(counts.values())
+            xs = sorted(x_vals_by_s[s_key])
+            ys = sorted(y_vals_by_s[s_key])
+            if n_s < 5 or len(xs) < 2 or len(ys) < 2:
+                continue
+            df += (len(xs) - 1) * (len(ys) - 1)
+            marg_x = {xv: sum(counts.get((xv, yv), 0) for yv in ys) for xv in xs}
+            marg_y = {yv: sum(counts.get((xv, yv), 0) for xv in xs) for yv in ys}
+            for xv in xs:
+                for yv in ys:
+                    obs = counts.get((xv, yv), 0)
+                    if obs > 0:
+                        exp = (marg_x[xv] * marg_y[yv]) / float(n_s)
+                        if exp > 1e-12:
+                            g2 += 2.0 * obs * math.log(obs / exp)
+        if df <= 0:
+            return 1.0, 0.0
+        return float(chi2.sf(g2, df=df)), float(g2)
+
+    def discover_structure(self, rows, variables=None, max_cond_set=2):
+        """PC-stable conditional independence skeleton discovery + v-structure collider & Meek-R1 orientation."""
+        if not isinstance(rows, (list, tuple)) or not rows:
+            raise ValueError("rows must be a non-empty list or tuple of dicts")
+        from itertools import combinations
+
+        vars_list = sorted(variables) if variables is not None else sorted({k for r in rows for k in r.keys()})
+        adj = {v: set(vars_list) - {v} for v in vars_list}
+        sep_sets = {}
+
+        for ord_k in range(max(0, int(max_cond_set)) + 1):
+            # Snapshot adjacency for PC-stable order independence
+            adj_snap = {v: sorted(adj[v]) for v in vars_list}
+            removed = False
+            for u in vars_list:
+                for v in adj_snap[u]:
+                    if v not in adj[u]:
+                        continue
+                    neighbors = [w for w in adj_snap[u] if w != v]
+                    if len(neighbors) < ord_k:
+                        continue
+                    for cond in combinations(neighbors, ord_k):
+                        pval, _ = self._cond_indep_g2(rows, u, v, cond)
+                        if pval > self.alpha:
+                            adj[u].discard(v)
+                            adj[v].discard(u)
+                            sep_sets[(u, v)] = set(cond)
+                            sep_sets[(v, u)] = set(cond)
+                            removed = True
+                            break
+            if not removed and ord_k >= 1:
+                if all(len(adj[v]) - 1 < ord_k + 1 for v in vars_list):
+                    break
+
+        directed = set()
+        undirected = {tuple(sorted((u, v))) for u in vars_list for v in adj[u] if u < v}
+
+        # Orient unshielded colliders: u - w - v with u !~ v and w not in sep(u, v) => u -> w <- v
+        for w in vars_list:
+            nbrs = sorted(adj[w])
+            for u, v in combinations(nbrs, 2):
+                if v in adj[u]:
+                    continue
+                if w not in sep_sets.get((u, v), set()):
+                    directed.add((u, w))
+                    directed.add((v, w))
+                    undirected.discard(tuple(sorted((u, w))))
+                    undirected.discard(tuple(sorted((v, w))))
+
+        # Meek Rule 1: a -> b - c and a !~ c => b -> c
+        changed = True
+        while changed:
+            changed = False
+            for (a, b) in list(directed):
+                for c in sorted(adj[b]):
+                    if c == a or c in adj[a]:
+                        continue
+                    pair = tuple(sorted((b, c)))
+                    if pair in undirected:
+                        undirected.discard(pair)
+                        directed.add((b, c))
+                        changed = True
+
+        return {
+            "variables": vars_list,
+            "directed_edges": sorted(directed),
+            "undirected_edges": sorted(undirected),
+            "sep_sets": {f"{u}|{v}": sorted(s) for (u, v), s in sorted(sep_sets.items()) if u < v},
+        }

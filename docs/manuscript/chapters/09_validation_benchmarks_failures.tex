@@ -122,6 +122,7 @@ Cloud Horizon (\code{12} vs \code{6}) & 10-stage \code{DeepChainEnv} (4 seeds) &
 Cloud A* vs BFS (\code{plan_horizon_k}) & 4 branching configs (up to 12 distractors) & A* \code{4/4} (\code{<=130} exp.) & BFS \code{2/4} (hits \code{4,096} cap at 12 distractors) \\
 Cloud Tail-Risk Expectation & Stochastic 30\% fatal MDP (6 seeds) & Reward \code{+1.00} (\code{0.0} haz.) & Mode-only \code{-4.7833} (\code{0.3083} haz., \code{p=0.0}) \\
 Cloud \code{ContinuousCognitiveDaemon} & 4 seeds $\times$ (12 train + 6 test) & Solve \code{0.7083} (\code{2020.1 ms}/ep) & Sync \code{0.7083} (\code{2039.2 ms}); \code{10.75} bg cons., \code{8.0} audits \\
+Phase 0 \code{MinimaxTrustEngine} & \code{reactive_bait} (90 rounds $\times$ 3 seeds) & Brier \code{0.22818} & Beats stationary \code{0.23769}, \code{Sticky-HMM} \code{0.25262}, \code{BOCPD} \code{0.25856} \\
 \bottomrule
 \end{tabularx}
 \end{table}

@@ -1239,6 +1239,52 @@ class TestUnifiedCognitionAndCatalystLab(unittest.TestCase):
         self.assertTrue(legacy_beliefs._conflicts("Sensor yield exceeds 80.0", "Sensor yield is below 40.0"))
         self.assertFalse(legacy_beliefs._conflicts("Copper wire conducts electricity", "Glass insulator blocks current"))
 
+    def test_minimax_trust_engine_beats_bocpd_on_reactive_bait_and_roundtrips(self):
+        from marrow.core.rng import Rng
+        from marrow.epistemic.beliefs_v2 import MinimaxTrustEngine
+
+        def _run_reactive(eng, seed=20261203, n=90):
+            rng = Rng(seed + 911)
+            for v in range(n):
+                true_z = rng.float() < 0.5
+                pid = f"r_{seed}_{v}"
+                rel = eng.source_reliability("adv")
+                acc = 0.08 if rel > 0.65 else 0.92
+                claim = true_z if (rng.float() < acc) else (not true_z)
+                eng.record_claim(pid, "adv", claim, tick=v)
+                eng.verify_against_reality(pid, true_z)
+            return eng.calibration_report()["brier_score"]
+
+        mm = MinimaxTrustEngine(seed=17)
+        bp = BOCPDTrustEngine(hazard=0.08, max_run_length=48)
+        self.assertLess(_run_reactive(mm), _run_reactive(bp))
+
+        blob = mm.export_state()
+        mm2 = MinimaxTrustEngine(seed=17)
+        mm2.load_state(blob)
+        self.assertAlmostEqual(mm2.source_reliability("adv"), mm.source_reliability("adv"), places=8)
+
+    def test_pc_causal_structure_discovery_recovers_collider_and_meek_chain(self):
+        from marrow.core.rng import Rng
+        # True DAG: X -> Z <- Y, Z -> W
+        rng = Rng(42)
+        rows = []
+        for _ in range(400):
+            x = 1 if rng.float() < 0.5 else 0
+            y = 1 if rng.float() < 0.5 else 0
+            z = 1 if (((x + y) >= 1 and rng.float() < 0.88) or rng.float() < 0.08) else 0
+            w = 1 if (z if rng.float() < 0.88 else (1 - z)) else 0
+            rows.append({"X": x, "Y": y, "Z": z, "W": w})
+
+        cm = CausalModel(min_interventions=3, alpha=0.05)
+        res = cm.discover_structure(rows, variables=["X", "Y", "Z", "W"], max_cond_set=2)
+        directed = set(res["directed_edges"])
+        self.assertIn(("X", "Z"), directed)
+        self.assertIn(("Y", "Z"), directed)
+        self.assertIn(("Z", "W"), directed)
+        self.assertNotIn(("X", "Y"), directed)
+        self.assertNotIn(("Y", "X"), directed)
+
 
 if __name__ == "__main__":
     unittest.main()
