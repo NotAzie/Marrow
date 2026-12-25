@@ -1205,6 +1205,46 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
         self.assertEqual(p7f["strict_uncertainty_cutoff_steps"], [0, 0])
         self.assertGreater(p7f["mean_q_gap_commit_minus_probe_imag"], p7f["mean_q_gap_commit_minus_probe_noimag"])
 
+    def test_continuous_cognitive_daemon_concurrent_consolidation_audit_and_research(self):
+        import json
+        import tempfile
+        import time
+        from pathlib import Path
+        from marrow.continuous_organism import ContinuousCognitiveDaemon
+        from marrow.envs.causal_lab import CausalLabEnv
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp) / "daemon_tel"
+            with UnifiedOrganism(data_root=Path(tmp) / "d", sandbox_root=Path(tmp) / "s", seed=17) as uo:
+                st = uo.load_or_init_state()
+                with ContinuousCognitiveDaemon(
+                    uo,
+                    telemetry_dir=tdir,
+                    consolidate_interval_s=0.01,
+                    audit_interval_s=0.02,
+                    research_fn=lambda org: {"episodes": len(org.world_model._episodes)},
+                    research_interval_s=0.03,
+                ) as daemon:
+                    for ep in range(4):
+                        r = daemon.run_episode(CausalLabEnv(), episode_idx=ep, state=st, seed=100 + ep, regime="train")
+                        st = r["state"]
+                    deadline = time.time() + 3.0
+                    while time.time() < deadline:
+                        status = daemon.status()
+                        if status["consolidation_cycles"] >= 1 and status["audit_cycles"] >= 1 and status["research_cycles"] >= 1:
+                            break
+                        time.sleep(0.02)
+                    status = daemon.status()
+                self.assertFalse(daemon.status()["running"])
+                self.assertEqual(status["errors"], [])
+                self.assertEqual(status["foreground_episodes"], 4)
+                self.assertGreaterEqual(status["consolidation_cycles"], 1)
+                self.assertGreaterEqual(status["audit_cycles"], 1)
+                self.assertGreaterEqual(status["research_cycles"], 1)
+                tel_lines = [json.loads(ln) for ln in (tdir / "daemon_telemetry.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+                self.assertGreaterEqual(len(tel_lines), 1)
+                self.assertTrue(all(row["chain_ok"] for row in tel_lines))
+
 
 if __name__ == "__main__":
     unittest.main()

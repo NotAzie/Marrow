@@ -117,6 +117,7 @@ MODULES = (
     "learning/continual.py",
     "learning/cortex.py",
     "unified_organism.py",
+    "continuous_organism.py",
     "config.py",
     "storage.py",
     "main.py",
@@ -543,6 +544,9 @@ SIGNATURES = {
     "unified_organism.py": {
         "UnifiedOrganism": ("data_root", "sandbox_root", "seed", "obs_dim", "latent_dim", "n_actions", "reconciliation_authorizer", "db_path"),
     },
+    "continuous_organism.py": {
+        "ContinuousCognitiveDaemon": ("organism", "telemetry_dir", "consolidate_interval_s", "audit_interval_s", "research_fn", "research_interval_s"),
+    },
     "config.py": {"settings": ("env",)},
     "storage.py": {
         "fsync_directory": ("path",),
@@ -751,6 +755,7 @@ class TestArchitecturalInvariants(unittest.TestCase):
     def test_epistemic_planners_do_not_access_private_environment_oracles(self):
         for rel in (
             "unified_organism.py",
+    "continuous_organism.py",
             "epistemic/planner.py",
             "epistemic/unified_world.py",
             "epistemic/unified_planner.py",
