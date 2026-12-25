@@ -24,6 +24,7 @@ from marrow.epistemic.unified_world import UnifiedWorldModel
 from marrow.learning.cortex import LearningCortex
 from marrow.memory.cortex import MemoryCortex
 from marrow.perception.cortex import PerceptualCortex
+from marrow.reasoning.cortex import ReasoningCortex
 from marrow.representation.cortex import RepresentationCortex
 from marrow.runtime.actions import EnvironmentActionAdapter, decode_environment_result
 from marrow.runtime.kernel import RuntimeKernel
@@ -213,6 +214,7 @@ class UnifiedOrganism:
         self.planner = UnifiedActiveInferencePlanner(epistemic_weight=60.0, shrinkage_c=0.12, risk_penalty=150.0, seed=self.seed)
         self.beliefs = BOCPDTrustEngine()
         self.counterfactual = CounterfactualEngine()
+        self.reasoning = ReasoningCortex()
         self.skill_inducer = SkillInducer(min_support=2)
         self._skills = []
         self._consolidated = False
@@ -274,6 +276,7 @@ class UnifiedOrganism:
         self.planner = UnifiedActiveInferencePlanner(epistemic_weight=60.0, shrinkage_c=0.12, risk_penalty=150.0, seed=self.seed)
         self.beliefs = BOCPDTrustEngine()
         self.counterfactual = CounterfactualEngine()
+        self.reasoning = ReasoningCortex()
         self.skill_inducer = SkillInducer(min_support=2)
         self._skills = self.kernel.store.load_skills()
         self._consolidated = False

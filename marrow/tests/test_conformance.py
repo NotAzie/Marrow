@@ -116,6 +116,9 @@ MODULES = (
     "learning/interactive.py",
     "learning/continual.py",
     "learning/cortex.py",
+    "reasoning/abduction_analogy.py",
+    "reasoning/formal_hybrid.py",
+    "reasoning/cortex.py",
     "unified_organism.py",
     "continuous_organism.py",
     "config.py",
@@ -541,6 +544,18 @@ SIGNATURES = {
     },
     "learning/cortex.py": {
         "LearningCortex": ("obs_dim", "latent_dim", "n_actions", "n_clusters", "seed"),
+    },
+    "reasoning/abduction_analogy.py": {
+        "AbductiveReasoner": ("max_depth", "default_cost"),
+        "AnalogicalMapper": ("beam_width",),
+    },
+    "reasoning/formal_hybrid.py": {
+        "TemporalSpatialReasoner": (),
+        "DeonticLegalReasoner": (),
+        "MathematicalScientificReasoner": (),
+    },
+    "reasoning/cortex.py": {
+        "ReasoningCortex": ("max_abduction_depth", "beam_width"),
     },
     "unified_organism.py": {
         "UnifiedOrganism": ("data_root", "sandbox_root", "seed", "obs_dim", "latent_dim", "n_actions", "reconciliation_authorizer", "db_path"),
