@@ -1448,6 +1448,52 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 self.assertIn("metacognition", diag)
                 self.assertGreaterEqual(diag["metacognition"]["samples"], 1)
 
+    def test_phase11_theory_of_mind_false_belief_deception_and_nash(self):
+        from marrow.epistemic.beliefs_v2 import TheoryOfMindEngine
+
+        tom = TheoryOfMindEngine()
+        # 1. Sally-Anne false-belief test: Sally sees marble in basket; Anne moves it to box while Sally is absent.
+        tom.update_reality("marble_loc", "basket", observers=("sally", "anne"))
+        self.assertFalse(tom.false_belief("sally", "marble_loc"))
+        tom.update_reality("marble_loc", "box", observers=("anne",))
+        self.assertTrue(tom.false_belief("sally", "marble_loc"))
+        self.assertFalse(tom.false_belief("anne", "marble_loc"))
+        self.assertEqual(tom.predict_agent_action("sally", "marble_loc", {"basket": "search_basket", "box": "search_box"}), "search_basket")
+        self.assertEqual(tom.predict_agent_action("anne", "marble_loc", {"basket": "search_basket", "box": "search_box"}), "search_box")
+
+        # 2. Intentional deception vs honest mistake attribution.
+        self.assertEqual(tom.evaluate_statement("sally", "marble_loc", "basket"), "honest_mistake")
+        self.assertEqual(tom.evaluate_statement("anne", "marble_loc", "basket"), "intentional_deception")
+        self.assertEqual(tom.evaluate_statement("anne", "marble_loc", "box"), "truthful")
+        self.assertEqual(tom.agent_report("anne")["deceptions"], 1)
+        self.assertEqual(tom.agent_report("sally")["honest_mistakes"], 1)
+
+        # 3. 2-player Matching Pennies mixed Nash equilibrium (0.5 / 0.5) & Prisoner's Dilemma pure NE (D, D).
+        mp = {
+            "H": {"H": (1.0, -1.0), "T": (-1.0, 1.0)},
+            "T": {"H": (-1.0, 1.0), "T": (1.0, -1.0)},
+        }
+        mp_eq = tom.solve_payoff_game(mp)
+        self.assertEqual(mp_eq["pure_equilibria"], [])
+        self.assertAlmostEqual(mp_eq["my_equilibrium_mix"]["H"], 0.5, places=4)
+        self.assertAlmostEqual(mp_eq["opponent_equilibrium_mix"]["H"], 0.5, places=4)
+
+        pd = {
+            "C": {"C": (3.0, 3.0), "D": (0.0, 5.0)},
+            "D": {"C": (5.0, 0.0), "D": (1.0, 1.0)},
+        }
+        pd_eq = tom.solve_payoff_game(pd)
+        self.assertEqual(pd_eq["pure_equilibria"], [("D", "D")])
+        self.assertEqual(pd_eq["best_response"], "D")
+
+        # 4. State export/load round-trip & UnifiedOrganism diagnostics exposure.
+        tom2 = TheoryOfMindEngine()
+        tom2.load_state(tom.export_state())
+        self.assertTrue(tom2.false_belief("sally", "marble_loc"))
+        with support.temp_dir() as root:
+            with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=7) as uo:
+                self.assertIn("theory_of_mind", uo.diagnostics())
+
 
 if __name__ == "__main__":
     unittest.main()

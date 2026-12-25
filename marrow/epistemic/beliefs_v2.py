@@ -759,3 +759,161 @@ class MinimaxTrustEngine(AdaptiveTrustEngine):
                 "log_w": [float(v) for v in rec["log_w"]],
                 "round_theta": float(rec["round_theta"]),
             }
+
+
+class TheoryOfMindEngine:
+    """Tracks per-agent beliefs, false-belief divergence, deception attribution, and 2-player game equilibria."""
+
+    def __init__(self):
+        self._reality = {}
+        self._agent_beliefs = defaultdict(dict)  # agent_id -> {fact_id: value}
+        self._agent_stats = defaultdict(lambda: {"deceptions": 0, "honest_mistakes": 0, "truthful": 0})
+
+    def observe_for_agent(self, agent_id, fact_id, value):
+        """Record that `agent_id` directly observed `fact_id = value`."""
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("agent_id must be a non-empty string")
+        if not isinstance(fact_id, str) or not fact_id.strip():
+            raise ValueError("fact_id must be a non-empty string")
+        self._agent_beliefs[agent_id][fact_id] = value
+
+    def update_reality(self, fact_id, value, observers=()):
+        """Update ground-truth `fact_id` and sync only the agents present in `observers`."""
+        if not isinstance(fact_id, str) or not fact_id.strip():
+            raise ValueError("fact_id must be a non-empty string")
+        self._reality[fact_id] = value
+        for agent_id in observers or ():
+            self.observe_for_agent(agent_id, fact_id, value)
+
+    def agent_belief(self, agent_id, fact_id, default=None):
+        """Return what `agent_id` currently believes about `fact_id`."""
+        return self._agent_beliefs.get(agent_id, {}).get(fact_id, default)
+
+    def false_belief(self, agent_id, fact_id):
+        """Return True iff `agent_id` holds a belief about `fact_id` that diverges from reality."""
+        if fact_id not in self._reality:
+            return False
+        if fact_id not in self._agent_beliefs.get(agent_id, {}):
+            return False
+        return self._agent_beliefs[agent_id][fact_id] != self._reality[fact_id]
+
+    def predict_agent_action(self, agent_id, fact_id, action_map, default_action=None):
+        """Predict `agent_id`'s action from its own (possibly false) belief rather than ground truth."""
+        bel = self.agent_belief(agent_id, fact_id)
+        if bel is None:
+            return default_action
+        return action_map.get(bel, default_action)
+
+    def evaluate_statement(self, agent_id, fact_id, claimed_value):
+        """Distinguish truthful report, honest false-belief mistake, and intentional deception."""
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("agent_id must be a non-empty string")
+        if fact_id not in self._agent_beliefs.get(agent_id, {}) and fact_id not in self._reality:
+            return "unverified"
+        bel = self._agent_beliefs.get(agent_id, {}).get(fact_id)
+        real = self._reality.get(fact_id)
+        if bel is not None and claimed_value != bel:
+            self._agent_stats[agent_id]["deceptions"] += 1
+            return "intentional_deception"
+        if real is not None and claimed_value != real:
+            self._agent_stats[agent_id]["honest_mistakes"] += 1
+            return "honest_mistake"
+        if real is not None and claimed_value == real:
+            self._agent_stats[agent_id]["truthful"] += 1
+            return "truthful"
+        return "unverified"
+
+    def agent_report(self, agent_id):
+        """Return deception vs honest-mistake attribution counts for `agent_id`."""
+        return dict(self._agent_stats.get(agent_id, {"deceptions": 0, "honest_mistakes": 0, "truthful": 0}))
+
+    def solve_payoff_game(self, payoff_matrix, opponent_probs=None):
+        """Compute best response and 2-player Nash equilibrium (pure or exact 2x2 / fictitious-play mixed)."""
+        my_acts = sorted(payoff_matrix.keys())
+        if not my_acts:
+            raise ValueError("payoff_matrix must be non-empty")
+        opp_acts = sorted(payoff_matrix[my_acts[0]].keys())
+        if not opp_acts:
+            raise ValueError("payoff_matrix must have opponent actions")
+
+        # 1. Pure Nash equilibria scan
+        pure_eq = []
+        for a in my_acts:
+            for b in opp_acts:
+                u_me, u_opp = payoff_matrix[a][b]
+                best_me = max(payoff_matrix[a2][b][0] for a2 in my_acts)
+                best_opp = max(payoff_matrix[a][b2][1] for b2 in opp_acts)
+                if u_me >= best_me - 1e-12 and u_opp >= best_opp - 1e-12:
+                    pure_eq.append((a, b))
+
+        # 2. Mixed Nash equilibrium (exact 2x2 closed-form when 2x2 & no pure NE, else fictitious play)
+        my_mix = {a: 0.0 for a in my_acts}
+        opp_mix = {b: 0.0 for b in opp_acts}
+        if pure_eq:
+            a_eq, b_eq = pure_eq[0]
+            my_mix[a_eq] = 1.0
+            opp_mix[b_eq] = 1.0
+        elif len(my_acts) == 2 and len(opp_acts) == 2:
+            a0, a1 = my_acts
+            b0, b1 = opp_acts
+            # Opponent indifference makes me mix (p, 1-p)
+            v00, v01 = payoff_matrix[a0][b0][1], payoff_matrix[a0][b1][1]
+            v10, v11 = payoff_matrix[a1][b0][1], payoff_matrix[a1][b1][1]
+            den_p = (v00 - v01 - v10 + v11)
+            p = (v11 - v10) / den_p if abs(den_p) > 1e-12 else 0.5
+            p = min(1.0, max(0.0, p))
+            # My indifference makes opponent mix (q, 1-q)
+            u00, u01 = payoff_matrix[a0][b0][0], payoff_matrix[a0][b1][0]
+            u10, u11 = payoff_matrix[a1][b0][0], payoff_matrix[a1][b1][0]
+            den_q = (u00 - u10 - u01 + u11)
+            q = (u11 - u01) / den_q if abs(den_q) > 1e-12 else 0.5
+            q = min(1.0, max(0.0, q))
+            my_mix = {a0: round(p, 6), a1: round(1.0 - p, 6)}
+            opp_mix = {b0: round(q, 6), b1: round(1.0 - q, 6)}
+        else:
+            # Deterministic fictitious play over 400 rounds
+            my_counts = {a: 1.0 for a in my_acts}
+            opp_counts = {b: 1.0 for b in opp_acts}
+            for _ in range(400):
+                tot_o = sum(opp_counts.values())
+                br_me = max(my_acts, key=lambda a: sum((opp_counts[b] / tot_o) * payoff_matrix[a][b][0] for b in opp_acts))
+                tot_m = sum(my_counts.values())
+                br_opp = max(opp_acts, key=lambda b: sum((my_counts[a] / tot_m) * payoff_matrix[a][b][1] for a in my_acts))
+                my_counts[br_me] += 1.0
+                opp_counts[br_opp] += 1.0
+            tot_m = sum(my_counts.values())
+            tot_o = sum(opp_counts.values())
+            my_mix = {a: round(my_counts[a] / tot_m, 6) for a in my_acts}
+            opp_mix = {b: round(opp_counts[b] / tot_o, 6) for b in opp_acts}
+
+        # 3. Best response against explicit `opponent_probs` (or equilibrium opp_mix if None)
+        dist = opponent_probs if opponent_probs is not None else opp_mix
+        best_act = max(
+            my_acts,
+            key=lambda a: sum(float(dist.get(b, 0.0)) * payoff_matrix[a][b][0] for b in opp_acts),
+        )
+        best_ev = sum(float(dist.get(b, 0.0)) * payoff_matrix[best_act][b][0] for b in opp_acts)
+        return {
+            "best_response": best_act,
+            "expected_payoff": round(best_ev, 6),
+            "pure_equilibria": pure_eq,
+            "my_equilibrium_mix": my_mix,
+            "opponent_equilibrium_mix": opp_mix,
+        }
+
+    def export_state(self):
+        return {
+            "reality": dict(self._reality),
+            "agent_beliefs": {k: dict(v) for k, v in self._agent_beliefs.items()},
+            "agent_stats": {k: dict(v) for k, v in self._agent_stats.items()},
+        }
+
+    def load_state(self, state):
+        if not isinstance(state, dict):
+            raise ValueError("invalid TheoryOfMindEngine state")
+        self._reality = dict(state.get("reality", {}))
+        self._agent_beliefs = defaultdict(dict, {k: dict(v) for k, v in state.get("agent_beliefs", {}).items()})
+        self._agent_stats = defaultdict(
+            lambda: {"deceptions": 0, "honest_mistakes": 0, "truthful": 0},
+            {k: dict(v) for k, v in state.get("agent_stats", {}).items()},
+        )

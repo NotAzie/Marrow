@@ -10,7 +10,7 @@ from typing import Any
 from marrow.core.drives import affect, decay, resolve_conflict, satisfy
 from marrow.core.state import State
 from marrow.epistemic.abstraction import SkillInducer
-from marrow.epistemic.beliefs_v2 import BOCPDTrustEngine
+from marrow.epistemic.beliefs_v2 import BOCPDTrustEngine, TheoryOfMindEngine
 from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.hypotheses import _obs_domain_tag, extract_action_schema, extract_factored_features
 from marrow.epistemic.text_grounding import (
@@ -213,6 +213,7 @@ class UnifiedOrganism:
         self.world_model = UnifiedWorldModel(mdl_kappa=0.75, min_interventions=3)
         self.planner = UnifiedActiveInferencePlanner(epistemic_weight=60.0, shrinkage_c=0.12, risk_penalty=150.0, seed=self.seed)
         self.beliefs = BOCPDTrustEngine()
+        self.tom = TheoryOfMindEngine()
         self.counterfactual = CounterfactualEngine()
         self.reasoning = ReasoningCortex()
         self.skill_inducer = SkillInducer(min_support=2)
@@ -275,6 +276,7 @@ class UnifiedOrganism:
         self.world_model = UnifiedWorldModel(mdl_kappa=0.75, min_interventions=3)
         self.planner = UnifiedActiveInferencePlanner(epistemic_weight=60.0, shrinkage_c=0.12, risk_penalty=150.0, seed=self.seed)
         self.beliefs = BOCPDTrustEngine()
+        self.tom = TheoryOfMindEngine()
         self.counterfactual = CounterfactualEngine()
         self.reasoning = ReasoningCortex()
         self.skill_inducer = SkillInducer(min_support=2)
@@ -1697,6 +1699,7 @@ class UnifiedOrganism:
             "reflection_policy": self.kernel._safe_reflection_policy(st),
             "metacognition": self.planner.metacognitive_report(),
             "source_trust": self.beliefs.source_trust_report(),
+            "theory_of_mind": self.tom.export_state(),
             "skills": list(self._skills),
             "procedures": sorted(self.kernel.rep.procedures().keys()),
             "causal_edges": [data for _, _, data in self.world_model.causal.graph.edges(data=True)],

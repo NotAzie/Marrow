@@ -223,6 +223,7 @@ SIGNATURES = {
         "HybridTrustEngine": ("prior_prob", "hmm_switch_prior", "bocpd_hazard", "model_stickiness"),
         "MinimaxTrustEngine": ("prior_prob", "eta", "gamma", "decay", "seed"),
         "LazyBeliefEvaluator": ("prior_prob",),
+        "TheoryOfMindEngine": (),
     },
     "epistemic/planner.py": {
         "binary_entropy": ("p",),
