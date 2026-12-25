@@ -1150,12 +1150,49 @@ class UnifiedWorldModel:
                 if op_act in legal_set and _reliable_solve(op_act, meta) and all(str(state_feats.get(rk)) == rv for rk, rv in req):
                     return [op_act]
 
-        from collections import deque
-        queue = deque([(start, [])])
-        visited = {start}
+        import heapq
+
+        goal_reqs = [
+            req
+            for (op_act, req, _), meta in self._operator_transitions.items()
+            if _reliable_solve(op_act, meta)
+        ]
+        fact_dist = {}
+        for req in goal_reqs:
+            for kv in req:
+                fact_dist[kv] = 0
+        changed = True
+        while changed:
+            changed = False
+            for (_, req, eff), _ in self._operator_transitions.items():
+                eff_dists = [fact_dist[kv] for kv in eff if kv in fact_dist]
+                if not eff_dists:
+                    continue
+                best_after = min(eff_dists) + 1
+                for kv in req:
+                    if kv not in fact_dist or best_after < fact_dist[kv]:
+                        fact_dist[kv] = best_after
+                        changed = True
+
+        def _heuristic(cur_map):
+            best_d = None
+            for k, v in cur_map.items():
+                d = fact_dist.get((k, str(v)))
+                if d is not None and (best_d is None or d < best_d):
+                    best_d = float(d)
+            if best_d is not None:
+                return best_d
+            return float(min((sum(1 for rk, rv in req if str(cur_map.get(rk)) != rv) for req in goal_reqs), default=0))
+
+        start_h = _heuristic(dict(start))
+        heap = [(1.5 * start_h, 0, 0, start, [])]
+        best_g = {start: 0}
         expansions = 0
-        while queue and expansions < 4096:
-            cur_items, path = queue.popleft()
+        tie = 0
+        while heap and expansions < 4096:
+            _, g, _, cur_items, path = heapq.heappop(heap)
+            if g > best_g.get(cur_items, 10**9):
+                continue
             if len(path) >= int(horizon):
                 continue
             cur_map = dict(cur_items)
@@ -1172,10 +1209,13 @@ class UnifiedWorldModel:
                 for ek, ev in eff:
                     nxt_map[ek] = ev
                 nxt_items = tuple(sorted(nxt_map.items()))
-                if nxt_items not in visited:
-                    visited.add(nxt_items)
-                    queue.append((nxt_items, path + [op_act]))
+                ng = g + 1
+                if ng < best_g.get(nxt_items, 10**9):
+                    best_g[nxt_items] = ng
                     expansions += 1
+                    tie += 1
+                    nh = _heuristic(nxt_map)
+                    heapq.heappush(heap, (ng + 1.5 * nh, ng, tie, nxt_items, path + [op_act]))
         return None
 
     # --- Phase 7 Unified World Model Capabilities ---
