@@ -5,6 +5,7 @@ import hashlib
 import math
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from marrow.core.drives import affect, decay, resolve_conflict, satisfy
 from marrow.core.state import State
