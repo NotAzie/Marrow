@@ -122,8 +122,8 @@ def audit_p6_continual_capacity(seeds=(11, 13, 17, 19, 23, 29)):
             tot_n = 0
             for _, _, te in tasks:
                 for x, y in te:
-                    p = cl.net.predict(x)[0]
-                    tot_correct += int((p >= 0.5) == bool(y))
+                    p = cl.predict(x)
+                    tot_correct += int(int(p) == int(y))
                     tot_n += 1
             out_list.append(tot_correct / max(1, tot_n))
 
