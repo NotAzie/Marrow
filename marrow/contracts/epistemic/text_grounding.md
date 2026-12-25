@@ -8,6 +8,7 @@
 - `parse_connect_ports(action) -> tuple | None`
 - `classify_port_components(observation) -> dict`
 - `ContrastiveTextGrounder()` with `start_episode(init_text, legal_actions=())`, `observe_transition(action, next_text, prev_legal=None, next_legal=None)`, `target_entity()`, `entities()`, `export_state()`, `load_state(data)`
+- `PragmaticDialogueGrounder(max_history=20)` with `observe_entities(entities)`, `ground_utterance(utterance, context_entities=())`
 
 **Inputs:** Non-empty `action` string and structured `Observation` (or dict with `entities`).
 

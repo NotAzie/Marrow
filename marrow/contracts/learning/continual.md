@@ -5,6 +5,7 @@
 **Signature:**
 - `ContinualLearner(input_dim, hidden_dim=16, output_dim=1, task="classification", lr=0.08, ewc_lambda=25.0, replay_capacity=256, seed=17)`
 - `SelfImprovingLearner(min_val_gain=0.01)`
+- `CurriculumGenerator(ema_alpha=0.35, low_thresh=0.15, high_thresh=0.88)` with `record(task_id, success)`, `select_next(candidate_tasks)`
 
 **Inputs:** Sequential labeled domain tasks, disjoint training and validation sample splits, and optional candidate hyperparameter configs.
 

@@ -13,6 +13,7 @@ normalized durable queue rows, or returns `None` for non-project messages.
 
 `dequeue(messages) -> (task | None, rejected)` persists and returns at most one
 valid contract from the inbox batch, in arrival order.
+`reprioritize_milestones(milestones, completed=(), failed=())` dynamically prunes blocked subtrees and ranks ready milestones by critical-path value-per-effort.
 
 **Inputs:** `message` — one `senses/user.pending()` record with a non-empty
 `id` and `text` string. Executable task text uses `marrow_task: 2`, a non-empty

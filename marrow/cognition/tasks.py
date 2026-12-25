@@ -452,3 +452,58 @@ def _value_type(value):
 def _save_queue(queue):
     path = _store_path()
     atomic_write_text(path, json.dumps(queue, sort_keys=True, allow_nan=False))
+
+
+def reprioritize_milestones(milestones, completed=(), failed=()):
+    """Phase 17 dynamic milestone reprioritization: prune blocked subtrees & rank ready milestones by critical-path value/effort."""
+    done_set = {str(x) for x in (completed or ())}
+    fail_set = {str(x) for x in (failed or ())}
+    nodes = {}
+    for idx, m in enumerate(milestones or ()):
+        mid = str(m.get("id", f"m_{idx}"))
+        deps = [str(d) for d in (m.get("depends_on") or ())]
+        nodes[mid] = {
+            "id": mid,
+            "depends_on": deps,
+            "value": float(m.get("value", 1.0)),
+            "effort": max(1e-6, float(m.get("effort", 1.0))),
+        }
+
+    # Propagate failures downstream
+    blocked = set(fail_set)
+    changed = True
+    while changed:
+        changed = False
+        for mid, node in nodes.items():
+            if mid not in blocked and any(d in blocked for d in node["depends_on"]):
+                blocked.add(mid)
+                changed = True
+
+    # Compute downstream value unlocked by each node (critical-path lookahead)
+    children = {mid: [] for mid in nodes}
+    for mid, node in nodes.items():
+        for d in node["depends_on"]:
+            if d in children:
+                children[d].append(mid)
+
+    def _downstream_val(mid, seen):
+        tot = nodes[mid]["value"]
+        for ch in children.get(mid, ()):
+            if ch not in seen and ch not in blocked and ch not in done_set:
+                tot += _downstream_val(ch, seen | {ch})
+        return tot
+
+    ready = []
+    for mid, node in sorted(nodes.items()):
+        if mid in done_set or mid in blocked:
+            continue
+        if all(d in done_set for d in node["depends_on"]):
+            unlock_val = _downstream_val(mid, {mid})
+            score = unlock_val / node["effort"]
+            ready.append({"id": mid, "priority_score": round(score, 6), "unlock_value": round(unlock_val, 6)})
+    ready.sort(key=lambda r: (-r["priority_score"], r["id"]))
+    return {
+        "ready": ready,
+        "blocked": sorted(blocked),
+        "completed": sorted(done_set),
+    }

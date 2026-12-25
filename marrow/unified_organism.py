@@ -1765,6 +1765,19 @@ class UnifiedOrganism:
             "sqlite_ok": sqlite_ok,
             "chain_ok": chain_ok,
         }
+
+    def explain_last_decision(self):
+        """Phase 24 structured causal, normative, and metacognitive audit explanation."""
+        diag = self.diagnostics()
+        return {
+            "tick": diag["tick"],
+            "metacognition": diag["metacognition"],
+            "normative_blocks": list(getattr(self.planner, "_normative_audit", [])[-5:]),
+            "replan_count": int(getattr(self.planner, "replan_count", 0)),
+            "causal_edges_count": len(diag["causal_edges"]),
+            "world_model_calibration": diag["world_model_calibration"],
+            "theory_of_mind_agents": sorted((diag.get("theory_of_mind") or {}).get("agent_beliefs", {}).keys()),
+        }
         return self.load_or_init_state()
 
     def explain_counterfactual(self, factual_trace, pre_features, alt_action):

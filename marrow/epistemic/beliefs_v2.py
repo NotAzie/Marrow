@@ -936,3 +936,39 @@ class TheoryOfMindEngine:
             lambda: {"deceptions": 0, "honest_mistakes": 0, "truthful": 0},
             {k: dict(v) for k, v in state.get("agent_stats", {}).items()},
         )
+
+
+class SwarmBeliefAggregator:
+    """Phase 19 Byzantine-resilient trimmed-mean & ToM-filtered multi-organism belief aggregator."""
+
+    def __init__(self, trim_fraction=0.25):
+        if not (0.0 <= float(trim_fraction) < 0.5):
+            raise ValueError("trim_fraction must be in [0.0, 0.5)")
+        self.trim_fraction = float(trim_fraction)
+
+    def aggregate(self, peer_probs, tom_engine=None, max_deceptions=1):
+        """Aggregate peer probabilities in [0, 1] via deception filtering + trimmed log-odds fusion."""
+        if not peer_probs:
+            raise ValueError("peer_probs must be non-empty")
+        kept = []
+        excluded = []
+        for pid, p in sorted(peer_probs.items()):
+            if tom_engine is not None and tom_engine.agent_report(pid).get("deceptions", 0) >= int(max_deceptions):
+                excluded.append(pid)
+                continue
+            clipped = min(0.999, max(0.001, float(p)))
+            kept.append((pid, math.log(clipped / (1.0 - clipped))))
+        if not kept:
+            return {"posterior": 0.5, "used_peers": [], "excluded_peers": excluded}
+        kept_sorted = sorted(kept, key=lambda x: x[1])
+        k = len(kept_sorted)
+        trim_n = min((k - 1) // 2, int(math.floor(self.trim_fraction * k)))
+        trimmed = kept_sorted[trim_n : k - trim_n] if trim_n > 0 else kept_sorted
+        mean_lo = sum(lo for _, lo in trimmed) / len(trimmed)
+        mean_lo = min(20.0, max(-20.0, mean_lo))
+        post = 1.0 / (1.0 + math.exp(-mean_lo))
+        return {
+            "posterior": round(post, 6),
+            "used_peers": [pid for pid, _ in trimmed],
+            "excluded_peers": excluded,
+        }

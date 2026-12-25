@@ -391,3 +391,52 @@ class MathematicalScientificReasoner:
             ranked.append({"experiment": str(exp_name), "eig_bits": round(eig, 6)})
         ranked.sort(key=lambda r: (-r["eig_bits"], r["experiment"]))
         return {"best_experiment": ranked[0]["experiment"], "ranked": ranked}
+
+    def discover_empirical_law(self, xs, ys, holdout_xs=None, holdout_ys=None, falsify_rmse_thresh=0.25):
+        """Phase 20 MDL symbolic equation discovery & out-of-sample falsification over linear/quadratic/log/inverse laws."""
+        if len(xs) < 4 or len(xs) != len(ys):
+            raise ValueError("need at least 4 paired (x, y) observations")
+        n = len(xs)
+        families = {
+            "linear": (2, lambda x: [1.0, float(x)]),
+            "quadratic": (3, lambda x: [1.0, float(x), float(x) ** 2]),
+            "log": (2, lambda x: [1.0, math.log(max(1e-6, float(x)))]),
+            "inverse": (2, lambda x: [1.0, 1.0 / (float(x) if abs(float(x)) > 1e-6 else 1e-6)]),
+        }
+        fits = []
+        for name, (k_params, feat_fn) in sorted(families.items()):
+            phi = [feat_fn(x) for x in xs]
+            ata = [[sum(phi[i][r] * phi[i][c] for i in range(n)) for c in range(k_params)] for r in range(k_params)]
+            for d in range(k_params):
+                ata[d][d] += 1e-8
+            aty = [sum(phi[i][r] * float(ys[i]) for i in range(n)) for r in range(k_params)]
+            sol = self.solve_linear_system(ata, aty)
+            if sol["status"] != "solved":
+                continue
+            w = sol["solution"]
+            preds = [sum(w[j] * phi[i][j] for j in range(k_params)) for i in range(n)]
+            mse = sum((preds[i] - float(ys[i])) ** 2 for i in range(n)) / n
+            bic = n * math.log(max(1e-12, mse)) + k_params * math.log(n)
+            fits.append({"law": name, "weights": [round(v, 6) for v in w], "train_rmse": round(math.sqrt(mse), 6), "bic": round(bic, 6), "feat_fn": feat_fn})
+
+        if not fits:
+            return {"best_law": None, "falsified": True}
+        fits.sort(key=lambda r: (r["bic"], r["law"]))
+        best = fits[0]
+        holdout_rmse = None
+        falsified = False
+        if holdout_xs is not None and holdout_ys is not None and len(holdout_xs) > 0:
+            w = best["weights"]
+            fn = best["feat_fn"]
+            h_errs = [(sum(w[j] * fn(hx)[j] for j in range(len(w))) - float(hy)) ** 2 for hx, hy in zip(holdout_xs, holdout_ys)]
+            holdout_rmse = round(math.sqrt(sum(h_errs) / len(h_errs)), 6)
+            falsified = holdout_rmse > float(falsify_rmse_thresh)
+        return {
+            "best_law": best["law"],
+            "weights": best["weights"],
+            "train_rmse": best["train_rmse"],
+            "bic": best["bic"],
+            "holdout_rmse": holdout_rmse,
+            "falsified": falsified,
+            "candidates": [{k: v for k, v in f.items() if k != "feat_fn"} for f in fits],
+        }

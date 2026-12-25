@@ -11,6 +11,7 @@
 - `ActuatorSpec(name, q_min=-pi, q_max=pi, v_max=4.0, tau_max=10.0)`
 - `SafeActuatorBus(specs, watchdog_timeout_s=0.5)`
 - `VisualServoController(kp_x=0.35, kp_y=0.35, max_step=0.12, deadband=0.02)`
+- `safety_envelope_check(joint_angles, joint_limits, velocities=(), max_vel=4.0)`
 
 **Inputs:** Rigid poses, link lengths, joint targets, PID setpoints/measurements, time steps `dt`, and `ActuatorSpec` safety caps.
 

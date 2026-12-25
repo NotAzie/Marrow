@@ -246,6 +246,25 @@ class AnalogicalMapper:
             "candidate_inferences": inferences,
         }
 
+    def transfer_policy_by_analogy(self, source_edges, target_edges, source_plan):
+        """Phase 22 zero-shot cross-domain policy transfer via structural entity alignment."""
+        res = self.map(source_edges, target_edges)
+        emap = res["entity_map"]
+        transferred = []
+        for step in source_plan or ():
+            parts = str(step).split()
+            if len(parts) >= 2:
+                verb = parts[0]
+                mapped_args = [emap.get(tok, tok) for tok in parts[1:]]
+                transferred.append(" ".join([verb] + mapped_args))
+            else:
+                transferred.append(str(step))
+        return {
+            "entity_map": emap,
+            "structural_score": res["structural_score"],
+            "transferred_plan": transferred,
+        }
+
 
 class CreativeSynthesizer:
     """Phase 13 Quality-Diversity (MAP-Elites), Fauconnier-Turner Conceptual Blending & World-Model Operator Synthesis."""

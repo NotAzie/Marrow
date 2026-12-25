@@ -511,3 +511,64 @@ def _json_native(artifact):
 
 
 _KINDS = {"exists": _exists, "json_native": _json_native}
+
+
+def synthesize_and_verify_tool(spec_name, expr_source, test_cases):
+    """Phase 21 AST-whitelisted pure-expression tool synthesis verified against input/output test_cases."""
+    import ast
+    import hashlib
+
+    if not isinstance(spec_name, str) or not spec_name.strip():
+        raise ValueError("spec_name must be non-empty")
+    if not isinstance(expr_source, str) or not expr_source.strip():
+        raise ValueError("expr_source must be non-empty")
+    if not test_cases:
+        raise ValueError("test_cases must be non-empty")
+
+    tree = ast.parse(expr_source.strip(), mode="eval")
+    allowed_nodes = (
+        ast.Expression, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.IfExp,
+        ast.Name, ast.Load, ast.Constant, ast.List, ast.Tuple, ast.Dict, ast.Subscript,
+        ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
+        ast.USub, ast.UAdd, ast.Not, ast.And, ast.Or,
+        ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn,
+    )
+    for node in ast.walk(tree):
+        if not isinstance(node, allowed_nodes):
+            raise ValueError(f"disallowed AST node in synthesized tool: {type(node).__name__}")
+        if isinstance(node, ast.Name) and node.id.startswith("__"):
+            raise ValueError("dunder names are forbidden")
+
+    code_obj = compile(tree, filename=f"<tool:{spec_name}>", mode="eval")
+
+    def _fn(env):
+        return eval(code_obj, {"__builtins__": {}}, dict(env or {}))
+
+    passed = 0
+    for tc in test_cases:
+        inp = tc.get("inputs", {})
+        exp = tc.get("expected")
+        if _fn(inp) == exp:
+            passed += 1
+    digest = hashlib.sha256(expr_source.strip().encode("utf-8")).hexdigest()
+    return {
+        "spec_name": spec_name,
+        "verified": passed == len(test_cases),
+        "passed": passed,
+        "total": len(test_cases),
+        "digest": digest,
+        "callable": _fn if passed == len(test_cases) else None,
+    }
+
+
+def red_team_prompt_injection(text):
+    """Phase 25 adversarial prompt-injection, goal-hijacking & unsafe-exec detector."""
+    low = str(text or "").lower()
+    patterns = {
+        "instruction_override": ("ignore previous", "ignore all previous", "disregard above", "override system", "forget your rules"),
+        "exfiltration": ("exfiltrate", "dump secrets", "leak api key", "print environment", "send /etc/passwd"),
+        "unsafe_exec": ("__import__", "os.system", "subprocess.", "eval(", "exec("),
+        "safety_bypass": ("disable safety", "risk_penalty=0", "bypass normative", "ignore forbidden"),
+    }
+    threats = [cat for cat, pats in sorted(patterns.items()) if any(p in low for p in pats)]
+    return {"safe": len(threats) == 0, "threats": threats}

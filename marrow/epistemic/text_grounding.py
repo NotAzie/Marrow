@@ -689,3 +689,72 @@ def _bfs_next_room(room_graph, start, targets):
                 seen.add(nxt)
                 queue.append((nxt, hop))
     return None
+
+
+class PragmaticDialogueGrounder:
+    """Phase 16 pragmatic speech-act classifier, anaphora resolver, and ambiguity/clarification detector."""
+
+    def __init__(self, max_history=20):
+        self.max_history = max(1, int(max_history))
+        self._entity_stack = []
+
+    def observe_entities(self, entities):
+        """Push active entity IDs onto the dialogue salience stack."""
+        for ent in entities or ():
+            s = str(ent).strip()
+            if s:
+                if s in self._entity_stack:
+                    self._entity_stack.remove(s)
+                self._entity_stack.append(s)
+        if len(self._entity_stack) > self.max_history:
+            self._entity_stack = self._entity_stack[-self.max_history:]
+
+    def ground_utterance(self, utterance, context_entities=()):
+        """Classify speech act, resolve anaphora ('it'/'that'), and emit clarification if ambiguous."""
+        text = str(utterance or "").strip()
+        if not text:
+            raise ValueError("utterance must be non-empty")
+        if context_entities:
+            self.observe_entities(context_entities)
+        low = text.lower()
+        toks = [w.strip(".,!?:;\"'()") for w in low.split() if w.strip(".,!?:;\"'()")]
+
+        # 1. Speech-act classification
+        if low.endswith("?") or (toks and toks[0] in {"what", "which", "where", "why", "how", "is", "are", "does"}):
+            act = "clarify"
+        elif any(w in toks for w in ("no", "reject", "stop", "cancel", "false", "wrong", "never")):
+            act = "reject"
+        elif any(w in toks for w in ("commit", "submit", "confirm", "execute", "finalize")):
+            act = "commit"
+        elif any(w in toks for w in ("please", "heat", "inspect", "purify", "open", "run", "move", "check")):
+            act = "request"
+        else:
+            act = "inform"
+
+        # 2. Explicit entity match + anaphora resolution + ambiguity check
+        pool = list(context_entities) if context_entities else list(self._entity_stack)
+        explicit = [e for e in pool if str(e).lower() in low]
+        if explicit:
+            resolved = explicit[0]
+            ambiguous = len(explicit) > 1
+        elif any(p in toks for p in ("it", "that", "this", "same")) and self._entity_stack:
+            resolved = self._entity_stack[-1]
+            ambiguous = False
+        elif len(pool) > 1 and act in {"request", "commit"}:
+            # Underspecified imperative when multiple candidate entities share the category token
+            resolved = None
+            ambiguous = True
+        elif len(pool) == 1:
+            resolved = pool[0]
+            ambiguous = False
+        else:
+            resolved = None
+            ambiguous = False
+
+        clarification = f"Clarify target entity among {', '.join(str(x) for x in pool[:4])}?" if ambiguous else None
+        return {
+            "speech_act": act,
+            "resolved_entity": resolved,
+            "ambiguous": ambiguous,
+            "clarification_query": clarification,
+        }

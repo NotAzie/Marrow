@@ -361,3 +361,47 @@ class SelfImprovingLearner:
             }
         self.history.append(entry)
         return entry
+
+
+class CurriculumGenerator:
+    """Phase 18 open-ended learning-progress (LP) Goldilocks curriculum selector."""
+
+    def __init__(self, ema_alpha=0.35, low_thresh=0.15, high_thresh=0.88):
+        self.ema_alpha = float(ema_alpha)
+        self.low_thresh = float(low_thresh)
+        self.high_thresh = float(high_thresh)
+        self._tasks = {}  # task_id -> {"ema": float, "prev_ema": float, "attempts": int}
+
+    def record(self, task_id, success):
+        """Update rolling competence and learning progress |ΔEMA| for `task_id`."""
+        tid = str(task_id)
+        y = 1.0 if bool(success) else 0.0
+        if tid not in self._tasks:
+            self._tasks[tid] = {"ema": y, "prev_ema": 0.5, "attempts": 1}
+        else:
+            rec = self._tasks[tid]
+            rec["prev_ema"] = rec["ema"]
+            rec["ema"] = (1.0 - self.ema_alpha) * rec["ema"] + self.ema_alpha * y
+            rec["attempts"] += 1
+
+    def select_next(self, candidate_tasks):
+        """Select highest learning-progress task inside the Goldilocks zone, with novelty fallback."""
+        if not candidate_tasks:
+            raise ValueError("candidate_tasks must be non-empty")
+        scored = []
+        for tid in sorted(str(t) for t in candidate_tasks):
+            rec = self._tasks.get(tid)
+            if rec is None:
+                scored.append((1, 1.0, 0.5, tid))  # unseen task gets exploration bonus
+                continue
+            ema = rec["ema"]
+            lp = abs(ema - rec["prev_ema"])
+            in_goldilocks = 1 if (self.low_thresh <= ema <= self.high_thresh) else 0
+            scored.append((in_goldilocks, lp, 1.0 - abs(ema - 0.5), tid))
+        scored.sort(key=lambda x: (-x[0], -x[1], -x[2], x[3]))
+        best = scored[0]
+        return {
+            "task_id": best[3],
+            "in_goldilocks": bool(best[0]),
+            "learning_progress": round(best[1], 6),
+        }

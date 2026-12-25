@@ -263,3 +263,19 @@ class VisualServoController:
         dx = max(-self.max_step, min(self.max_step, self.kp_x * ex))
         dy = max(-self.max_step, min(self.max_step, self.kp_y * ey))
         return {"acquired": True, "aligned": False, "dx": round(dx, 6), "dy": round(dy, 6), "pixel_error": round(err, 6)}
+
+
+def safety_envelope_check(joint_angles, joint_limits, velocities=(), max_vel=4.0):
+    """Phase 23 formal kinematic joint-limit and velocity envelope check."""
+    if len(joint_angles) != len(joint_limits):
+        raise ValueError("joint_angles and joint_limits must have equal length")
+    violations = []
+    for idx, (q, (lo, hi)) in enumerate(zip(joint_angles, joint_limits)):
+        qf = float(q)
+        if not math.isfinite(qf) or qf < float(lo) or qf > float(hi):
+            violations.append({"joint": idx, "type": "position_limit", "value": qf, "bounds": (float(lo), float(hi))})
+    for idx, v in enumerate(velocities or ()):
+        vf = float(v)
+        if not math.isfinite(vf) or abs(vf) > float(max_vel):
+            violations.append({"joint": idx, "type": "velocity_limit", "value": vf, "max_vel": float(max_vel)})
+    return {"safe": len(violations) == 0, "violations": violations}

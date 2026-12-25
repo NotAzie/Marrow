@@ -214,6 +214,7 @@ SIGNATURES = {
         "parse_connect_ports": ("action",),
         "classify_port_components": ("observation",),
         "ContrastiveTextGrounder": (),
+        "PragmaticDialogueGrounder": ("max_history",),
     },
     "epistemic/beliefs_v2.py": {
         "BayesianBeliefEngine": ("prior_prob", "trust_alpha", "trust_beta"),
@@ -224,6 +225,7 @@ SIGNATURES = {
         "MinimaxTrustEngine": ("prior_prob", "eta", "gamma", "decay", "seed"),
         "LazyBeliefEvaluator": ("prior_prob",),
         "TheoryOfMindEngine": (),
+        "SwarmBeliefAggregator": ("trim_fraction",),
     },
     "epistemic/planner.py": {
         "binary_entropy": ("p",),
@@ -251,6 +253,8 @@ SIGNATURES = {
     "cognition/verify.py": {
         "Verdict": ("pass_", "reason"), "check": ("artifact", "criteria"),
         "validate": ("criteria",),
+        "synthesize_and_verify_tool": ("spec_name", "expr_source", "test_cases"),
+        "red_team_prompt_injection": ("text",),
     },
     "cognition/evaluator_catalog.py": {
         "resolve": ("case_id",),
@@ -275,7 +279,7 @@ SIGNATURES = {
         "run_pilot": (),
         "NearestNeighborPolicy": ("demonstrations", "seed"),
     },
-    "cognition/tasks.py": {"parse": ("message",), "dequeue": ("messages",)},
+    "cognition/tasks.py": {"parse": ("message",), "dequeue": ("messages",), "reprioritize_milestones": ("milestones", "completed", "failed")},
     "cognition/critic.py": {"review": ("trace", "outcome")},
     "cognition/world_model.py": {
         "capture": ("step",),
@@ -468,6 +472,7 @@ SIGNATURES = {
         "ActuatorSpec": ("name", "q_min", "q_max", "v_max", "tau_max"),
         "SafeActuatorBus": ("specs", "watchdog_timeout_s"),
         "VisualServoController": ("kp_x", "kp_y", "max_step", "deadband"),
+        "safety_envelope_check": ("joint_angles", "joint_limits", "velocities", "max_vel"),
     },
     "embodiment/world.py": {
         "EmbodimentEnv": ("step_limit",),
@@ -542,6 +547,7 @@ SIGNATURES = {
     "learning/continual.py": {
         "ContinualLearner": ("input_dim", "hidden_dim", "output_dim", "task", "lr", "ewc_lambda", "replay_capacity", "seed"),
         "SelfImprovingLearner": ("min_val_gain",),
+        "CurriculumGenerator": ("ema_alpha", "low_thresh", "high_thresh"),
     },
     "learning/cortex.py": {
         "LearningCortex": ("obs_dim", "latent_dim", "n_actions", "n_clusters", "seed"),
