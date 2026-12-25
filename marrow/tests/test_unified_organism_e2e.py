@@ -1279,6 +1279,102 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
         self.assertEqual(set(alloc["selected_ids"]), {"b", "c"})
         self.assertAlmostEqual(alloc["total_value"], 14.0, places=6)
 
+    def test_phase9_mcts_uct_htn_replanning_and_multidim_budget(self):
+        from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
+        from marrow.epistemic.unified_world import UnifiedWorldModel
+
+        # 1. Stochastic UCT / MCTS prefers probing + recovery over risky direct commit.
+        wm_uct = UnifiedWorldModel()
+        for ep in range(4):
+            if ep % 2 == 0:
+                traj = [
+                    {"pre_obs": {"entities": {}}, "action": "probe core", "action_schema": "probe", "pre_features": {"ready": "false"}, "post_features": {"ready": "true"}, "outcome_label": "ok", "reward": 0.0},
+                    {"pre_obs": {"entities": {}}, "action": "commit core", "action_schema": "commit", "pre_features": {"ready": "true"}, "post_features": {"solved": "true"}, "outcome_label": "solved", "reward": 12.0},
+                ]
+            else:
+                traj = [
+                    {"pre_obs": {"entities": {}}, "action": "probe core", "action_schema": "probe", "pre_features": {"ready": "false"}, "post_features": {"ready": "jolted"}, "outcome_label": "jolt", "reward": -0.5},
+                    {"pre_obs": {"entities": {}}, "action": "recover core", "action_schema": "recover", "pre_features": {"ready": "jolted"}, "post_features": {"ready": "true"}, "outcome_label": "rec", "reward": 0.5},
+                    {"pre_obs": {"entities": {}}, "action": "commit core", "action_schema": "commit", "pre_features": {"ready": "true"}, "post_features": {"solved": "true"}, "outcome_label": "solved", "reward": 12.0},
+                ]
+            wm_uct.observe_episode(traj, solved=True, episode_id=f"uct_{ep}")
+        uct_res = wm_uct.plan_mcts_uct({"ready": "false"}, ["probe core", "recover core", "commit core"], horizon=6, n_simulations=120, seed=17)
+        self.assertEqual(uct_res["action"], "probe core")
+        self.assertGreater(uct_res["q_value"], 4.0)
+
+        # 2. HTN backward subgoal decomposition solves dual-branch diamond prerequisites.
+        wm_htn = UnifiedWorldModel()
+        # Contrastive failure probes so UnifiedWorldModel induces operator preconditions.
+        for bad_act, pre_f in [
+            ("prep_a2", {"a": "0", "b": "0", "joined": "false"}),
+            ("prep_b2", {"a": "0", "b": "0", "joined": "false"}),
+            ("join_ab", {"a": "0", "b": "0", "joined": "false"}),
+            ("join_ab", {"a": "2", "b": "0", "joined": "false"}),
+            ("join_ab", {"a": "0", "b": "2", "joined": "false"}),
+            ("finish_task", {"a": "2", "b": "2", "joined": "false"}),
+        ]:
+            wm_htn.observe_episode(
+                [{"pre_obs": {"entities": {}}, "action": bad_act, "action_schema": bad_act, "pre_features": pre_f, "post_features": pre_f, "outcome_label": "noop", "reward": -0.2}],
+                solved=False,
+                episode_id=f"htn_neg_{bad_act}_{pre_f['a']}_{pre_f['b']}",
+            )
+        htn_traj = [
+            {"pre_obs": {"entities": {}}, "action": "prep_a1", "action_schema": "prep_a1", "pre_features": {"a": "0", "b": "0", "joined": "false"}, "post_features": {"a": "1", "b": "0", "joined": "false"}, "outcome_label": "a1", "reward": 0.0},
+            {"pre_obs": {"entities": {}}, "action": "prep_a2", "action_schema": "prep_a2", "pre_features": {"a": "1", "b": "0", "joined": "false"}, "post_features": {"a": "2", "b": "0", "joined": "false"}, "outcome_label": "a2", "reward": 0.0},
+            {"pre_obs": {"entities": {}}, "action": "prep_b1", "action_schema": "prep_b1", "pre_features": {"a": "2", "b": "0", "joined": "false"}, "post_features": {"a": "2", "b": "1", "joined": "false"}, "outcome_label": "b1", "reward": 0.0},
+            {"pre_obs": {"entities": {}}, "action": "prep_b2", "action_schema": "prep_b2", "pre_features": {"a": "2", "b": "1", "joined": "false"}, "post_features": {"a": "2", "b": "2", "joined": "false"}, "outcome_label": "b2", "reward": 0.0},
+            {"pre_obs": {"entities": {}}, "action": "join_ab", "action_schema": "join_ab", "pre_features": {"a": "2", "b": "2", "joined": "false"}, "post_features": {"a": "2", "b": "2", "joined": "true"}, "outcome_label": "join", "reward": 0.0},
+            {"pre_obs": {"entities": {}}, "action": "finish_task", "action_schema": "finish_task", "pre_features": {"a": "2", "b": "2", "joined": "true"}, "post_features": {"solved": "true"}, "outcome_label": "solved", "reward": 10.0},
+        ]
+        wm_htn.observe_episode(htn_traj, solved=True, episode_id="htn_0")
+        htn_plan = wm_htn.plan_htn(
+            {"a": "0", "b": "0", "joined": "false"},
+            ["prep_a1", "prep_a2", "prep_b1", "prep_b2", "join_ab", "finish_task"],
+            max_depth=12,
+        )
+        self.assertIsNotNone(htn_plan)
+        self.assertEqual(htn_plan[-2:], ["join_ab", "finish_task"])
+
+        # 3. Execution monitoring & divergence replanning inside UnifiedActiveInferencePlanner.select_action.
+        from types import SimpleNamespace
+        wm_replan = UnifiedWorldModel()
+        wm_replan.observe_episode(
+            [{"pre_obs": {"entities": {"core": {"joined": "false"}}}, "action": "finish_task", "action_schema": "finish_task", "pre_features": {"core.joined": "false"}, "post_features": {"core.joined": "false"}, "outcome_label": "noop", "reward": -0.2}],
+            solved=False,
+            episode_id="rep_neg",
+        )
+        wm_replan.observe_episode(
+            [
+                {"pre_obs": {"entities": {"core": {"joined": "false"}}}, "action": "join_ab", "action_schema": "join_ab", "pre_features": {"core.joined": "false"}, "post_features": {"core.joined": "true"}, "outcome_label": "join", "reward": 0.0},
+                {"pre_obs": {"entities": {"core": {"joined": "true"}}}, "action": "finish_task", "action_schema": "finish_task", "pre_features": {"core.joined": "true"}, "post_features": {"solved": "true"}, "outcome_label": "solved", "reward": 10.0},
+            ],
+            solved=True,
+            episode_id="rep_0",
+        )
+        planner = UnifiedActiveInferencePlanner()
+        obs0 = SimpleNamespace(step=0, entities={"core": {"joined": "false"}})
+        legal = ["join_ab", "finish_task"]
+        act0 = planner.select_action(obs0, legal, context={"world_model": wm_replan, "is_learning": False})
+        self.assertEqual(act0["action"], "join_ab")
+        self.assertGreaterEqual(len(planner._cached_plan), 1)
+        # Perturbed observation where core.joined stayed "false" instead of "true" must trigger divergence replanning.
+        obs_perturbed = SimpleNamespace(step=1, entities={"core": {"joined": "false"}})
+        act1 = planner.select_action(obs_perturbed, legal, context={"world_model": wm_replan, "is_learning": False})
+        self.assertEqual(act1["action"], "join_ab")
+        self.assertGreaterEqual(planner.replan_count, 1)
+
+        # 4. Multi-dimensional resource allocation (energy + time).
+        alloc_md = planner.allocate_budget(
+            [
+                {"id": "heavy", "cost": {"energy": 9.0, "time": 2.0}, "value": 10.0},
+                {"id": "p1", "cost": {"energy": 5.0, "time": 4.0}, "value": 7.0},
+                {"id": "p2", "cost": {"energy": 5.0, "time": 4.0}, "value": 7.0},
+            ],
+            budget={"energy": 10.0, "time": 8.0},
+        )
+        self.assertEqual(set(alloc_md["selected_ids"]), {"p1", "p2"})
+        self.assertAlmostEqual(alloc_md["total_value"], 14.0, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

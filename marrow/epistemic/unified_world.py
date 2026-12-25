@@ -1842,3 +1842,184 @@ class UnifiedWorldModel:
             return res
 
         return _solve(cur_map, h_lim)
+
+    def plan_mcts_uct(self, state_feats, legal_actions, horizon=8, n_simulations=120, exploration_c=1.414, gamma=0.92, seed=17):
+        """Monte Carlo Tree Search (UCT) over stochastic `simulate_outcomes` branches for decisions under uncertainty."""
+        if not legal_actions:
+            raise ValueError("legal_actions must be non-empty")
+        from marrow.core.rng import Rng
+
+        rng = Rng(int(seed))
+        root_map = {str(k): str(v) for k, v in (state_feats or {}).items()}
+        root_sig = tuple(sorted(root_map.items()))
+        acts = sorted(legal_actions)
+        n_sims = max(1, int(n_simulations))
+        h_lim = max(1, int(horizon))
+        c_uct = float(exploration_c)
+
+        # Tree stats indexed by (state_sig, action)
+        node_visits = defaultdict(int)
+        sa_visits = defaultdict(int)
+        sa_value = defaultdict(float)
+
+        def _valid_acts(fmap):
+            out = []
+            for act in acts:
+                verb = extract_action_schema(act)[0]
+                if self.empirical_hazard_risk(verb, fmap) >= 0.45:
+                    continue
+                act_rules = [req for (op_act, req, _), _ in self._operator_transitions.items() if op_act == act]
+                if act_rules and not any(all(fmap.get(rk) == rv for rk, rv in req) for req in act_rules):
+                    continue
+                out.append(act)
+            return out or acts
+
+        def _step_sample(fmap, act):
+            verb = extract_action_schema(act)[0]
+            haz = self.empirical_hazard_risk(verb, fmap)
+            rew = self.expected_operator_reward(act, fmap) - haz * 150.0
+            branches = self.simulate_outcomes(fmap, act)
+            if not branches:
+                return dict(fmap), rew, False
+            probs = [p for p, _ in branches]
+            chosen = rng.weighted(branches, probs)[1]
+            nxt = dict(fmap)
+            for dk, dv in chosen.items():
+                nxt[str(dk)] = str(dv)
+            done = str(chosen.get("solved", "")).lower() == "true" or str(chosen.get("destroyed", "")).lower() == "true"
+            return nxt, rew, done
+
+        for _ in range(n_sims):
+            cur = dict(root_map)
+            cur_sig = root_sig
+            path = []
+            rewards = []
+            for _d in range(h_lim):
+                avail = _valid_acts(cur)
+                unvisited = [a for a in avail if sa_visits[(cur_sig, a)] == 0]
+                if unvisited:
+                    act = unvisited[0]
+                    nxt, rew, done = _step_sample(cur, act)
+                    path.append((cur_sig, act))
+                    rewards.append(rew)
+                    cur = nxt
+                    cur_sig = tuple(sorted(cur.items()))
+                    # Random rollout from newly expanded leaf
+                    disc = float(gamma)
+                    roll_ret = 0.0
+                    if not done:
+                        for _r in range(h_lim - len(path)):
+                            r_act = rng.choice(_valid_acts(cur))
+                            cur, r_rew, r_done = _step_sample(cur, r_act)
+                            roll_ret += disc * r_rew
+                            disc *= float(gamma)
+                            if r_done:
+                                break
+                    rewards[-1] += roll_ret
+                    break
+                n_tot = max(1, node_visits[cur_sig])
+                act = max(
+                    avail,
+                    key=lambda a: (sa_value[(cur_sig, a)] / sa_visits[(cur_sig, a)]) + c_uct * math.sqrt(math.log(n_tot) / sa_visits[(cur_sig, a)]),
+                )
+                nxt, rew, done = _step_sample(cur, act)
+                path.append((cur_sig, act))
+                rewards.append(rew)
+                cur = nxt
+                cur_sig = tuple(sorted(cur.items()))
+                if done:
+                    break
+
+            g_ret = 0.0
+            for (s_sig, act), rw in reversed(list(zip(path, rewards))):
+                g_ret = rw + float(gamma) * g_ret
+                node_visits[s_sig] += 1
+                sa_visits[(s_sig, act)] += 1
+                sa_value[(s_sig, act)] += g_ret
+
+        root_avail = _valid_acts(root_map)
+        best_act = max(
+            root_avail,
+            key=lambda a: (
+                sa_visits[(root_sig, a)],
+                (sa_value[(root_sig, a)] / sa_visits[(root_sig, a)]) if sa_visits[(root_sig, a)] > 0 else -1e18,
+            ),
+        )
+        v_cnt = sa_visits[(root_sig, best_act)]
+        return {
+            "action": best_act,
+            "q_value": round((sa_value[(root_sig, best_act)] / v_cnt) if v_cnt > 0 else 0.0, 6),
+            "visits": v_cnt,
+            "sim_count": n_sims,
+        }
+
+    def plan_htn(self, state_feats, legal_actions, max_depth=16):
+        """Hierarchical Task Network (HTN) means-ends backward subgoal decomposition over learned operators."""
+        if self._is_latent_domain(legal_actions=legal_actions) or not self._operator_transitions:
+            return None
+        legal_set = set(legal_actions)
+        legal_verbs = {extract_action_schema(a)[0] for a in legal_actions}
+
+        solve_ops = [
+            (op_act, req, meta)
+            for (op_act, req, _), meta in sorted(self._operator_transitions.items())
+            if (op_act in legal_set or extract_action_schema(op_act)[0] in legal_verbs)
+            and int(meta.get("solved_hits", 0)) >= 1
+            and int(meta.get("solved_hits", 0)) / max(1, int(meta.get("hits", 1))) >= 0.5
+        ]
+        if not solve_ops:
+            return None
+
+        # Index operators by effect (k, v) -> list of (op_act, req, eff), scoped to current domain verbs.
+        by_eff = defaultdict(list)
+        for (op_act, req, eff), meta in sorted(self._operator_transitions.items()):
+            if int(meta.get("solved_hits", 0)) == 0 and (
+                op_act in legal_set or extract_action_schema(op_act)[0] in legal_verbs
+            ):
+                for kv in eff:
+                    by_eff[kv].append((op_act, req, eff))
+
+        calls = 0
+
+        def _achieve_all(cur_map, goals, depth, active_goals):
+            nonlocal calls
+            calls += 1
+            if calls > 512 or depth > int(max_depth):
+                return None, cur_map
+            plan = []
+            sim_map = dict(cur_map)
+            for gk, gv in goals:
+                if str(sim_map.get(gk)) == str(gv):
+                    continue
+                if (gk, gv) in active_goals:
+                    return None, cur_map
+                cands = by_eff.get((gk, gv), [])
+                if not cands:
+                    return None, cur_map
+                solved_sub = False
+                for op_act, req, eff in cands:
+                    sub_plan, nxt_map = _achieve_all(sim_map, req, depth + 1, active_goals | {(gk, gv)})
+                    if sub_plan is None:
+                        continue
+                    nxt_map = dict(nxt_map)
+                    for ek, ev in eff:
+                        nxt_map[ek] = ev
+                    plan.extend(sub_plan)
+                    plan.append(op_act)
+                    sim_map = nxt_map
+                    solved_sub = True
+                    break
+                if not solved_sub:
+                    return None, cur_map
+            if all(str(sim_map.get(gk)) == str(gv) for gk, gv in goals):
+                return plan, sim_map
+            return None, cur_map
+
+        start_map = {str(k): str(v) for k, v in (state_feats or {}).items()}
+        for goal_act, goal_req, _ in solve_ops:
+            sub_plan, final_map = _achieve_all(start_map, goal_req, 0, frozenset())
+            if sub_plan is not None and all(str(final_map.get(gk)) == str(gv) for gk, gv in goal_req):
+                full = sub_plan + [goal_act]
+                if full and full[0] in legal_set:
+                    return full
+        return None

@@ -25,12 +25,64 @@ class UnifiedActiveInferencePlanner:
         self.shrinkage_c = float(shrinkage_c)
         self.risk_penalty = float(risk_penalty)
         self._rng = Rng(seed)
+        self._cached_plan = []
+        self._expected_next_feats = None
+        self.replan_count = 0
 
     def export_state(self):
         return {"rng": self._rng.export_state()}
 
     def allocate_budget(self, items, budget, cost_key="cost", value_key="value"):
-        """Exact branch-and-bound 0-1 resource allocator maximizing utility under finite `budget`."""
+        """Exact branch-and-bound 0-1 resource allocator maximizing utility under scalar or multi-dimensional `budget`."""
+        if isinstance(budget, dict):
+            dims = sorted(str(k) for k in budget.keys())
+            if not dims:
+                raise ValueError("budget dict must be non-empty")
+            caps = [float(budget[k]) for k in dims]
+            if any(c < 0.0 for c in caps):
+                raise ValueError("budget must be >= 0")
+            clean_md = []
+            for idx, it in enumerate(items or ()):
+                raw_c = it.get(cost_key, {})
+                if not isinstance(raw_c, dict):
+                    raise ValueError("item cost must be a dict for multi-dimensional budget")
+                vec = [float(raw_c.get(k, 0.0)) for k in dims]
+                if any(c < 0.0 for c in vec):
+                    raise ValueError("item cost must be >= 0")
+                v = float(it.get(value_key, 0.0))
+                if all(vec[d] <= caps[d] + 1e-12 for d in range(len(dims))):
+                    tot_norm = sum(vec[d] / max(1e-9, caps[d]) for d in range(len(dims)))
+                    clean_md.append((v / max(1e-9, tot_norm), vec, v, str(it.get("id", f"item_{idx}"))))
+            clean_md.sort(key=lambda x: (-x[0], sum(x[1]), x[3]))
+            n = len(clean_md)
+            suffix_max = [0.0] * (n + 1)
+            for idx in range(n - 1, -1, -1):
+                suffix_max[idx] = suffix_max[idx + 1] + max(0.0, clean_md[idx][2])
+            best_val = 0.0
+            best_ids = []
+
+            def _dfs_md(i, rem_caps, cur_val, chosen):
+                nonlocal best_val, best_ids
+                if cur_val > best_val:
+                    best_val = cur_val
+                    best_ids = list(chosen)
+                if i >= n or cur_val + suffix_max[i] <= best_val + 1e-12:
+                    return
+                _, vec_i, vi, iid = clean_md[i]
+                if all(vec_i[d] <= rem_caps[d] + 1e-12 for d in range(len(dims))):
+                    chosen.append(iid)
+                    next_caps = [rem_caps[d] - vec_i[d] for d in range(len(dims))]
+                    _dfs_md(i + 1, next_caps, cur_val + vi, chosen)
+                    chosen.pop()
+                _dfs_md(i + 1, rem_caps, cur_val, chosen)
+
+            _dfs_md(0, caps, 0.0, [])
+            return {
+                "selected_ids": best_ids,
+                "total_value": round(best_val, 6),
+                "budget": {k: float(budget[k]) for k in dims},
+            }
+
         if float(budget) < 0.0:
             raise ValueError("budget must be >= 0")
         cap = float(budget)
@@ -85,6 +137,9 @@ class UnifiedActiveInferencePlanner:
         if not isinstance(state, dict) or set(state) != {"rng"}:
             raise ValueError("invalid unified active-inference planner state")
         self._rng.load_state(state["rng"])
+        self._cached_plan = []
+        self._expected_next_feats = None
+        self.replan_count = 0
 
     def select_action(self, observation, legal_actions, context=None):
         """Maximize E[Utility(pi)] + lambda * EIG(pi) - Risk(pi) over 1- and 2-step belief rollouts."""
@@ -140,8 +195,39 @@ class UnifiedActiveInferencePlanner:
         candidate_verbs = sorted({extract_action_schema(a)[0] for a in legal_actions})
         is_latent_domain = bool(world_model._is_latent_domain(legal_actions)) if world_model is not None else False
 
+        if step == 0:
+            self._cached_plan = []
+            self._expected_next_feats = None
+
         if world_model is not None:
+            has_cont_dynamics = bool(getattr(getattr(world_model, "_cont_dynamics", None), "_verbs", {}))
+            has_cont_or_macro = bool(
+                getattr(world_model, "_macro_transitions", ())
+                or has_cont_dynamics
+            )
+            wm_search_enabled = getattr(world_model.plan_horizon_k, "__self__", None) is world_model
+
+            # Execution-monitoring check: reuse cached plan suffix if state matches expectation, else replan.
+            if wm_search_enabled and self._cached_plan and self._expected_next_feats:
+                matched_exp = all(str(plan_feats.get(k)) == str(v) for k, v in self._expected_next_feats.items())
+                if matched_exp and self._cached_plan[0] in legal_actions and not is_learning:
+                    next_act = self._cached_plan.pop(0)
+                    self._expected_next_feats = world_model.simulate_step(plan_feats, next_act) if self._cached_plan else None
+                    return {
+                        "action": next_act,
+                        "total": 200.0,
+                        "pragmatic": 200.0,
+                        "eig_raw": 0.0,
+                        "eig_gated": 0.0,
+                        "risk": 0.0,
+                    }
+                self._cached_plan = []
+                self._expected_next_feats = None
+                self.replan_count += 1
+
             bfs_plan = world_model.plan_horizon_k(plan_feats, legal_actions, horizon=12)
+            if bfs_plan is None and wm_search_enabled and not has_cont_or_macro and not goal_target and hasattr(world_model, "plan_htn"):
+                bfs_plan = world_model.plan_htn(plan_feats, legal_actions, max_depth=16)
             if bfs_plan:
                 first_act = bfs_plan[0]
                 if is_learning:
@@ -150,6 +236,9 @@ class UnifiedActiveInferencePlanner:
                 else:
                     all_sampled = True
                 if all_sampled:
+                    if len(bfs_plan) > 1:
+                        self._cached_plan = list(bfs_plan[1:])
+                        self._expected_next_feats = world_model.simulate_step(plan_feats, first_act)
                     return {
                         "action": first_act,
                         "total": 200.0,
@@ -159,10 +248,6 @@ class UnifiedActiveInferencePlanner:
                         "risk": 0.0,
                     }
             # Fallback to hierarchical SMDP + continuous/stochastic EFE rollout planner when deterministic BFS finds no path.
-            has_cont_or_macro = bool(
-                getattr(world_model, "_macro_transitions", ())
-                or getattr(getattr(world_model, "_cont_dynamics", None), "_verbs", {})
-            )
             if has_cont_or_macro and not is_latent_domain:
                 all_sampled_efe = (
                     all(world_model.verb_experience_count(v, domain_tag=cur_dom) >= 2 for v in candidate_verbs)
@@ -187,6 +272,23 @@ class UnifiedActiveInferencePlanner:
                             "action": efe_plan["action"],
                             "total": float(efe_plan["score"]),
                             "pragmatic": float(efe_plan["score"]),
+                            "eig_raw": 0.0,
+                            "eig_gated": 0.0,
+                            "risk": 0.0,
+                        }
+            # If discrete transitions are genuinely stochastic (multi-branch outcomes) and not latent/continuous/spatial, consult AND-OR contingency planner.
+            if wm_search_enabled and not is_latent_domain and not has_cont_or_macro and not goal_target and hasattr(world_model, "plan_contingency_tree"):
+                has_stoch = any(
+                    len(bs := world_model.simulate_outcomes(plan_feats, a)) >= 2 and float(bs[1][0]) >= 0.15
+                    for a in legal_actions
+                )
+                if has_stoch and all(world_model.verb_experience_count(v, domain_tag=cur_dom) >= 2 for v in candidate_verbs):
+                    ctree = world_model.plan_contingency_tree(plan_feats, legal_actions, horizon=4, max_branches=3)
+                    if ctree and ctree.get("expected_value", -1e9) > 1.0 and ctree.get("action") in legal_actions:
+                        return {
+                            "action": ctree["action"],
+                            "total": float(ctree["expected_value"]),
+                            "pragmatic": float(ctree["expected_value"]),
                             "eig_raw": 0.0,
                             "eig_gated": 0.0,
                             "risk": 0.0,
