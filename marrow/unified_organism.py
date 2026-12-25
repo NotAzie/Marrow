@@ -292,6 +292,11 @@ class UnifiedOrganism:
         if isinstance(ep_meta, dict):
             if "planner" in ep_meta:
                 self.planner.load_state(ep_meta["planner"])
+            if isinstance(ep_meta.get("planner_weights"), dict):
+                pw = ep_meta["planner_weights"]
+                self.planner.epistemic_weight = float(pw.get("epistemic_weight", self.planner.epistemic_weight))
+                self.planner.shrinkage_c = float(pw.get("shrinkage_c", self.planner.shrinkage_c))
+                self.planner.risk_penalty = float(pw.get("risk_penalty", self.planner.risk_penalty))
             if isinstance(ep_meta.get("tom"), dict):
                 self.tom.load_state(ep_meta["tom"])
             if "action_stats" in ep_meta:
@@ -915,6 +920,11 @@ class UnifiedOrganism:
             "unified_epistemic",
             {
                 "planner": self.planner.export_state(),
+                "planner_weights": {
+                    "epistemic_weight": float(self.planner.epistemic_weight),
+                    "shrinkage_c": float(self.planner.shrinkage_c),
+                    "risk_penalty": float(self.planner.risk_penalty),
+                },
                 "tom": self.tom.export_state(),
                 "action_stats": self._action_stats,
                 "rel_token_rewards": self._rel_token_rewards,

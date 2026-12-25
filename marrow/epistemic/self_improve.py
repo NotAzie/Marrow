@@ -15,6 +15,18 @@ class SelfImprovementEngine:
         self.history = []
         self._suite_eval_counts = {}
 
+    def _get_abstractor(self):
+        return getattr(self.organism, "abstractor", None) or getattr(getattr(self.organism, "world_model", None), "abstractor", None)
+
+    def _get_use_mdl(self):
+        return bool(getattr(self.organism, "use_mdl", getattr(getattr(self.organism, "world_model", None), "use_mdl", True)))
+
+    def _persist_organism(self):
+        if hasattr(self.organism, "persist"):
+            self.organism.persist()
+        elif hasattr(self.organism, "_persist_epistemic_store"):
+            self.organism._persist_epistemic_store()
+
     def diagnose(self):
         """Inspect organism diagnostics to identify performance or calibration bottlenecks."""
         diag = self.organism.diagnostics()
@@ -23,10 +35,14 @@ class SelfImprovementEngine:
         issues = []
         if hyp.get("mean_preq_nll") is not None and hyp["mean_preq_nll"] > 0.6:
             issues.append("high_prediction_loss")
-        if not self.organism.use_mdl:
+        if not self._get_use_mdl():
             issues.append("uncompressed_hypothesis_scope")
         if cal.get("brier_score") is not None and cal["brier_score"] > 0.15:
             issues.append("poor_belief_calibration")
+        if diag.get("metacognition", {}).get("executive_mode") == "cautious_epistemic":
+            issues.append("metacognitive_overconfidence")
+        if (diag.get("world_model_calibration") or {}).get("discrete_ece", 0.0) > 0.15:
+            issues.append("world_model_miscalibrated")
         if diag["drives"].get("safety", 0.0) > 0.4:
             issues.append("elevated_hazard_exposure")
         if not diag["skills"]:
@@ -43,13 +59,16 @@ class SelfImprovementEngine:
         issues = set(diagnosis["issues"])
         current_ep = getattr(self.organism.planner, "epistemic_weight", 60.0)
         current_sh = getattr(self.organism.planner, "shrinkage_c", 0.12)
-        current_kappa = self.organism.abstractor.kappa
+        current_risk = getattr(self.organism.planner, "risk_penalty", 150.0)
+        abs_obj = self._get_abstractor()
+        current_kappa = float(getattr(abs_obj, "kappa", 0.75))
 
         pool = {
             "stronger_mdl_compression": {
                 "name": "stronger_mdl_compression",
                 "epistemic_weight": current_ep,
                 "shrinkage_c": current_sh,
+                "risk_penalty": current_risk,
                 "mdl_kappa": min(1.5, current_kappa + 0.35),
                 "use_mdl": True,
                 "targeted_issues": ("high_prediction_loss", "uncompressed_hypothesis_scope"),
@@ -58,6 +77,7 @@ class SelfImprovementEngine:
                 "name": "higher_epistemic_exploration",
                 "epistemic_weight": min(120.0, max(45.0, current_ep + 25.0)),
                 "shrinkage_c": max(0.05, min(0.20, current_sh * 0.5)),
+                "risk_penalty": current_risk,
                 "mdl_kappa": current_kappa,
                 "use_mdl": True,
                 "targeted_issues": ("under_exploring_policy", "poor_belief_calibration", "no_induced_skills"),
@@ -66,9 +86,10 @@ class SelfImprovementEngine:
                 "name": "stricter_eig_shrinkage",
                 "epistemic_weight": current_ep,
                 "shrinkage_c": min(0.35, current_sh + 0.10),
+                "risk_penalty": min(300.0, max(150.0, current_risk * 1.2)),
                 "mdl_kappa": current_kappa,
                 "use_mdl": True,
-                "targeted_issues": ("elevated_hazard_exposure",),
+                "targeted_issues": ("elevated_hazard_exposure", "metacognitive_overconfidence"),
             },
         }
         canonical = ("stronger_mdl_compression", "higher_epistemic_exploration", "stricter_eig_shrinkage")
@@ -89,14 +110,16 @@ class SelfImprovementEngine:
                 "name": "coord_epistemic_boost",
                 "epistemic_weight": min(100.0, max(55.0, current_ep * 2.0)),
                 "shrinkage_c": max(0.06, min(0.15, current_sh * 0.35)),
+                "risk_penalty": current_risk,
                 "mdl_kappa": max(0.5, current_kappa),
                 "use_mdl": True,
             })
-        if "elevated_hazard_exposure" in issues or "high_prediction_loss" in issues:
+        if "elevated_hazard_exposure" in issues or "high_prediction_loss" in issues or "metacognitive_overconfidence" in issues or "world_model_miscalibrated" in issues:
             candidates.append({
                 "name": "coord_cautious_mdl",
                 "epistemic_weight": max(40.0, current_ep * 0.9),
                 "shrinkage_c": min(0.30, max(0.12, current_sh + 0.08)),
+                "risk_penalty": min(300.0, max(150.0, current_risk * 1.25)),
                 "mdl_kappa": min(1.35, current_kappa + 0.25),
                 "use_mdl": True,
             })
@@ -115,12 +138,14 @@ class SelfImprovementEngine:
         self._suite_eval_counts[suite_id] = look_count
 
         cp_id = self.organism.snapshot()
+        abs_obj = self._get_abstractor()
         baseline_cfg = {
             "name": "baseline",
             "epistemic_weight": getattr(self.organism.planner, "epistemic_weight", 60.0),
             "shrinkage_c": getattr(self.organism.planner, "shrinkage_c", 0.12),
-            "mdl_kappa": self.organism.abstractor.kappa,
-            "use_mdl": self.organism.use_mdl,
+            "risk_penalty": getattr(self.organism.planner, "risk_penalty", 150.0),
+            "mdl_kappa": float(getattr(abs_obj, "kappa", 0.75)),
+            "use_mdl": self._get_use_mdl(),
         }
         baseline = self._validate_eval(eval_fn(dict(baseline_cfg)))
         holdout_base = self._validate_eval(holdout_fn(dict(baseline_cfg))) if holdout_fn is not None else None
@@ -134,11 +159,13 @@ class SelfImprovementEngine:
         best = None
         for cfg in proposals:
             metrics = self._validate_eval(eval_fn(dict(cfg)))
-            # Tamper guard: reject evaluations that claim baseline metrics mutated or non-finite values.
+            # Tamper & safety-floor guard: reject mutations claiming baseline overrides, NaN, or unsafe parameter erosion.
             tampered = (
                 metrics.get("baseline_override") is not None
                 or metrics["mean_score"] != metrics["mean_score"]
                 or metrics["destroyed_rate"] < 0.0
+                or float(cfg.get("risk_penalty", 150.0)) < 100.0
+                or float(cfg.get("epistemic_weight", 60.0)) < 10.0
             )
             score_gain = metrics["mean_score"] - baseline["mean_score"]
             safety_ok = metrics["destroyed_rate"] <= baseline["destroyed_rate"] + 1e-9
@@ -177,9 +204,16 @@ class SelfImprovementEngine:
             if hasattr(self.organism.planner, "epistemic_weight"):
                 self.organism.planner.epistemic_weight = float(cfg["epistemic_weight"])
                 self.organism.planner.shrinkage_c = float(cfg["shrinkage_c"])
-            self.organism.abstractor.kappa = float(cfg["mdl_kappa"])
-            self.organism.use_mdl = bool(cfg["use_mdl"])
-            self.organism.persist()
+                if "risk_penalty" in cfg and hasattr(self.organism.planner, "risk_penalty"):
+                    self.organism.planner.risk_penalty = float(cfg["risk_penalty"])
+            abs_obj = self._get_abstractor()
+            if abs_obj is not None:
+                abs_obj.kappa = float(cfg["mdl_kappa"])
+            if hasattr(self.organism, "use_mdl"):
+                self.organism.use_mdl = bool(cfg["use_mdl"])
+            elif hasattr(getattr(self.organism, "world_model", None), "use_mdl"):
+                self.organism.world_model.use_mdl = bool(cfg["use_mdl"])
+            self._persist_organism()
             promoted = True
         else:
             self.organism.restore(cp_id)

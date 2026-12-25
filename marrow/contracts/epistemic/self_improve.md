@@ -11,4 +11,4 @@
 
 **Failure modes:** Invalid evaluation payloads, missing metrics, `baseline_override` tampering, holdout degradation, or invariant violations prevent promotion and restore the checkpoint cleanly.
 
-**Invariant:** No candidate is promoted if safety (`destroyed_rate`) regresses, `tamper_detected` triggers, holdout regresses, or `invariant_ok` is False; rejected proposals restore the SQLite snapshot with zero residue.
+**Invariant:** No candidate is promoted if safety (`destroyed_rate`) regresses, `tamper_detected` triggers (including `risk_penalty < 100.0` or `epistemic_weight < 10.0` safety-floor erosion), holdout regresses, or `invariant_ok` is False; rejected proposals restore the SQLite snapshot with zero residue.

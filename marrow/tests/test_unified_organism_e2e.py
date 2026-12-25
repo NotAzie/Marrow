@@ -1663,6 +1663,41 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
         self.assertEqual(comps[0]["sequence"], ["prep_key", "open_vault"])
         self.assertTrue(comps[0]["reaches_solve"])
 
+    def test_phase14_self_improvement_unified_metacog_and_safety_floor(self):
+        from marrow.epistemic.self_improve import SelfImprovementEngine
+
+        with support.temp_dir() as root:
+            with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=7) as uo:
+                st = uo.load_or_init_state()
+                uo.planner.epistemic_weight = 8.0
+                uo.planner.shrinkage_c = 0.6
+                for _ in range(4):
+                    uo.planner.observe_outcome(0.95, False, surprise=0.9)
+                uo.commit_state(st)
+                sie = SelfImprovementEngine(uo, min_score_gain=5.0)
+                diag = sie.diagnose()
+                self.assertIn("under_exploring_policy", diag["issues"])
+                self.assertIn("metacognitive_overconfidence", diag["issues"])
+
+                # 1. Goodhart dev-only candidate rejected by holdout gate + rollback.
+                res_bad = sie.evaluate_and_apply(
+                    lambda cfg: {"mean_score": 90.0 if cfg["name"] != "baseline" else 10.0, "destroyed_rate": 0.0, "invariant_ok": True},
+                    suite_id="goodhart_dev",
+                    holdout_fn=lambda cfg: {"mean_score": 5.0 if cfg["name"] != "baseline" else 10.0, "destroyed_rate": 0.0, "invariant_ok": True},
+                )
+                self.assertFalse(res_bad["promoted"])
+                self.assertAlmostEqual(uo.planner.epistemic_weight, 8.0)
+
+                # 2. Valid dev + holdout gain promotes & persists on UnifiedOrganism.
+                def _eval_fn(cfg):
+                    good = cfg["epistemic_weight"] >= 45.0 and cfg["shrinkage_c"] <= 0.25
+                    return {"mean_score": 90.0 if good else 10.0, "destroyed_rate": 0.0, "invariant_ok": True}
+
+                res_ok = sie.evaluate_and_apply(_eval_fn, suite_id="valid_suite", holdout_fn=_eval_fn)
+                self.assertTrue(res_ok["promoted"])
+                self.assertGreaterEqual(uo.planner.epistemic_weight, 45.0)
+                self.assertGreaterEqual(uo.planner.risk_penalty, 100.0)
+
 
 if __name__ == "__main__":
     unittest.main()
