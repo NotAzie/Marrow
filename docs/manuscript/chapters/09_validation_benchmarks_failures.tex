@@ -124,6 +124,7 @@ Cloud Tail-Risk Expectation & Stochastic 30\% fatal MDP (6 seeds) & Reward \code
 Cloud \code{ContinuousCognitiveDaemon} & 4 seeds $\times$ (12 train + 6 test) & Solve \code{0.7083} (\code{2020.1 ms}/ep) & Sync \code{0.7083} (\code{2039.2 ms}); \code{10.75} bg cons., \code{8.0} audits \\
 Phase 0 \code{MinimaxTrustEngine} & \code{reactive_bait} (90 rounds $\times$ 3 seeds) & Brier \code{0.22818} & Beats stationary \code{0.23769}, \code{Sticky-HMM} \code{0.25262}, \code{BOCPD} \code{0.25856} \\
 Cloud \code{EventBus.publish_batch} & 500 CRC-32 events (Colab overlayfs) & \code{15,086.1 ev/s} (\code{33.1 ms}) & \code{73.54x} over per-event \code{205.1 ev/s} (\code{2.437 s}) \\
+Cloud Adaptive LM \code{planar_ik} & 60 singular-init 3-link targets & \code{60/60} (\code{2.0e-05} err) & \code{37.5\%} lower error vs fixed DLS (\code{3.2e-05}) \\
 \bottomrule
 \end{tabularx}
 \end{table}
