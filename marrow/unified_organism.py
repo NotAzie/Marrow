@@ -1683,6 +1683,88 @@ class UnifiedOrganism:
     def restore(self, checkpoint_id):
         """Restore SQLite state and reload state."""
         self.kernel.store.restore(checkpoint_id)
+        self.load_or_init_state()
+
+    def self_repair(self):
+        """Phase 15 autopoietic invariant check and automatic repair of corrupted organism state."""
+        repairs = []
+        # 1. Planner hyperparameter & cache invariants
+        if not math.isfinite(float(self.planner.epistemic_weight)) or float(self.planner.epistemic_weight) < 10.0:
+            self.planner.epistemic_weight = 60.0
+            repairs.append("planner.epistemic_weight_restored")
+        if not math.isfinite(float(self.planner.shrinkage_c)) or float(self.planner.shrinkage_c) < 0.0:
+            self.planner.shrinkage_c = 0.12
+            repairs.append("planner.shrinkage_c_restored")
+        if not math.isfinite(float(self.planner.risk_penalty)) or float(self.planner.risk_penalty) < 100.0:
+            self.planner.risk_penalty = 150.0
+            repairs.append("planner.risk_penalty_restored")
+        if not isinstance(getattr(self.planner, "_cached_plan", []), list):
+            self.planner._cached_plan = []
+            self.planner._expected_next_feats = None
+            repairs.append("planner.cached_plan_reset")
+        if (
+            not math.isfinite(float(getattr(self.planner, "_metacog_brier_sum", 0.0)))
+            or not math.isfinite(float(getattr(self.planner, "_metacog_ema_error", 0.0)))
+            or int(getattr(self.planner, "_metacog_n", 0)) < 0
+        ):
+            self.planner._metacog_n = 0
+            self.planner._metacog_brier_sum = 0.0
+            self.planner._metacog_conf_sum = 0.0
+            self.planner._metacog_acc_sum = 0.0
+            self.planner._metacog_ema_error = 0.0
+            repairs.append("planner.metacog_reset")
+
+        # 2. Homeostatic drive clamping in State
+        st = self.kernel.load_or_init_state(default_drives={"curiosity": 0.45, "safety": 0.25, "energy": 0.35})
+        fixed_drives = {}
+        drives_dirty = False
+        for dk, dv in dict(st.drives).items():
+            try:
+                fv = float(dv)
+            except (TypeError, ValueError):
+                fv = 0.35
+            if not math.isfinite(fv) or fv < 0.0 or fv > 1.0:
+                fv = 0.35 if not math.isfinite(fv) else min(1.0, max(0.0, fv))
+                drives_dirty = True
+            fixed_drives[dk] = fv
+        if drives_dirty:
+            st = State(
+                tick=st.tick,
+                drives=fixed_drives,
+                goals=st.goals,
+                memory_index=st.memory_index,
+                self_model=st.self_model,
+                rng=st.rng,
+            )
+            self.commit_state(st)
+            repairs.append("state.drives_clamped")
+        elif repairs:
+            self._persist_epistemic_store()
+
+        # 3. SQLite integrity & autobiography chain verification
+        try:
+            conn = getattr(self.kernel.store, "_conn", None) or getattr(self.kernel.store, "conn", None)
+            lock = getattr(self.kernel.store, "_lock", None)
+            if conn is None:
+                sqlite_ok = False
+            elif lock is not None:
+                with lock:
+                    qc = conn.execute("PRAGMA quick_check").fetchone()
+                    sqlite_ok = bool(qc and str(qc[0]).lower() == "ok")
+            else:
+                qc = conn.execute("PRAGMA quick_check").fetchone()
+                sqlite_ok = bool(qc and str(qc[0]).lower() == "ok")
+        except Exception:
+            sqlite_ok = False
+        chain_res = self.kernel.mem.autobiography.verify_chain()
+        chain_ok = bool(chain_res.get("valid", chain_res.get("ok", True))) if isinstance(chain_res, dict) else bool(chain_res)
+        return {
+            "healthy": len(repairs) == 0 and sqlite_ok and chain_ok,
+            "corruptions_detected": len(repairs),
+            "repairs": repairs,
+            "sqlite_ok": sqlite_ok,
+            "chain_ok": chain_ok,
+        }
         return self.load_or_init_state()
 
     def explain_counterfactual(self, factual_trace, pre_features, alt_action):

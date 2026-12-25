@@ -144,13 +144,14 @@ class ContinuousCognitiveDaemon:
             try:
                 with self._lock:
                     wm_cal = self.organism.world_model.calibration_report()
-                    chain_ok = self.organism.kernel.mem.autobiography.verify_chain()
+                    repair_rep = self.organism.self_repair() if hasattr(self.organism, "self_repair") else {"chain_ok": True, "corruptions_detected": 0}
                     diag = {
                         "ts": time.time(),
                         "audit_cycle": self._audit_cycles + 1,
                         "foreground_episodes": self._foreground_episodes,
                         "consolidation_cycles": self._consolidation_cycles,
-                        "chain_ok": bool(chain_ok.get("ok", True)) if isinstance(chain_ok, dict) else bool(chain_ok),
+                        "chain_ok": bool(repair_rep.get("chain_ok", True)),
+                        "repairs_applied": int(repair_rep.get("corruptions_detected", 0)),
                         "discrete_brier": wm_cal.get("discrete_brier"),
                         "discrete_ece": wm_cal.get("discrete_ece"),
                         "continuous_ci95": wm_cal.get("continuous_ci95_coverage"),

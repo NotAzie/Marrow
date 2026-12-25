@@ -1714,6 +1714,37 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 self.assertGreaterEqual(res_evo["qd_niches_filled"], 4)
                 self.assertGreaterEqual(uo.planner.risk_penalty, 200.0)
 
+    def test_phase15_autopoiesis_self_repair_and_daemon_monitoring(self):
+        import time
+        from marrow.continuous_organism import ContinuousCognitiveDaemon
+
+        with support.temp_dir() as root:
+            with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=7) as uo:
+                uo.load_or_init_state()
+                # Inject multi-subsystem runtime corruptions
+                uo.planner.epistemic_weight = float("nan")
+                uo.planner.risk_penalty = 5.0
+                uo.planner._cached_plan = "corrupt_string"
+                uo.planner._metacog_n = -3
+                rep = uo.self_repair()
+                self.assertFalse(rep["healthy"])
+                self.assertGreaterEqual(rep["corruptions_detected"], 4)
+                self.assertTrue(rep["sqlite_ok"])
+                self.assertTrue(rep["chain_ok"])
+                # Second call must report healthy with 0 corruptions
+                rep2 = uo.self_repair()
+                self.assertTrue(rep2["healthy"])
+                self.assertEqual(rep2["corruptions_detected"], 0)
+
+                # ContinuousCognitiveDaemon automatically detects & repairs runtime corruption in background
+                with ContinuousCognitiveDaemon(uo, telemetry_dir=root / "tel", consolidate_interval_s=0.05, audit_interval_s=0.01) as daemon:
+                    uo.planner.risk_penalty = 1.0
+                    deadline = time.time() + 2.0
+                    while time.time() < deadline and uo.planner.risk_penalty < 100.0:
+                        time.sleep(0.02)
+                    self.assertGreaterEqual(uo.planner.risk_penalty, 100.0)
+                    self.assertGreaterEqual(daemon.status()["audit_cycles"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
