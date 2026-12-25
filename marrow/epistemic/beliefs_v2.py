@@ -648,9 +648,9 @@ class HybridTrustEngine(AdaptiveTrustEngine):
 
 
 class MinimaxTrustEngine(AdaptiveTrustEngine):
-    """Non-stationary Discounted Hedge / EXP3.S randomized trust engine defeating feedback-reactive adversaries."""
+    """Non-stationary Discounted Hedge trust engine tracking mixed-strategy equilibrium against reactive adversaries."""
 
-    _EXPERTS = (0.85, 0.50, 0.15)
+    _EXPERTS = (0.85, 0.62, 0.50, 0.15)
 
     def __init__(self, prior_prob=0.5, eta=1.4, gamma=0.18, decay=0.90, seed=17):
         super().__init__(prior_prob=prior_prob)
@@ -659,12 +659,12 @@ class MinimaxTrustEngine(AdaptiveTrustEngine):
         self.decay = float(decay)
         self.seed = int(seed)
         self._rng = Rng(self.seed)
-        self._hedge = {}  # source_id -> {"log_w": [0.0, 0.0, 0.0], "round_theta": 0.50}
+        self._hedge = {}  # source_id -> {"log_w": [...], "round_theta": 0.53}
 
     def _ensure_hedge(self, source_id):
         self._ensure_source(source_id)
         if source_id not in self._hedge:
-            self._hedge[source_id] = {"log_w": [0.0, 0.0, 0.0], "round_theta": 0.50}
+            self._hedge[source_id] = {"log_w": [0.0] * len(self._EXPERTS), "round_theta": 0.53}
         return self._hedge[source_id]
 
     def _probs(self, log_w):
@@ -674,11 +674,14 @@ class MinimaxTrustEngine(AdaptiveTrustEngine):
         k = len(self._EXPERTS)
         return [(1.0 - self.gamma) * (e / s) + (self.gamma / k) for e in exps]
 
+    def _mix_theta(self, log_w):
+        probs = self._probs(log_w)
+        return sum(p * th for p, th in zip(probs, self._EXPERTS))
+
     def record_claim(self, prop_id, source_id, claimed_bool, tick=None):
         super().record_claim(prop_id, source_id, claimed_bool, tick=tick)
         rec = self._ensure_hedge(source_id)
-        probs = self._probs(rec["log_w"])
-        rec["round_theta"] = self._rng.weighted(list(self._EXPERTS), probs)
+        rec["round_theta"] = self._mix_theta(rec["log_w"])
 
     def source_reliability(self, source_id):
         rec = self._ensure_hedge(source_id)
@@ -704,11 +707,9 @@ class MinimaxTrustEngine(AdaptiveTrustEngine):
                 for idx, th in enumerate(self._EXPERTS):
                     loss = (th - target) ** 2
                     rec["log_w"][idx] = self.decay * rec["log_w"][idx] - self.eta * loss
-                # Re-center log-weights and sample next round's randomized trust prior
                 mx = max(rec["log_w"])
                 rec["log_w"] = [lw - mx for lw in rec["log_w"]]
-                probs = self._probs(rec["log_w"])
-                rec["round_theta"] = self._rng.weighted(list(self._EXPERTS), probs)
+                rec["round_theta"] = self._mix_theta(rec["log_w"])
                 src["alpha"] = 1.0 + 10.0 * rec["round_theta"]
                 src["beta"] = 1.0 + 10.0 * (1.0 - rec["round_theta"])
                 if match:
