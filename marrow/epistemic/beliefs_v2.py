@@ -572,23 +572,30 @@ class RegimeSwitchingTrustEngine(AdaptiveTrustEngine):
 
 
 class HybridTrustEngine(AdaptiveTrustEngine):
-    """Sticky Bayesian Model Averaging over Sticky-HMM and Adams-MacKay BOCPD + Phi collusion filter."""
+    """Sticky Bayesian Model Averaging over Sticky-HMM, Adams-MacKay BOCPD, and Minimax Hedge + Phi collusion filter."""
 
     def __init__(self, prior_prob=0.5, hmm_switch_prior=0.10, bocpd_hazard=0.08, model_stickiness=0.98):
         super().__init__(prior_prob=prior_prob)
         self._hmm = RegimeSwitchingTrustEngine(prior_prob=prior_prob, switch_prior=hmm_switch_prior)
         self._bocpd = BOCPDTrustEngine(prior_prob=prior_prob, hazard=bocpd_hazard, max_run_length=48)
+        self._minimax = MinimaxTrustEngine(prior_prob=prior_prob)
         self._model_stickiness = float(model_stickiness)
-        self._hmm_weights = {}
+        self._hmm_weights = {}  # legacy 2-way compatibility
+        self._model_weights = {}  # source_id -> [w_hmm, w_bocpd, w_minimax]
 
     def record_claim(self, prop_id, source_id, claimed_bool, tick=None):
         super().record_claim(prop_id, source_id, claimed_bool, tick=tick)
         self._hmm.record_claim(prop_id, source_id, claimed_bool, tick=tick)
         self._bocpd.record_claim(prop_id, source_id, claimed_bool, tick=tick)
+        self._minimax.record_claim(prop_id, source_id, claimed_bool, tick=tick)
 
     def source_reliability(self, source_id):
-        w = self._hmm_weights.get(source_id, 0.5)
-        rel = w * self._hmm.source_reliability(source_id) + (1.0 - w) * self._bocpd.source_reliability(source_id)
+        w = self._model_weights.get(source_id, [0.4, 0.4, 0.2])
+        rel = (
+            w[0] * self._hmm.source_reliability(source_id)
+            + w[1] * self._bocpd.source_reliability(source_id)
+            + w[2] * self._minimax.source_reliability(source_id)
+        )
         return min(0.98, max(0.02, rel))
 
     def verify_against_reality(self, prop_id, true_bool):
@@ -607,17 +614,25 @@ class HybridTrustEngine(AdaptiveTrustEngine):
                 match = claimed == true_bool
                 th_h = self._hmm.source_reliability(sid)
                 th_b = self._bocpd.source_reliability(sid)
+                th_m = self._minimax.source_reliability(sid)
                 lh = th_h if match else (1.0 - th_h)
                 lb = th_b if match else (1.0 - th_b)
-                w = self._hmm_weights.get(sid, 0.5)
+                lm = th_m if match else (1.0 - th_m)
+                w = self._model_weights.get(sid, [0.4, 0.4, 0.2])
                 s = self._model_stickiness
-                wh = s * w + (1.0 - s) * (1.0 - w)
-                wb = 1.0 - wh
-                nh = wh * lh
-                nb = wb * lb
-                self._hmm_weights[sid] = nh / (nh + nb) if (nh + nb) > 0.0 else 0.5
+                mix = (1.0 - s) / 3.0
+                wh = (s * w[0] + mix) * lh
+                wb = (s * w[1] + mix) * lb
+                wm = (s * w[2] + mix) * lm
+                tot = wh + wb + wm
+                if tot > 0.0:
+                    self._model_weights[sid] = [wh / tot, wb / tot, wm / tot]
+                else:
+                    self._model_weights[sid] = [0.4, 0.4, 0.2]
+                self._hmm_weights[sid] = self._model_weights[sid][0]
             self._hmm.verify_against_reality(prop_id, true_bool)
             self._bocpd.verify_against_reality(prop_id, true_bool)
+            self._minimax.verify_against_reality(prop_id, true_bool)
             for sid, claimed in claims.items():
                 src = self._ensure_source(sid)
                 if claimed == true_bool:
@@ -634,17 +649,22 @@ class HybridTrustEngine(AdaptiveTrustEngine):
     def export_state(self):
         base = super().export_state()
         base["hmm_weights"] = dict(self._hmm_weights)
+        base["model_weights"] = {k: list(v) for k, v in self._model_weights.items()}
         base["hmm_state"] = self._hmm.export_state()
         base["bocpd_state"] = self._bocpd.export_state()
+        base["minimax_state"] = self._minimax.export_state()
         return base
 
     def load_state(self, state):
         super().load_state(state)
         self._hmm_weights = {k: float(v) for k, v in state.get("hmm_weights", {}).items()}
+        self._model_weights = {k: [float(x) for x in v] for k, v in state.get("model_weights", {}).items()}
         if "hmm_state" in state:
             self._hmm.load_state(state["hmm_state"])
         if "bocpd_state" in state:
             self._bocpd.load_state(state["bocpd_state"])
+        if "minimax_state" in state:
+            self._minimax.load_state(state["minimax_state"])
 
 
 class MinimaxTrustEngine(AdaptiveTrustEngine):
