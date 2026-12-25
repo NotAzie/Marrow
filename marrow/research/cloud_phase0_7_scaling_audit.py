@@ -38,13 +38,13 @@ def _unit_vsa(dim, rng):
     return [v / norm for v in vec]
 
 
-def audit_p5_hopfield_vsa_capacity(seeds=(11, 13, 17, 19, 23, 29), n_patterns=120):
+def audit_p5_hopfield_vsa_capacity(seeds=(11, 13, 17, 19, 23, 29), n_patterns=200):
     """Compare AssociativeHopfield cue-completion accuracy at vsa_dim=64 (old local cap) vs vsa_dim=512."""
     acc_512, acc_64 = [], []
     for s in seeds:
         for dim, out_list in ((512, acc_512), (64, acc_64)):
             rng = Rng(s)
-            hop = AssociativeHopfield(dim=dim, beta=8.0, max_patterns=max(256, n_patterns * 2))
+            hop = AssociativeHopfield(dim=dim, beta=8.0, max_patterns=max(512, n_patterns * 2))
             patterns = {}
             for i in range(n_patterns):
                 vec = _unit_vsa(dim, rng)
@@ -55,9 +55,9 @@ def audit_p5_hopfield_vsa_capacity(seeds=(11, 13, 17, 19, 23, 29), n_patterns=12
             for i in range(n_patterns):
                 pid = f"pat_{i}"
                 full = patterns[pid]
-                # 65% masked query
-                cue = [full[j] if j < int(dim * 0.35) else 0.0 for j in range(dim)]
-                res = hop.recall(cue, top_k=1)
+                # 80% masked query
+                cue = [full[j] if j < int(dim * 0.20) else 0.0 for j in range(dim)]
+                res = hop.complete(cue, steps=2, top_k=1)["matches"]
                 if res and res[0]["id"] == pid:
                     hits += 1
             out_list.append(hits / n_patterns)
