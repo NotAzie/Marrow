@@ -35,11 +35,11 @@ Deductive / SMT & \textbf{Emerging} & Z3 checks finite causal hazard axioms and 
 Causal & \textbf{Emerging} & CMH + Fisher exact ATE with Z3 hazard strata; assumes observed confounders \\
 Counterfactual & \textbf{Emerging} & Pearl Abduction--Action--Prediction in \code{CounterfactualEngine} (\code{30/30} on finite CausalLab replays; abstains \code{"unknown"} on unidentifiable exogenous latents) \\
 Probabilistic & \textbf{Emerging} & Log-odds Bayesian fusion + Adams--MacKay BOCPD + prequential Dirichlet predictions \\
-Temporal / Spatial & \textbf{Emerging} & \code{TemporalPerceptor} IOI/order, graph BFS, and SSP continuous Fourier coordinate binding \\
+Temporal / Spatial & \textbf{Emerging} & \code{TemporalSpatialReasoner} (Allen 13-relation Interval Algebra + 2D spatial cycle check), \code{TemporalPerceptor} IOI, SSP binding \\
 Inductive & \textbf{Emerging} & Prequential MDL backward elimination (\code{MDLAbstractor}) + operator $\Delta$-rules \\
 Natural Logic & \textbf{Emerging} & Morphological negation parity + Z3 numeric/temporal inequality contradiction checks (\code{0.8966} F1 on $24$ probes; \code{0.0} on out-of-lexicon open-world paraphrases) \\
-Abductive & \textbf{Absent (Tier~2)} & \code{CounterfactualEngine.abduce} solves fixed latent boolean variables; open-ended hypothesis/explanation generation outside candidate sets does not exist \\
-Analogical / Legal / Math & \textbf{Absent} & No general analogical structure mapping, statutory legal corpus reasoning, or symbolic algebra engine \\
+Abductive & \textbf{Emerging (Phase~8)} & \code{AbductiveReasoner} backward-chaining parsimony search with nogood pruning (generates $3+$ novel explanations; requires symbolic rule base) \\
+Analogical / Legal / Math & \textbf{Emerging (Phase~8)} & \code{AnalogicalMapper} (Gentner SME), \code{DeonticLegalReasoner} (\code{lex_specialis}), \code{MathematicalScientificReasoner} (Gaussian elimination + Shannon EIG) \\
 \bottomrule
 \end{tabularx}
 \end{table}
