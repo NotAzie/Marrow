@@ -5,6 +5,7 @@
 **Signature:**
 - `AbductiveReasoner(max_depth=8, default_cost=1.0)`
 - `AnalogicalMapper(beam_width=24)`
+- `CreativeSynthesizer(seed=7)`
 
 **Inputs:** Observation atoms, Horn/causal rules, integrity nogoods, and base/target relational edge graphs.
 

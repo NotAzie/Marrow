@@ -245,3 +245,118 @@ class AnalogicalMapper:
             "structural_score": round(float(best_score), 4),
             "candidate_inferences": inferences,
         }
+
+
+class CreativeSynthesizer:
+    """Phase 13 Quality-Diversity (MAP-Elites), Fauconnier-Turner Conceptual Blending & World-Model Operator Synthesis."""
+
+    def __init__(self, seed=7):
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise ValueError("seed must be an int")
+        self.seed = int(seed)
+        self._mapper = AnalogicalMapper(beam_width=24)
+
+    def map_elites_search(self, seeds_population, descriptor_fn, fitness_fn, mutate_fn=None, n_generations=30, seed=None):
+        """Maintain a Quality-Diversity MAP-Elites archive across behavioral descriptor niches."""
+        if not seeds_population:
+            raise ValueError("seeds_population must be non-empty")
+        from marrow.core.rng import Rng
+
+        rng = Rng(self.seed if seed is None else int(seed))
+        archive = {}
+
+        def _consider(cand):
+            desc = tuple(descriptor_fn(cand))
+            fit = float(fitness_fn(cand))
+            cur = archive.get(desc)
+            if cur is None or fit > cur["fitness"] + 1e-12:
+                archive[desc] = {"candidate": cand, "fitness": round(fit, 6), "descriptor": desc}
+
+        for c in seeds_population:
+            _consider(c)
+
+        if mutate_fn is not None and int(n_generations) > 0:
+            for _ in range(int(n_generations)):
+                if not archive:
+                    break
+                keys = sorted(archive.keys())
+                parent = archive[rng.choice(keys)]["candidate"]
+                child = mutate_fn(parent, rng)
+                _consider(child)
+
+        qd_score = round(sum(max(0.0, rec["fitness"]) for rec in archive.values()), 6)
+        best = max(archive.values(), key=lambda r: (r["fitness"], r["descriptor"]))
+        frontier = sorted(archive.values(), key=lambda r: (-r["fitness"], r["descriptor"]))
+        return {
+            "archive": {str(k): v for k, v in sorted(archive.items())},
+            "niches_filled": len(archive),
+            "qd_score": qd_score,
+            "best_overall": best,
+            "frontier": frontier,
+        }
+
+    def blend_concepts(self, space_a, space_b):
+        """Synthesize a Fauconnier-Turner conceptual blend from two relational edge spaces."""
+        mapping = self._mapper.map(space_a, space_b)
+        b2t = mapping["entity_map"]
+        norm_a = AnalogicalMapper._norm_edges(space_a)
+        norm_b = AnalogicalMapper._norm_edges(space_b)
+
+        generic_edges = [m["target"] for m in mapping["matched_edges"]]
+        blended = set(norm_b)
+        emergent = []
+        for rel, args in norm_a:
+            proj = tuple(b2t.get(a, f"blend_{a}") for a in args)
+            edge = (rel, proj)
+            if edge not in blended:
+                blended.add(edge)
+                emergent.append(edge)
+
+        total_edges = max(1, len(blended))
+        coherence = round((len(generic_edges) + 0.5 * len(emergent)) / total_edges, 6)
+        return {
+            "entity_map": b2t,
+            "generic_edges": sorted(set(generic_edges)),
+            "novel_emergent_edges": sorted(set(emergent)),
+            "blended_edges": sorted(blended),
+            "structural_coherence": coherence,
+        }
+
+    def synthesize_composite_operators(self, world_model, min_gain=0.1):
+        """Compose grounded 2-step composite operators from learned `UnifiedWorldModel._operator_transitions`."""
+        ops = sorted(getattr(world_model, "_operator_transitions", {}).items())
+        composites = []
+        seen_pairs = set()
+        for (act1, req1, eff1), meta1 in ops:
+            if int(meta1.get("solved_hits", 0)) >= 1 or not eff1:
+                continue
+            eff1_map = dict(eff1)
+            for (act2, req2, eff2), meta2 in ops:
+                if act1 == act2 or (act1, act2) in seen_pairs or not req2:
+                    continue
+                req2_map = dict(req2)
+                # op1 must satisfy at least one precondition of op2 without contradicting others
+                satisfied = [k for k, v in req2_map.items() if eff1_map.get(k) == v]
+                conflict = any(k in eff1_map and eff1_map[k] != v for k, v in req2_map.items())
+                if not satisfied or conflict:
+                    continue
+                net_req = dict(req1)
+                for rk, rv in req2_map.items():
+                    if rk not in eff1_map:
+                        net_req[rk] = rv
+                net_eff = dict(eff1_map)
+                net_eff.update(dict(eff2))
+                mean_r1 = float(meta1.get("reward_sum", 0.0)) / max(1, int(meta1.get("hits", 1)))
+                mean_r2 = float(meta2.get("reward_sum", 0.0)) / max(1, int(meta2.get("hits", 1)))
+                tot_r = round(mean_r1 + mean_r2, 6)
+                if tot_r >= float(min_gain) or int(meta2.get("solved_hits", 0)) >= 1:
+                    seen_pairs.add((act1, act2))
+                    composites.append({
+                        "sequence": [act1, act2],
+                        "net_req": tuple(sorted(net_req.items())),
+                        "net_eff": tuple(sorted(net_eff.items())),
+                        "expected_reward": tot_r,
+                        "reaches_solve": int(meta2.get("solved_hits", 0)) >= 1,
+                    })
+        composites.sort(key=lambda c: (-int(c["reaches_solve"]), -c["expected_reward"], c["sequence"]))
+        return composites

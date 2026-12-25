@@ -549,6 +549,7 @@ SIGNATURES = {
     "reasoning/abduction_analogy.py": {
         "AbductiveReasoner": ("max_depth", "default_cost"),
         "AnalogicalMapper": ("beam_width",),
+        "CreativeSynthesizer": ("seed",),
     },
     "reasoning/formal_hybrid.py": {
         "TemporalSpatialReasoner": (),

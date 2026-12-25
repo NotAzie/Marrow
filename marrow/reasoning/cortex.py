@@ -1,6 +1,6 @@
 """Phase 8 Unified ReasoningCortex combining symbolic deduction/abduction/analogy/temporal/deontic/math with neural confidence. Contract: contracts/reasoning/cortex.md"""
 
-from marrow.reasoning.abduction_analogy import AbductiveReasoner, AnalogicalMapper
+from marrow.reasoning.abduction_analogy import AbductiveReasoner, AnalogicalMapper, CreativeSynthesizer
 from marrow.reasoning.formal_hybrid import (
     DeonticLegalReasoner,
     MathematicalScientificReasoner,
@@ -14,6 +14,7 @@ class ReasoningCortex:
     def __init__(self, max_abduction_depth=8, beam_width=24):
         self.abducer = AbductiveReasoner(max_depth=int(max_abduction_depth))
         self.analogy = AnalogicalMapper(beam_width=int(beam_width))
+        self.creative = CreativeSynthesizer()
         self.temporal_spatial = TemporalSpatialReasoner()
         self.legal = DeonticLegalReasoner()
         self.math_science = MathematicalScientificReasoner()

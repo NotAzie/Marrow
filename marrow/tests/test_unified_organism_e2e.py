@@ -1623,6 +1623,46 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
         self.assertEqual(dlr.arbitrate_moral_dilemma([], [], impacts, fairness_mode="nash_welfare")["action"], "fair_balanced")
         self.assertEqual(dlr.arbitrate_moral_dilemma([], [], impacts, fairness_mode="utilitarian", min_stakeholder_floor=-2.0)["action"], "fair_balanced")
 
+    def test_phase13_creative_map_elites_blending_and_operator_synthesis(self):
+        from marrow.epistemic.unified_world import UnifiedWorldModel
+        from marrow.reasoning.abduction_analogy import CreativeSynthesizer
+
+        cs = CreativeSynthesizer(seed=11)
+
+        # 1. MAP-Elites Quality-Diversity discovers multiple niches across generations.
+        def desc(x):
+            return (min(3, x[0] // 2), min(3, x[1] // 2))
+
+        def fit(x):
+            return 10.0 - abs(x[0] - 4) - abs(x[1] - 4) + 0.1 * (x[0] + x[1])
+
+        def mut(x, rng):
+            return (max(0, min(7, x[0] + rng.choice([-1, 0, 1]))), max(0, min(7, x[1] + rng.choice([-1, 0, 1]))))
+
+        qd = cs.map_elites_search([(0, 0)], desc, fit, mutate_fn=mut, n_generations=60, seed=11)
+        self.assertGreaterEqual(qd["niches_filled"], 6)
+        self.assertGreater(qd["qd_score"], 40.0)
+
+        # 2. Fauconnier-Turner conceptual blending projects emergent relations.
+        solar = [("absorbs", ("photon", "panel")), ("generates", ("panel", "current")), ("stores", ("current", "battery"))]
+        bio = [("absorbs", ("light", "leaf")), ("generates", ("leaf", "sugar")), ("feeds", ("sugar", "cell"))]
+        blend = cs.blend_concepts(solar, bio)
+        self.assertGreaterEqual(len(blend["generic_edges"]), 2)
+        self.assertGreaterEqual(len(blend["novel_emergent_edges"]), 1)
+        self.assertGreater(blend["structural_coherence"], 0.5)
+
+        # 3. Grounded composite operator synthesis from learned UnifiedWorldModel.
+        wm = UnifiedWorldModel()
+        wm._operator_transitions = {
+            ("prep_key", (), (("has_key", "true"),)): {"hits": 2, "reward_sum": 0.0, "solved_hits": 0},
+            ("open_vault", (("has_key", "true"),), (("solved", "true"),)): {"hits": 2, "reward_sum": 20.0, "solved_hits": 2},
+            ("bad_reset", (), (("has_key", "false"),)): {"hits": 2, "reward_sum": 0.0, "solved_hits": 0},
+        }
+        comps = cs.synthesize_composite_operators(wm)
+        self.assertEqual(len(comps), 1)
+        self.assertEqual(comps[0]["sequence"], ["prep_key", "open_vault"])
+        self.assertTrue(comps[0]["reaches_solve"])
+
 
 if __name__ == "__main__":
     unittest.main()
