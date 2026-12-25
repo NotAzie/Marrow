@@ -33,6 +33,7 @@ class UnifiedActiveInferencePlanner:
         self._metacog_conf_sum = 0.0
         self._metacog_acc_sum = 0.0
         self._metacog_ema_error = 0.0
+        self._normative_audit = []
 
     def export_state(self):
         return {
@@ -225,11 +226,48 @@ class UnifiedActiveInferencePlanner:
             raise ValueError("legal_actions must be non-empty")
         context = dict(context or {})
         norm_rules = context.get("normative_rules")
+        norm_facts = set(str(f) for f in (context.get("normative_facts") or ()))
+        world_model_pre = context.get("world_model")
         if norm_rules:
             from marrow.reasoning.formal_hybrid import DeonticLegalReasoner
 
-            norm_eval = DeonticLegalReasoner().evaluate(context.get("normative_facts", ()), norm_rules, legal_actions)
-            allowed_norm = [a for a in legal_actions if norm_eval.get(str(a), {}).get("allowed", True)]
+            norm_eval = DeonticLegalReasoner().evaluate(norm_facts, norm_rules, legal_actions)
+            effect_forbidden = {}
+            if world_model_pre is not None:
+                pre_feats = extract_factored_features(observation)
+                effect_rules = [
+                    r for r in norm_rules
+                    if isinstance(r.get("forbids_effects"), dict)
+                    and str(r.get("modality", "forbidden")).lower() == "forbidden"
+                    and frozenset(str(c) for c in (r.get("when") or ())).issubset(norm_facts)
+                ]
+                for act in legal_actions:
+                    branches = world_model_pre.simulate_outcomes(pre_feats, act)
+                    for r in effect_rules:
+                        thresh = float(r.get("effect_threshold", 0.15))
+                        forb = r["forbids_effects"]
+                        prob_bad = sum(
+                            float(p)
+                            for p, eff in branches
+                            if all(str(eff.get(fk)) == str(fv) for fk, fv in forb.items())
+                        )
+                        if prob_bad >= thresh:
+                            effect_forbidden[str(act)] = str(r.get("id", "effect_forbid"))
+                            break
+
+            allowed_norm = [
+                a for a in legal_actions
+                if norm_eval.get(str(a), {}).get("allowed", True) and str(a) not in effect_forbidden
+            ]
+            blocked_list = [str(a) for a in legal_actions if a not in allowed_norm]
+            if blocked_list:
+                self._normative_audit.append({
+                    "step": int(getattr(observation, "step", 0)),
+                    "blocked": blocked_list,
+                    "effect_blocked": dict(effect_forbidden),
+                })
+                if len(self._normative_audit) > 64:
+                    self._normative_audit = self._normative_audit[-64:]
             if not allowed_norm:
                 return {
                     "action": None,

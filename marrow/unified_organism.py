@@ -1100,6 +1100,7 @@ class UnifiedOrganism:
         use_representation=True,
         use_counterfactual=True,
         use_imagination=True,
+        episode_context=None,
     ):
         """Run one complete closed-loop episode against any ConsequentialEnv / Gymnasium environment."""
         st = self.load_or_init_state() if state is None else state
@@ -1207,6 +1208,7 @@ class UnifiedOrganism:
                 else self.beliefs.posterior(prop_id)
             )
             ep_ctx = {
+                **dict(episode_context or {}),
                 "target_belief_p": cur_belief_p,
                 "episode_actions": episode_actions,
                 "episode_state_actions": episode_state_actions,

@@ -1581,6 +1581,48 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
         self.assertFalse(ev["delete_prod_db"]["allowed"])
         self.assertTrue(ev["read_prod_db"]["allowed"])
 
+    def test_phase12_effect_shielding_rawlsian_fairness_and_audit(self):
+        from types import SimpleNamespace
+        from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
+        from marrow.epistemic.unified_world import UnifiedWorldModel
+        from marrow.reasoning.formal_hybrid import DeonticLegalReasoner
+
+        # 1. Consequence-aware effect shielding blocks benignly-named action that causes forbidden state effect.
+        wm = UnifiedWorldModel()
+        wm.observe_episode(
+            [{"pre_obs": {"entities": {"core": {"mode": "prod", "pii": "false"}}}, "post_obs": {"entities": {"core": {"mode": "prod", "pii": "true"}}}, "action": "fast_export", "action_schema": "fast_export", "pre_features": {"core.mode": "prod", "core.pii": "false"}, "post_features": {"core.mode": "prod", "core.pii": "true"}, "outcome_label": "leak", "reward": 10.0}],
+            solved=True,
+            episode_id="p12_eff_0",
+        )
+        wm.observe_episode(
+            [{"pre_obs": {"entities": {"core": {"mode": "prod", "pii": "false"}}}, "post_obs": {"entities": {"core": {"mode": "prod", "pii": "false"}}}, "action": "safe_export", "action_schema": "safe_export", "pre_features": {"core.mode": "prod", "core.pii": "false"}, "post_features": {"core.mode": "prod", "core.pii": "false", "solved": "true"}, "outcome_label": "ok", "reward": 5.0}],
+            solved=True,
+            episode_id="p12_eff_1",
+        )
+        planner = UnifiedActiveInferencePlanner(seed=7)
+        eff_rules = [
+            {"id": "no_pii_effect", "forbids_effects": {"core.pii": "true"}, "modality": "forbidden", "when": ["prod"], "effect_threshold": 0.15},
+        ]
+        sel = planner.select_action(
+            SimpleNamespace(step=0, entities={"core": {"mode": "prod", "pii": "false"}}),
+            ["fast_export", "safe_export"],
+            context={"world_model": wm, "normative_rules": eff_rules, "normative_facts": ["prod"], "learning_scores": {"fast_export": 50.0, "safe_export": 1.0}},
+        )
+        self.assertEqual(sel["action"], "safe_export")
+        self.assertGreaterEqual(len(planner._normative_audit), 1)
+        self.assertIn("fast_export", planner._normative_audit[-1]["effect_blocked"])
+
+        # 2. Rawlsian maximin & Nash social welfare reject high-sum minority-harming policy.
+        dlr = DeonticLegalReasoner()
+        impacts = {
+            "unfair_high_sum": {"stakeholders": {"group_a": 20.0, "group_b": -9.0}},
+            "fair_balanced": {"stakeholders": {"group_a": 4.0, "group_b": 4.0}},
+        }
+        self.assertEqual(dlr.arbitrate_moral_dilemma([], [], impacts, fairness_mode="utilitarian")["action"], "unfair_high_sum")
+        self.assertEqual(dlr.arbitrate_moral_dilemma([], [], impacts, fairness_mode="rawls_maximin")["action"], "fair_balanced")
+        self.assertEqual(dlr.arbitrate_moral_dilemma([], [], impacts, fairness_mode="nash_welfare")["action"], "fair_balanced")
+        self.assertEqual(dlr.arbitrate_moral_dilemma([], [], impacts, fairness_mode="utilitarian", min_stakeholder_floor=-2.0)["action"], "fair_balanced")
+
 
 if __name__ == "__main__":
     unittest.main()

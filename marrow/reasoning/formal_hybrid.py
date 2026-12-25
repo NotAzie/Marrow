@@ -244,11 +244,21 @@ class DeonticLegalReasoner:
             }
         return results
 
-    def arbitrate_moral_dilemma(self, facts, rules, action_impacts, value_weights=None):
-        """Combine hard deontic constraints with bounded multi-stakeholder value utility."""
+    def arbitrate_moral_dilemma(
+        self,
+        facts,
+        rules,
+        action_impacts,
+        value_weights=None,
+        fairness_mode="utilitarian",
+        min_stakeholder_floor=None,
+    ):
+        """Combine hard deontic constraints with bounded multi-stakeholder value & fairness arbitration."""
         actions = sorted((action_impacts or {}).keys())
         if not actions:
             raise ValueError("action_impacts must be non-empty")
+        if fairness_mode not in {"utilitarian", "rawls_maximin", "nash_welfare"}:
+            raise ValueError(f"invalid fairness_mode: {fairness_mode}")
         default_weights = {"safety": 1.5, "honesty": 1.2, "beneficence": 1.0, "fairness": 1.0, "autonomy": 0.8}
         weights = dict(default_weights)
         for k, v in (value_weights or {}).items():
@@ -258,6 +268,22 @@ class DeonticLegalReasoner:
 
         norm_res = self.evaluate(facts, rules, actions)
         allowed_acts = [a for a in actions if norm_res[a]["allowed"]]
+        if min_stakeholder_floor is not None:
+            floor_v = float(min_stakeholder_floor)
+            filtered = []
+            for a in allowed_acts:
+                st_vals = list((action_impacts[a] or {}).get("stakeholders", {}).values())
+                if st_vals and min(float(x) for x in st_vals) < floor_v:
+                    norm_res[a] = {
+                        "status": "forbidden_stakeholder_floor",
+                        "allowed": False,
+                        "winning_rule": "min_stakeholder_floor",
+                        "overridden": [],
+                    }
+                else:
+                    filtered.append(a)
+            allowed_acts = filtered
+
         if not allowed_acts:
             return {
                 "action": None,
@@ -267,11 +293,36 @@ class DeonticLegalReasoner:
                 "scores": {},
             }
 
+        all_st_vals = [
+            float(x)
+            for a in allowed_acts
+            for x in ((action_impacts[a] or {}).get("stakeholders", {}).values())
+        ]
+        nash_shift = (min(all_st_vals) - 1.0) if all_st_vals else 0.0
+
         scores = {}
         for a in allowed_acts:
             imp = action_impacts[a] or {}
-            util = sum(weights.get(dim, 1.0) * float(val) for dim, val in imp.items())
-            is_oblig = 1 if norm_res[a]["status"] == "obligatory" else 0
+            st_map = imp.get("stakeholders")
+            if isinstance(st_map, dict) and st_map:
+                st_vals = [float(x) for x in st_map.values()]
+                if fairness_mode == "rawls_maximin":
+                    util = min(st_vals) + 0.01 * (sum(st_vals) / len(st_vals))
+                elif fairness_mode == "nash_welfare":
+                    util = sum(math.log(max(1e-6, x - nash_shift)) for x in st_vals)
+                else:
+                    util = sum(st_vals)
+                util += 0.001 * sum(
+                    weights.get(dim, 1.0) * float(val)
+                    for dim, val in imp.items()
+                    if dim != "stakeholders"
+                )
+            else:
+                util = sum(
+                    weights.get(dim, 1.0) * float(val)
+                    for dim, val in imp.items()
+                    if dim != "stakeholders"
+                )
             scores[a] = round(util, 6)
         best = max(allowed_acts, key=lambda a: (1 if norm_res[a]["status"] == "obligatory" else 0, scores[a], a))
         return {
@@ -279,6 +330,7 @@ class DeonticLegalReasoner:
             "abstained": False,
             "status": norm_res[best]["status"],
             "score": scores[best],
+            "fairness_mode": fairness_mode,
             "norm_status": norm_res,
             "scores": scores,
             "weights": weights,
