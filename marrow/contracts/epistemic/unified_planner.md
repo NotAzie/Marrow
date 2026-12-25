@@ -1,6 +1,6 @@
 # epistemic/unified_planner.py
 
-**Purpose:** Select actions via domain-general Horizon-2 Belief-Space Expected Free Energy (`E[U] + lambda * EIG - Risk`) over learned `UnifiedWorldModel` transition operators and sensors without domain-specific verb rules.
+**Purpose:** Select actions via domain-general belief-space Expected Free Energy (`E[U] + lambda * EIG - Risk`) over learned `UnifiedWorldModel` precondition-effect operators, SMDP macro-options, continuous epistemic variance, and Markov-blanket sensors without domain-specific verb rules.
 
 **Signature:**
 - `UnifiedActiveInferencePlanner(epistemic_weight=60.0, shrinkage_c=0.12, risk_penalty=150.0, seed=7)` with `select_action(observation, legal_actions, context=None)`

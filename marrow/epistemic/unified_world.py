@@ -1,11 +1,265 @@
-"""Unified Factored Structural Transition, Markov-Blanket Sensor-MI, and Causal World Model. Contract: contracts/epistemic/unified_world.md"""
+"""Unified Factored Structural Transition, Continuous Dynamics, HMM Belief, and Causal World Model. Contract: contracts/epistemic/unified_world.md"""
 
+import heapq
 import math
-from collections import defaultdict
+from collections import defaultdict, deque
 
+from marrow.core.rng import Rng
 from marrow.epistemic.abstraction import MDLAbstractor
 from marrow.epistemic.causal import CausalModel
 from marrow.epistemic.hypotheses import HypothesisEngine, _obs_domain_tag, extract_action_schema, extract_factored_features
+
+
+_HAZARD_OUTCOMES = ("destroyed", "terminal_failure", "fatal", "hazard", "ruptured")
+
+
+def _parse_float(val):
+    """Return finite float for numeric scalars, ignoring booleans and non-numeric strings."""
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, str):
+        s = val.strip()
+        if not s or s in ("True", "False", "true", "false"):
+            return None
+        try:
+            f = float(s)
+        except ValueError:
+            return None
+    else:
+        try:
+            f = float(val)
+        except (TypeError, ValueError):
+            return None
+    return f if math.isfinite(f) else None
+
+
+def _extract_numeric_map(features):
+    out = {}
+    for k, v in (features or {}).items():
+        if k == "action.arg":
+            continue
+        fv = _parse_float(v)
+        if fv is not None:
+            out[str(k)] = fv
+    return out
+
+
+class _ContinuousDynamicsEnsemble:
+    """Pure-stdlib bootstrap Ridge-RLS ensemble separating epistemic vs aleatoric uncertainty."""
+
+    def __init__(self, n_heads=5, ridge=0.25, max_dims=20, seed=17):
+        self.n_heads = max(2, int(n_heads))
+        self.ridge = float(ridge)
+        self.max_dims = int(max_dims)
+        self.rng = Rng(seed)
+        self._verbs = {}
+
+    def _ensure_verb(self, verb, new_keys):
+        rec = self._verbs.get(verb)
+        if rec is None:
+            keys = sorted(new_keys)[: self.max_dims]
+            d = len(keys)
+            dim_in = d + 1
+            inv_lam = 1.0 / self.ridge
+            heads = []
+            for _ in range(self.n_heads):
+                P = [[inv_lam if i == j else 0.0 for j in range(dim_in)] for i in range(dim_in)]
+                W = [[0.0] * dim_in for _ in range(d)]
+                heads.append({"P": P, "W": W})
+            rec = {
+                "keys": keys,
+                "heads": heads,
+                "ale_var": [1e-4] * d,
+                "err_ema": [1e-4] * d,
+                "n_obs": 0,
+            }
+            self._verbs[verb] = rec
+            return rec
+
+        existing = set(rec["keys"])
+        add = [k for k in sorted(new_keys) if k not in existing]
+        if add and len(rec["keys"]) < self.max_dims:
+            add = add[: self.max_dims - len(rec["keys"])]
+            old_d = len(rec["keys"])
+            new_d = old_d + len(add)
+            old_in = old_d + 1
+            new_in = new_d + 1
+            inv_lam = 1.0 / self.ridge
+            # Insert new numeric columns cleanly before the trailing bias index.
+            for h in rec["heads"]:
+                old_P = h["P"]
+                new_P = [[0.0] * new_in for _ in range(new_in)]
+                for i in range(old_d):
+                    for j in range(old_d):
+                        new_P[i][j] = old_P[i][j]
+                    new_P[i][new_in - 1] = old_P[i][old_in - 1]
+                    new_P[new_in - 1][i] = old_P[old_in - 1][i]
+                new_P[new_in - 1][new_in - 1] = old_P[old_in - 1][old_in - 1]
+                for i in range(old_d, new_d):
+                    new_P[i][i] = inv_lam
+                h["P"] = new_P
+                new_W = []
+                for row in h["W"]:
+                    new_W.append(row[:old_d] + [0.0] * len(add) + [row[-1]])
+                for _ in add:
+                    new_W.append([0.0] * new_in)
+                h["W"] = new_W
+            rec["keys"].extend(add)
+            rec["ale_var"].extend([1e-4] * len(add))
+            rec["err_ema"].extend([1e-4] * len(add))
+        return rec
+
+    def _phi(self, num_map, keys):
+        return [num_map.get(k, 0.0) for k in keys] + [1.0]
+
+    def _poisson_one(self):
+        # Exact Knuth Poisson(1) draw using seeded Rng, capped at 3 for stability.
+        thresh = math.exp(-1.0)
+        k = 0
+        p = 1.0
+        while k < 3:
+            k += 1
+            p *= self.rng.float()
+            if p <= thresh:
+                break
+        return k - 1
+
+    def observe(self, verb, pre_feats, post_feats):
+        pre_num = _extract_numeric_map(pre_feats)
+        post_num = _extract_numeric_map(post_feats)
+        shared = sorted(k for k in pre_num if k in post_num)
+        if not shared:
+            return None
+        rec = self._ensure_verb(verb, shared)
+        keys = rec["keys"]
+        d = len(keys)
+        if d == 0:
+            return None
+        phi = self._phi(pre_num, keys)
+        target = [post_num.get(k, pre_num.get(k, 0.0)) - pre_num.get(k, 0.0) for k in keys]
+
+        # Score prequential prediction BEFORE updating weights.
+        pred_before = self.predict(verb, pre_feats)
+        if pred_before is not None:
+            lr_err = 0.15 if rec["n_obs"] >= 6 else 0.35
+            for idx, k in enumerate(keys):
+                if k not in pre_num or k not in post_num:
+                    continue
+                mu_next = pred_before["mean_next"].get(k, pre_num[k])
+                sq_err = (post_num[k] - mu_next) ** 2
+                epi_v = pred_before["epistemic_var"].get(k, 0.0)
+                rec["err_ema"][idx] = (1.0 - lr_err) * rec["err_ema"][idx] + lr_err * sq_err
+                rec["ale_var"][idx] = max(1e-6, rec["err_ema"][idx] - epi_v)
+
+        dim_in = d + 1
+        for head in rec["heads"]:
+            repeats = self._poisson_one()
+            if repeats == 0 and rec["n_obs"] == 0:
+                repeats = 1
+            P = head["P"]
+            W = head["W"]
+            for _ in range(repeats):
+                P_phi = [sum(P[i][j] * phi[j] for j in range(dim_in)) for i in range(dim_in)]
+                denom = 1.0 + sum(phi[i] * P_phi[i] for i in range(dim_in))
+                if denom <= 1e-12:
+                    continue
+                k_gain = [v / denom for v in P_phi]
+                for out_i in range(d):
+                    pred_i = sum(W[out_i][j] * phi[j] for j in range(dim_in))
+                    err_i = target[out_i] - pred_i
+                    w_row = W[out_i]
+                    for j in range(dim_in):
+                        w_row[j] += k_gain[j] * err_i
+                for i in range(dim_in):
+                    ki = k_gain[i]
+                    p_row = P[i]
+                    for j in range(dim_in):
+                        p_row[j] -= ki * P_phi[j]
+        rec["n_obs"] += 1
+        return pred_before
+
+    def predict(self, verb, pre_feats):
+        rec = self._verbs.get(verb)
+        if rec is None or rec["n_obs"] == 0 or not rec["keys"]:
+            return None
+        pre_num = _extract_numeric_map(pre_feats)
+        keys = rec["keys"]
+        d = len(keys)
+        dim_in = d + 1
+        phi = self._phi(pre_num, keys)
+
+        mean_next = {}
+        epi_var = {}
+        ale_var = {}
+        tot_std = {}
+        m_count = len(rec["heads"])
+        for out_i, k in enumerate(keys):
+            if k not in pre_num:
+                continue
+            head_preds = [
+                sum(h["W"][out_i][j] * phi[j] for j in range(dim_in))
+                for h in rec["heads"]
+            ]
+            mu_delta = sum(head_preds) / m_count
+            var_heads = sum((p - mu_delta) ** 2 for p in head_preds) / max(1, m_count - 1)
+            # Ridge leverage captures epistemic distance in sparsely observed/OOD feature directions.
+            P0 = rec["heads"][0]["P"]
+            lev = max(0.0, sum(phi[i] * sum(P0[i][j] * phi[j] for j in range(dim_in)) for i in range(dim_in)))
+            ale_v = rec["ale_var"][out_i]
+            epi_v = max(var_heads, 0.25 * max(ale_v, 1e-4) * lev)
+            if rec["n_obs"] < 3:
+                epi_v = max(epi_v, 0.5 * (1.0 + lev))
+            mean_next[k] = pre_num[k] + mu_delta
+            epi_var[k] = epi_v
+            ale_var[k] = ale_v
+            tot_std[k] = math.sqrt(max(1e-8, epi_v + ale_v))
+        if not mean_next:
+            return None
+        return {
+            "mean_next": mean_next,
+            "epistemic_var": epi_var,
+            "aleatoric_var": ale_var,
+            "total_std": tot_std,
+            "total_epistemic_std": math.sqrt(sum(epi_var.values()) / max(1, len(epi_var))),
+            "total_aleatoric_std": math.sqrt(sum(ale_var.values()) / max(1, len(ale_var))),
+            "n_obs": rec["n_obs"],
+        }
+
+
+class _LatentHMMFilter:
+    """Online 2-state Bayesian HMM filter for dynamic mid-episode POMDP latent states."""
+
+    def __init__(self, stay_prob=0.98):
+        self.default_stay = min(1.0, max(0.5, float(stay_prob)))
+        self.stay_prob = self.default_stay
+        self.belief = 0.5
+        self._last_llr = 0.0
+        self._switches_detected = 0
+
+    def reset(self, prior_p=0.5, stay_prob=None):
+        self.belief = min(1.0 - 1e-6, max(1e-6, float(prior_p)))
+        self.stay_prob = self.default_stay if stay_prob is None else min(1.0, max(0.5, float(stay_prob)))
+        self._last_llr = 0.0
+        self._switches_detected = 0
+
+    def update(self, llr, stay_prob=None):
+        stay = self.stay_prob if stay_prob is None else min(1.0, max(0.5, float(stay_prob)))
+        llr = float(llr)
+        # Detect sharp mid-episode emission reversal and dynamically relax transition persistence.
+        if abs(llr) >= 0.75 and abs(self._last_llr) >= 0.75 and (llr * self._last_llr) < 0.0:
+            self._switches_detected += 1
+            if stay >= 0.99:
+                stay = 0.85
+                self.stay_prob = 0.85
+        # Symmetric 2-state Markov transition propagation: P(Z_t=1) = (2*stay - 1)*(b - 0.5) + 0.5.
+        b_pred = min(1.0 - 1e-6, max(1e-6, 0.5 + (2.0 * stay - 1.0) * (self.belief - 0.5)))
+        logit_pred = math.log(b_pred / (1.0 - b_pred))
+        post_logit = max(-20.0, min(20.0, logit_pred + llr))
+        self.belief = 1.0 / (1.0 + math.exp(-post_logit))
+        if abs(llr) >= 0.25:
+            self._last_llr = llr
+        return self.belief
+
 
 
 def _binary_entropy(p):
@@ -76,6 +330,16 @@ class UnifiedWorldModel:
         self._operator_transitions = {}
         self._sa_counts = defaultdict(int)
         self._verb_counts_by_dom = defaultdict(int)
+        # Phase 7 unified dynamics, hidden-state filter, object persistence, SMDP macros & calibration
+        self._cont_dynamics = _ContinuousDynamicsEnsemble()
+        self._hmm_filter = _LatentHMMFilter()
+        self._dom_hmm_stay = defaultdict(lambda: 0.99)
+        self._object_tracks = {}
+        self._macro_transitions = []
+        self._ep_raw_sequences = []
+        self._wm_disc_preq = []
+        self._wm_cont_preq = []
+        self._imagined_count = 0
 
     def clear_derived_state(self):
         """Clear trajectory-derived tables while retaining hypotheses and causal state."""
@@ -95,6 +359,15 @@ class UnifiedWorldModel:
         self._operator_transitions = {}
         self._sa_counts = defaultdict(int)
         self._verb_counts_by_dom = defaultdict(int)
+        self._cont_dynamics = _ContinuousDynamicsEnsemble()
+        self._hmm_filter = _LatentHMMFilter()
+        self._dom_hmm_stay = defaultdict(lambda: 0.99)
+        self._object_tracks = {}
+        self._macro_transitions = []
+        self._ep_raw_sequences = []
+        self._wm_disc_preq = []
+        self._wm_cont_preq = []
+        self._imagined_count = 0
 
     def _is_latent_domain(self, legal_actions=None, features=None):
         """Infer whether the active environment/legal-action set represents a latent-label decision domain."""
@@ -119,8 +392,9 @@ class UnifiedWorldModel:
         oracle=None,
         episode_id="ep",
         update_hypotheses=True,
+        is_intervention=True,
     ):
-        """Ingest one completed trajectory to update transitions, sensors, and alignments."""
+        """Ingest one completed trajectory to update transitions, continuous dynamics, sensors, and alignments."""
         oracle = dict(oracle or {})
         true_z = oracle.get("true_latent")
         if true_z is None:
@@ -142,6 +416,8 @@ class UnifiedWorldModel:
 
         # Record cluster-deduplicated sensor evidence once per (episode, verb, attr, ctx, val).
         seen_sensor_obs = set()
+        ep_seq = []
+        ep_dom_last = None
         for idx, step in enumerate(trajectory):
             verb = step["action_schema"]
             _, roles = extract_action_schema(step["action"])
@@ -149,19 +425,43 @@ class UnifiedWorldModel:
             pre_obs = step.get("pre_obs") or {}
             step_ents = pre_obs.get("entities", {}) if isinstance(pre_obs, dict) else getattr(pre_obs, "entities", {})
             step_dom = _obs_domain_tag(step_ents)
+            ep_dom_last = step_dom
             pre = step.get("pre_features", {})
             post = step.get("post_features", {})
             outcome = step["outcome_label"]
+            step_interv = bool(step.get("is_intervention", is_intervention))
 
-            if update_hypotheses:
+            # Strictly prequential discrete outcome calibration BEFORE observing this transition.
+            if update_hypotheses and pre_obs:
+                pre_pred = self.hypotheses.predict(pre_obs, step["action"])
+                if float(pre_pred.get("n_eff", 0.0)) >= 1.0:
+                    p_probs = pre_pred.get("probs") or {}
+                    top_lbl = max(p_probs.items(), key=lambda kv: kv[1])[0] if p_probs else None
+                    top_p = float(p_probs.get(top_lbl, 0.5)) if top_lbl is not None else 0.5
+                    correct_top = 1 if top_lbl == outcome else 0
+                    p_actual = float(p_probs.get(outcome, 0.0))
+                    brier = (1.0 - p_actual) ** 2
+                    self._wm_disc_preq.append((top_p, correct_top, brier))
                 self.hypotheses.observe_transition(
                     step["pre_obs"],
                     step["action"],
                     outcome,
                     episode_id=episode_id,
-                    is_intervention=True,
+                    is_intervention=step_interv,
                     tick=idx,
                 )
+
+            # Strictly prequential continuous numeric dynamics calibration & ensemble RLS update.
+            cont_pred = self._cont_dynamics.observe(verb, pre, post)
+            if cont_pred is not None and int(cont_pred.get("n_obs", 0)) >= 2:
+                post_num = _extract_numeric_map(post)
+                for k, mu in cont_pred["mean_next"].items():
+                    if k in post_num:
+                        sd = max(1e-6, float(cont_pred["total_std"].get(k, 1e-6)))
+                        err = post_num[k] - mu
+                        z_abs = abs(err) / sd
+                        self._wm_cont_preq.append((err, z_abs, 1 if z_abs <= 1.96 else 0, 1 if z_abs <= 1.0 else 0))
+
             pre_with_arg = {**pre, **({"action.arg": roles["arg"]} if "arg" in roles else {})}
             self._episodes.append({
                 "episode_id": episode_id,
@@ -169,7 +469,7 @@ class UnifiedWorldModel:
                 "action_schema": verb,
                 "pre_features": pre_with_arg,
                 "outcome_label": outcome,
-                "is_intervention": True,
+                "is_intervention": step_interv,
             })
             self._sa_counts[(verb, tuple(sorted((str(k), str(v)) for k, v in pre_with_arg.items())))] += 1
             self._verb_counts_by_dom[(step_dom, verb)] += 1
@@ -183,6 +483,7 @@ class UnifiedWorldModel:
             # Record domain-agnostic operator transition schema for Horizon-K BFS planning.
             changed = {k: str(v) for k, v in post.items() if k in pre and str(pre[k]) != str(v)}
             rew = float(step.get("reward", 0.0))
+            ep_seq.append((step["action"], dict(pre), changed, rew, outcome))
             is_sol = outcome == "solved"
             if changed or is_sol or rew >= 1.0:
                 op_written = {dk for dm in self._op_deltas.values() for dk in dm}
@@ -256,6 +557,19 @@ class UnifiedWorldModel:
                             if dedup_ctx not in seen_sensor_obs:
                                 seen_sensor_obs.add(dedup_ctx)
                                 self._sensor_counts[dedup_ctx[:3]][str(post_val)][z_idx] += 1.0
+
+        if ep_seq:
+            self._ep_raw_sequences.append({
+                "episode_id": episode_id,
+                "domain_tag": ep_dom_last,
+                "solved": bool(solved),
+                "is_intervention": bool(is_intervention),
+                "steps": ep_seq,
+            })
+            if len(self._ep_raw_sequences) > 256:
+                self._ep_raw_sequences = self._ep_raw_sequences[-256:]
+            if ep_dom_last is not None and self._hmm_filter._switches_detected > 0:
+                self._dom_hmm_stay[ep_dom_last] = min(self._dom_hmm_stay[ep_dom_last], 0.84)
 
         self._refresh_sensor_contexts()
 
@@ -421,7 +735,12 @@ class UnifiedWorldModel:
                 conf = tuple((det_keys or varying)[:1])
                 specs.append((verb, outcome, conf))
         causal_edges = self.causal.build_graph(self._episodes, specs)
-        return {"abstractions": abstractions, "causal_edges": causal_edges}
+        macro_opts = self._induce_macro_options()
+        return {
+            "abstractions": abstractions,
+            "causal_edges": causal_edges,
+            "macro_options": len(macro_opts),
+        }
 
     def _allowed_sensor_features(self, is_latent=None, dom_tag=None):
         """Return Markov-blanket + per-verb dominant-MI filtered sensor attributes when available."""
@@ -662,16 +981,23 @@ class UnifiedWorldModel:
                     return -90.0
         elif dec_rows:
             non_static = [k for k in cur_feats if k not in static_attrs]
-            if len(non_static) >= 2:
+            bool_ops = [k for k in non_static if str(cur_feats.get(k)) in ("True", "False")]
+            match_subset = bool_ops if len(bool_ops) >= 2 else non_static
+            if len(match_subset) >= 2:
                 exact_unmutated = [
                     r for r in dec_rows
-                    if all(str(r.get("pre_features", {}).get(k)) == str(cur_feats.get(k)) for k in non_static)
+                    if all(str(r.get("pre_features", {}).get(k)) == str(cur_feats.get(k)) for k in match_subset)
                 ]
                 if exact_unmutated:
                     s_u = sum(1 for r in exact_unmutated if r.get("outcome_label") == "solved")
                     w_u = sum(1 for r in exact_unmutated if r.get("outcome_label") == "wrong_submission")
                     if w_u >= 1 and s_u == 0:
                         return -90.0
+                    if s_u >= 1 and w_u == 0:
+                        return 95.0
+                elif bool_ops and abs(belief_p - 0.5) < 0.15:
+                    # Brand-new boolean precondition stratum never observed for this decision verb: do not leak prior failed marginals.
+                    return 0.0
 
         if abs(belief_p - 0.5) >= 0.15:
             return 200.0 * belief_p - 100.0
@@ -713,11 +1039,14 @@ class UnifiedWorldModel:
         return (tot_rew / tot_hits) if tot_hits > 0 else 0.0
 
     def empirical_hazard_risk(self, verb, pre_features):
-        """Estimate marginal hazard probability for `(verb, pre_features)` across episodes ignoring surface clutter."""
+        """Estimate marginal hazard probability for `(verb, pre_features)`, prioritizing interventional strata."""
         haz_outcomes = ("destroyed", "terminal_failure", "fatal", "hazard", "ruptured")
         rows = [r for r in self._episodes if r.get("action_schema") == verb]
         if not rows:
             return 0.0
+        int_rows = [r for r in rows if r.get("is_intervention", True)]
+        if len(int_rows) >= 2:
+            rows = int_rows
         # Check deterministic state-control keys (attributes written by safe state-prep operators) if present in pre_features.
         det_keys = sorted({
             dk
@@ -848,3 +1177,559 @@ class UnifiedWorldModel:
                     queue.append((nxt_items, path + [op_act]))
                     expansions += 1
         return None
+
+    # --- Phase 7 Unified World Model Capabilities ---
+
+    def reset_object_tracks(self):
+        """Clear episode-local physical object-persistence tracks."""
+        self._object_tracks = {}
+
+    def track_object_step(self, features, tick=0):
+        """Maintain Bayesian object-persistence state across temporary occlusion gaps."""
+        feats = dict(features or {})
+        coord_axes = ("x", "y", "z")
+        vel_map = {"x": "vx", "y": "vy", "z": "vz"}
+        by_obj = defaultdict(dict)
+        for k, v in feats.items():
+            if "." not in k:
+                continue
+            pref, attr = k.split(".", 1)
+            by_obj[pref][attr] = v
+
+        # First update tracks for visible objects; propagate velocity inertia under occlusion.
+        seen_prefixes = set()
+        for pref, attrs in by_obj.items():
+            seen_prefixes.add(pref)
+            is_occ = str(attrs.get("occluded", "False")).lower() in ("true", "1")
+            trk = self._object_tracks.setdefault(
+                pref,
+                {"pos": {}, "vel": {}, "last_seen_tick": int(tick), "occluded_steps": 0, "confidence": 1.0},
+            )
+            dt = max(1, int(tick) - int(trk["last_seen_tick"]))
+            has_visible_pos = any(
+                (ax in attrs and _parse_float(attrs[ax]) is not None)
+                for ax in coord_axes
+            ) and not is_occ
+
+            if has_visible_pos:
+                for ax in coord_axes:
+                    val = _parse_float(attrs.get(ax))
+                    if val is None:
+                        continue
+                    v_key = vel_map[ax]
+                    v_obs = _parse_float(attrs.get(v_key))
+                    if v_obs is not None:
+                        trk["vel"][ax] = v_obs
+                    elif ax in trk["pos"]:
+                        trk["vel"][ax] = (val - trk["pos"][ax]) / dt
+                    trk["pos"][ax] = val
+                trk["occluded_steps"] = 0
+                trk["confidence"] = 1.0
+                trk["last_seen_tick"] = int(tick)
+                feats[f"{pref}.persistence_conf"] = "1.0000"
+            elif trk["pos"]:
+                trk["occluded_steps"] += 1
+                trk["last_seen_tick"] = int(tick)
+                trk["confidence"] = max(0.05, 0.90 ** trk["occluded_steps"])
+                for ax in list(trk["pos"].keys()):
+                    trk["pos"][ax] = trk["pos"][ax] + trk["vel"].get(ax, 0.0) * dt
+                    feats[f"{pref}.{ax}"] = f"{trk['pos'][ax]:.4f}"
+                    if ax in trk["vel"]:
+                        feats[f"{pref}.{vel_map[ax]}"] = f"{trk['vel'][ax]:.4f}"
+                feats[f"{pref}.occluded_predicted"] = "True"
+                feats[f"{pref}.persistence_conf"] = f"{trk['confidence']:.4f}"
+
+        # Also propagate objects temporarily completely absent from observation dict while confidence stays high.
+        for pref, trk in list(self._object_tracks.items()):
+            if pref in seen_prefixes or not trk["pos"]:
+                continue
+            dt = max(1, int(tick) - int(trk["last_seen_tick"]))
+            trk["occluded_steps"] += 1
+            trk["last_seen_tick"] = int(tick)
+            trk["confidence"] = max(0.0, 0.90 ** trk["occluded_steps"])
+            if trk["confidence"] < 0.15:
+                continue
+            for ax in list(trk["pos"].keys()):
+                trk["pos"][ax] = trk["pos"][ax] + trk["vel"].get(ax, 0.0) * dt
+                feats[f"{pref}.{ax}"] = f"{trk['pos'][ax]:.4f}"
+            feats[f"{pref}.occluded_predicted"] = "True"
+            feats[f"{pref}.persistence_conf"] = f"{trk['confidence']:.4f}"
+        return feats
+
+    def predict_continuous(self, pre_features, action_or_verb):
+        """Predict numeric next state with separated epistemic vs aleatoric variance."""
+        verb = extract_action_schema(action_or_verb)[0] if " " in str(action_or_verb) else str(action_or_verb)
+        return self._cont_dynamics.predict(verb, pre_features)
+
+    def calibration_report(self):
+        """Return prequential discrete (Brier/ECE) and continuous (95%/68% CI coverage, RMSE) metrics."""
+        disc_n = len(self._wm_disc_preq)
+        if disc_n > 0:
+            disc_acc = sum(c for _, c, _ in self._wm_disc_preq) / disc_n
+            disc_brier = sum(b for _, _, b in self._wm_disc_preq) / disc_n
+            bins = [[] for _ in range(10)]
+            for p, c, _ in self._wm_disc_preq:
+                idx = min(9, max(0, int(float(p) * 10.0)))
+                bins[idx].append((float(p), float(c)))
+            disc_ece = 0.0
+            for b_rows in bins:
+                if b_rows:
+                    avg_p = sum(x[0] for x in b_rows) / len(b_rows)
+                    avg_c = sum(x[1] for x in b_rows) / len(b_rows)
+                    disc_ece += (len(b_rows) / disc_n) * abs(avg_p - avg_c)
+        else:
+            disc_acc, disc_brier, disc_ece = 0.0, 0.0, 0.0
+
+        cont_n = len(self._wm_cont_preq)
+        if cont_n > 0:
+            cont_rmse = math.sqrt(sum(e * e for e, _, _, _ in self._wm_cont_preq) / cont_n)
+            cont_z_rms = math.sqrt(sum(z * z for _, z, _, _ in self._wm_cont_preq) / cont_n)
+            cov95 = sum(c95 for _, _, c95, _ in self._wm_cont_preq) / cont_n
+            cov68 = sum(c68 for _, _, _, c68 in self._wm_cont_preq) / cont_n
+        else:
+            cont_rmse, cont_z_rms, cov95, cov68 = 0.0, 0.0, 0.0, 0.0
+
+        return {
+            "discrete_samples": disc_n,
+            "discrete_accuracy": round(disc_acc, 4),
+            "discrete_brier": round(disc_brier, 4),
+            "discrete_ece": round(disc_ece, 4),
+            "continuous_samples": cont_n,
+            "continuous_rmse": round(cont_rmse, 4),
+            "continuous_z_rms": round(cont_z_rms, 4),
+            "continuous_coverage_95": round(cov95, 4),
+            "continuous_coverage_68": round(cov68, 4),
+        }
+
+    def predict_intervention(self, pre_features, action, target_outcome="solved"):
+        """Predict P(target_outcome | do(action), pre_features) via interventional backdoor adjustment."""
+        verb = extract_action_schema(str(action))[0] if " " in str(action) else str(action)
+        rows = [r for r in self._episodes if r.get("action_schema") == verb]
+        int_rows = [r for r in rows if r.get("is_intervention", False)]
+        obs_rows = [r for r in rows if not r.get("is_intervention", False)]
+        obs_prob = (
+            sum(1 for r in obs_rows if r.get("outcome_label") == target_outcome) / len(obs_rows)
+            if obs_rows
+            else None
+        )
+
+        safety = self.causal.verify_action_safety(pre_features or {}, verb)
+        if not int_rows:
+            return {
+                "status": "observational_only" if obs_rows else "unknown",
+                "verb": verb,
+                "target_outcome": target_outcome,
+                "do_prob": None,
+                "observational_prob": obs_prob,
+                "int_support": 0,
+                "obs_support": len(obs_rows),
+                "safety": safety,
+            }
+
+        # Discover candidate backdoor confounder variables separating interventional strata.
+        conf_keys = []
+        for edge_verb, confs in getattr(self.causal, "_learned_hazard_rules", []):
+            if edge_verb == verb:
+                conf_keys.extend(str(c) for c in confs if c not in conf_keys)
+        if not conf_keys:
+            # Find boolean/discrete variables present in interventional records with 2..4 distinct values.
+            val_sets = defaultdict(set)
+            for r in self._episodes:
+                for k, v in (r.get("pre_features") or {}).items():
+                    if len(val_sets[k]) <= 4:
+                        val_sets[k].add(str(v))
+            conf_keys = sorted(k for k, vs in val_sets.items() if 2 <= len(vs) <= 3 and k in (pre_features or {}))[:1]
+
+        if conf_keys:
+            strata_probs = {}
+            matched_rows = [
+                r for r in int_rows
+                if all(str((r.get("pre_features") or {}).get(ck)) == str((pre_features or {}).get(ck)) for ck in conf_keys)
+            ]
+            for ck in conf_keys:
+                by_val = defaultdict(list)
+                for r in int_rows:
+                    by_val[str((r.get("pre_features") or {}).get(ck, "<missing>"))].append(
+                        1.0 if r.get("outcome_label") == target_outcome else 0.0
+                    )
+                for val, ys in by_val.items():
+                    strata_probs[f"{ck}={val}"] = sum(ys) / len(ys)
+            use_rows = matched_rows if matched_rows else int_rows
+            do_prob = sum(1.0 if r.get("outcome_label") == target_outcome else 0.0 for r in use_rows) / len(use_rows)
+            # Marginal ATE-style backdoor mean over confounder marginal distribution
+            all_strata_rows = self._episodes
+            tot_m = max(1, len(all_strata_rows))
+            marginal_do = 0.0
+            stratum_groups = defaultdict(list)
+            for r in all_strata_rows:
+                st_sig = tuple((ck, str((r.get("pre_features") or {}).get(ck, "<missing>"))) for ck in conf_keys)
+                stratum_groups[st_sig].append(r)
+            covered_w = 0.0
+            for st_sig, s_rows in stratum_groups.items():
+                i_match = [
+                    r for r in int_rows
+                    if all(str((r.get("pre_features") or {}).get(ck, "<missing>")) == val for ck, val in st_sig)
+                ]
+                if i_match:
+                    w = len(s_rows) / tot_m
+                    p_st = sum(1.0 if r.get("outcome_label") == target_outcome else 0.0 for r in i_match) / len(i_match)
+                    marginal_do += w * p_st
+                    covered_w += w
+            backdoor_marginal = (marginal_do / covered_w) if covered_w > 0 else do_prob
+            return {
+                "status": "causal_identified",
+                "verb": verb,
+                "target_outcome": target_outcome,
+                "do_prob": round(do_prob, 4),
+                "backdoor_marginal_prob": round(backdoor_marginal, 4),
+                "observational_prob": round(obs_prob, 4) if obs_prob is not None else None,
+                "confounder_keys": conf_keys,
+                "strata_probs": {k: round(v, 4) for k, v in strata_probs.items()},
+                "int_support": len(int_rows),
+                "obs_support": len(obs_rows),
+                "safety": safety,
+            }
+
+        do_prob = sum(1.0 if r.get("outcome_label") == target_outcome else 0.0 for r in int_rows) / len(int_rows)
+        return {
+            "status": "interventional_empirical",
+            "verb": verb,
+            "target_outcome": target_outcome,
+            "do_prob": round(do_prob, 4),
+            "observational_prob": round(obs_prob, 4) if obs_prob is not None else None,
+            "confounder_keys": [],
+            "int_support": len(int_rows),
+            "obs_support": len(obs_rows),
+            "safety": safety,
+        }
+
+    def reset_hidden_belief(self, prior_p=0.5, persist_prob=None, domain_tag=None):
+        """Reset dynamic POMDP hidden-state filter for a fresh episode."""
+        stay = persist_prob if persist_prob is not None else (
+            self._dom_hmm_stay.get(domain_tag, 0.99) if domain_tag is not None else 0.99
+        )
+        self._hmm_filter.reset(prior_p=prior_p, stay_prob=stay)
+        return self._hmm_filter.belief
+
+    def update_hidden_belief(self, pre_feats, action_or_verb, post_feats, transition_stay=None, dom_tag=None):
+        """Propagate latent POMDP HMM posterior one step using learned context-conditioned emissions."""
+        verb = extract_action_schema(str(action_or_verb))[0] if " " in str(action_or_verb) else str(action_or_verb)
+        llr = self.signal_log_likelihood_ratio(pre_feats, verb, post_feats, dom_tag=dom_tag)
+        return self._hmm_filter.update(llr, stay_prob=transition_stay)
+
+    def hidden_belief(self):
+        """Return current dynamic HMM latent probability P(Z_t = 1)."""
+        return float(self._hmm_filter.belief)
+
+    def hidden_state_entropy(self):
+        """Return Shannon entropy in bits of current dynamic HMM hidden-state belief."""
+        return _binary_entropy(self._hmm_filter.belief)
+
+    def _induce_macro_options(self):
+        """Discover temporally abstracted SMDP macro options across recurring solved trajectories."""
+        counts = defaultdict(lambda: {"hits": 0, "rew_sum": 0.0, "solved_hits": 0, "reqs": [], "effs": [], "dom": None})
+        solved_eps = [ep for ep in self._ep_raw_sequences if ep.get("solved") and len(ep.get("steps", [])) >= 2]
+        for ep in solved_eps:
+            steps = ep["steps"]
+            dom = ep.get("domain_tag")
+            n = len(steps)
+            for span in (2, 3, 4):
+                if n < span:
+                    continue
+                for i in range(n - span + 1):
+                    win = steps[i : i + span]
+                    if any(w[4] in _HAZARD_OUTCOMES for w in win):
+                        continue
+                    acts = tuple(w[0] for w in win)
+                    first_pre = win[0][1]
+                    last_eff = {}
+                    for w in win:
+                        last_eff.update(w[2])
+                    if not last_eff and win[-1][4] != "solved":
+                        continue
+                    rec = counts[(dom, acts)]
+                    rec["hits"] += 1
+                    rec["dom"] = dom
+                    rec["rew_sum"] += sum(w[3] for w in win)
+                    if win[-1][4] == "solved":
+                        rec["solved_hits"] += 1
+                    rec["reqs"].append({
+                        k: str(v) for k, v in first_pre.items()
+                        if str(v) in ("True", "False") or any(k in dmap for dmap in self._op_deltas.values())
+                    })
+                    rec["effs"].append(last_eff)
+
+        macros = []
+        for (dom, acts), meta in sorted(counts.items(), key=lambda kv: (-kv[1]["solved_hits"], -kv[1]["hits"], kv[0])):
+            if meta["hits"] < 2:
+                continue
+            # Intersect preconditions common to all executions of this macro option.
+            req_common = {}
+            if meta["reqs"]:
+                for k, v in meta["reqs"][0].items():
+                    if all(r.get(k) == v for r in meta["reqs"][1:]):
+                        req_common[k] = v
+            eff_common = {}
+            if meta["effs"]:
+                for k, v in meta["effs"][0].items():
+                    if all(e.get(k) == v for e in meta["effs"][1:]):
+                        eff_common[k] = v
+            macros.append({
+                "actions": acts,
+                "length": len(acts),
+                "domain_tag": dom,
+                "entry_req": tuple(sorted(req_common.items())),
+                "exit_eff": tuple(sorted(eff_common.items())),
+                "hits": meta["hits"],
+                "solved_hits": meta["solved_hits"],
+                "mean_reward": meta["rew_sum"] / meta["hits"],
+            })
+        self._macro_transitions = macros[:32]
+        return self._macro_transitions
+
+    def plan_rollout_efe(
+        self,
+        state_feats,
+        legal_actions,
+        horizon=5,
+        beam_width=6,
+        is_learning=True,
+        epistemic_scale=1.0,
+        risk_penalty=200.0,
+        dom_tag=None,
+        visited_actions=(),
+        causal_model=None,
+    ):
+        """Hierarchical SMDP + stochastic continuous/discrete rollout beam planner minimizing Expected Free Energy."""
+        if not legal_actions or self._is_latent_domain(legal_actions=legal_actions):
+            return None
+        c_model = causal_model or self.causal
+        legal_set = set(legal_actions)
+        cur_dom = dom_tag if dom_tag is not None else _feat_domain_tag(state_feats)
+
+        # Require either multi-step operator experience or trained continuous dynamics before overriding base explorer.
+        has_model = bool(self._operator_transitions or self._macro_transitions or self._cont_dynamics._verbs)
+        if not has_model:
+            return None
+
+        start_map = {str(k): str(v) for k, v in (state_feats or {}).items()}
+        visited_set = set(visited_actions or ())
+
+        def _predict_next_and_score(feats_map, act, step_idx):
+            verb, roles = extract_action_schema(act)
+            safety = c_model.verify_action_safety(feats_map, verb) if c_model else {"status": "unknown"}
+            haz_emp = self.empirical_hazard_risk(verb, feats_map)
+            if safety.get("status") == "unsafe" or haz_emp >= 0.45:
+                return None
+            warn_pen = 0.08 * risk_penalty if safety.get("status") == "unknown" and haz_emp > 0.0 else 0.0
+
+            exp_rew = self.expected_operator_reward(act, feats_map)
+            # Check learned solved termination reliability cleanly.
+            sol_bonus = 0.0
+            for (op_act, req, _), meta in self._operator_transitions.items():
+                if op_act != act:
+                    continue
+                if all(feats_map.get(rk) == rv for rk, rv in req):
+                    hits = max(1, int(meta.get("hits", 1)))
+                    s_hits = int(meta.get("solved_hits", 0))
+                    if s_hits >= 1 and (s_hits / hits) >= 0.5:
+                        sol_bonus = max(sol_bonus, 80.0 * (s_hits / hits))
+
+            # Continuous dynamics step + epistemic uncertainty estimate
+            cont = self.predict_continuous(feats_map, verb)
+            epi_bonus = 0.0
+            nxt_feats = dict(feats_map)
+            if cont is not None:
+                epi_bonus = 2.0 * epistemic_scale * float(cont.get("total_epistemic_std", 0.0)) if is_learning else -0.5 * float(cont.get("total_epistemic_std", 0.0))
+                for ck, mu_v in cont["mean_next"].items():
+                    nxt_feats[ck] = f"{mu_v:.4f}"
+
+            # Discrete transition prediction: honor learned precondition rules strictly before unconditional delta fallback.
+            act_rules = [
+                (req, eff, meta)
+                for (op_act, req, eff), meta in self._operator_transitions.items()
+                if op_act == act
+            ]
+            matched_rules = [
+                (req, eff, meta)
+                for req, eff, meta in act_rules
+                if all(feats_map.get(rk) == rv for rk, rv in req)
+            ]
+            if matched_rules:
+                _, best_eff, _ = max(matched_rules, key=lambda rm: (int(rm[2].get("solved_hits", 0)), int(rm[2].get("hits", 1))))
+                for ek, ev in best_eff:
+                    if ek not in (cont["mean_next"] if cont else {}):
+                        nxt_feats[ek] = str(ev)
+                if is_learning and self.state_action_experience_count(act, feats_map) == 0:
+                    epi_bonus += 6.0 * epistemic_scale
+            elif act_rules:
+                # Preconditions known for `act` did not hold in `feats_map` -> no state change unless continuous physics predicts one.
+                if is_learning and self.state_action_experience_count(act, feats_map) == 0:
+                    epi_bonus += 1.0 * epistemic_scale
+            else:
+                branches = self.simulate_outcomes(feats_map, act)
+                if branches:
+                    top_prob, top_branch = max(branches, key=lambda pb: pb[0])
+                    for bk, bv in top_branch.items():
+                        if bk not in (cont["mean_next"] if cont else {}):
+                            nxt_feats[bk] = str(bv)
+                    if is_learning and self.state_action_experience_count(act, feats_map) == 0:
+                        epi_bonus += 6.0 * epistemic_scale
+                elif is_learning and self.verb_experience_count(verb, domain_tag=cur_dom) < 3:
+                    epi_bonus += 4.5 * epistemic_scale
+
+            repeat_pen = -3.0 if (step_idx == 0 and act in visited_set and not sol_bonus and exp_rew <= 0.1) else 0.0
+            gamma = 0.92 ** step_idx
+            step_val = gamma * (exp_rew + sol_bonus + epi_bonus + repeat_pen - warn_pen)
+            return step_val, nxt_feats, (sol_bonus > 0.0)
+
+        # Seed beam with applicable primitives AND SMDP hierarchical macro-options.
+        beam = []
+        # Priority item: (-score, tie_idx, depth_used, first_act, used_macro, solved_reached, feats_map, step_epi)
+        tie = 0
+        for act in sorted(legal_actions):
+            res = _predict_next_and_score(start_map, act, 0)
+            if res is None:
+                continue
+            s_val, nxt_m, is_sol = res
+            tie += 1
+            beam.append((s_val, tie, 1, act, False, is_sol, nxt_m, 0.0))
+
+        # Apply matching SMDP hierarchical macro-options whose preconditions hold at state `start_map`
+        for macro in self._macro_transitions:
+            if cur_dom and macro.get("domain_tag") and macro["domain_tag"] != cur_dom:
+                continue
+            acts = macro["actions"]
+            if not acts or acts[0] not in legal_set or len(acts) > int(horizon):
+                continue
+            if not all(start_map.get(rk) == rv for rk, rv in macro["entry_req"]):
+                continue
+            cur_m = dict(start_map)
+            tot_s = 0.0
+            aborted = False
+            reached_sol = False
+            for idx_m, m_act in enumerate(acts):
+                step_r = _predict_next_and_score(cur_m, m_act, idx_m)
+                if step_r is None:
+                    aborted = True
+                    break
+                sv, cur_m, sol_hit = step_r
+                tot_s += sv
+                if sol_hit:
+                    reached_sol = True
+            if not aborted:
+                for ek, ev in macro["exit_eff"]:
+                    cur_m[ek] = ev
+                # Macro compression bonus rewards hierarchically consistent multi-step skills.
+                tot_s += 0.5 * macro["length"] + (10.0 * macro["solved_hits"] / max(1, macro["hits"]))
+                tie += 1
+                beam.append((tot_s, tie, len(acts), acts[0], True, reached_sol, cur_m, 0.0))
+
+        if not beam:
+            return None
+
+        beam.sort(key=lambda item: (-item[0], item[2], item[3]))
+        beam = beam[: max(2, int(beam_width))]
+
+        # Expand non-terminal branches up to horizon using learned transition operators.
+        cand_ops = sorted({k[0] for k in self._operator_transitions} | set(legal_actions))
+        best_result = beam[0]
+        frontier = list(beam)
+        for _step in range(1, int(horizon)):
+            nxt_frontier = []
+            for score, _, depth, first_act, used_macro, sol_flag, cur_m, epi_acc in frontier:
+                if sol_flag or depth >= int(horizon):
+                    nxt_frontier.append((score, tie, depth, first_act, used_macro, sol_flag, cur_m, epi_acc))
+                    continue
+                expanded_any = False
+                for op_act in cand_ops:
+                    res = _predict_next_and_score(cur_m, op_act, depth)
+                    if res is None:
+                        continue
+                    sv, nxt_m, is_sol = res
+                    if nxt_m == cur_m and not is_sol:
+                        continue
+                    expanded_any = True
+                    tie += 1
+                    cand_tuple = (score + sv, tie, depth + 1, first_act, used_macro, is_sol, nxt_m, epi_acc)
+                    nxt_frontier.append(cand_tuple)
+                    if cand_tuple[0] > best_result[0]:
+                        best_result = cand_tuple
+                if not expanded_any:
+                    nxt_frontier.append((score, tie, depth, first_act, used_macro, sol_flag, cur_m, epi_acc))
+            if not nxt_frontier:
+                break
+            nxt_frontier.sort(key=lambda item: (-item[0], item[2], item[3]))
+            frontier = nxt_frontier[: max(2, int(beam_width))]
+            if frontier[0][0] > best_result[0]:
+                best_result = frontier[0]
+
+        if best_result[2] <= 1 and not best_result[5] and not self._cont_dynamics._verbs:
+            return None
+        return {
+            "action": best_result[3],
+            "score": round(float(best_result[0]), 4),
+            "horizon": int(best_result[2]),
+            "used_macro": bool(best_result[4]),
+            "solved_projected": bool(best_result[5]),
+        }
+
+    def imagine_rollouts(self, max_rollouts=8, horizon=4, max_epistemic_std=1.25, rng_seed=29):
+        """Generate uncertainty-gated Dyna rollouts WITHOUT mutating _episodes or HypothesisEngine.n_eff."""
+        if not self._ep_raw_sequences:
+            return []
+        rng = Rng(rng_seed)
+        known_acts = sorted({k[0] for k in self._operator_transitions})
+        if not known_acts:
+            known_acts = sorted({s[0] for ep in self._ep_raw_sequences for s in ep.get("steps", [])})
+        if not known_acts:
+            return []
+
+        imagined = []
+        pool_starts = []
+        for ep in self._ep_raw_sequences:
+            for st in ep.get("steps", []):
+                if st[4] not in _HAZARD_OUTCOMES and st[4] != "solved":
+                    pool_starts.append((ep.get("domain_tag"), st[1]))
+        if not pool_starts:
+            return []
+
+        for _ in range(int(max_rollouts)):
+            dom_tag, cur_feats = rng.choice(pool_starts)
+            cur_map = {str(k): str(v) for k, v in (cur_feats or {}).items()}
+            for _step in range(int(horizon)):
+                act = rng.choice(known_acts)
+                verb = extract_action_schema(act)[0]
+                if self.verb_experience_count(verb, domain_tag=dom_tag) < 2:
+                    break
+                safety = self.causal.verify_action_safety(cur_map, verb)
+                cont = self.predict_continuous(cur_map, verb)
+                epi_std = float(cont["total_epistemic_std"]) if cont is not None else 0.0
+                # Anti-hallucination cutoff: abort rollout immediately when epistemic uncertainty spikes!
+                if epi_std > float(max_epistemic_std):
+                    break
+
+                nxt_map = self.simulate_step(cur_map, act)
+                if cont is not None:
+                    for ck, mu in cont["mean_next"].items():
+                        nxt_map[ck] = f"{mu:.4f}"
+                pred_rew = self.expected_operator_reward(act, cur_map)
+                haz_prob = self.empirical_hazard_risk(verb, cur_map)
+                is_safe = safety.get("status") != "unsafe" and haz_prob < 0.35
+                if not is_safe:
+                    pred_rew = min(pred_rew, -20.0)
+                imagined.append({
+                    "domain_tag": dom_tag,
+                    "pre_features": cur_map,
+                    "action": act,
+                    "action_schema": verb,
+                    "post_features": nxt_map,
+                    "pred_reward": round(float(pred_rew), 4),
+                    "epistemic_std": round(epi_std, 4),
+                    "safe": bool(is_safe),
+                })
+                if not is_safe:
+                    break
+                cur_map = nxt_map
+        self._imagined_count += len(imagined)
+        return imagined

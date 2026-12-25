@@ -1138,6 +1138,73 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 self.assertGreaterEqual(scores["embodiment"], 6)
                 self.assertGreaterEqual(sum(scores.values()), 30)
 
+    def test_phase7_continuous_uncertainty_occlusion_intervention_and_hmm_filter(self):
+        from marrow.research import phase7_world_model_study as p7
+
+        p7a = p7.experiment_p7a_continuous_uncertainty_and_occlusion(seed=20261221)
+        self.assertLess(p7a["epi_shrink_ratio"], 0.35)
+        self.assertGreater(p7a["ood_to_id_epi_ratio"], 2.0)
+        self.assertGreater(p7a["est_aleatoric_std"], 0.04)
+        self.assertLess(p7a["est_aleatoric_std"], 0.16)
+        self.assertGreaterEqual(p7a["prequential_ci95_coverage"], 0.85)
+        self.assertLess(p7a["occlusion_rmse_persist"], 0.25)
+        self.assertGreater(p7a["occlusion_rmse_freeze_ablation"], 1.0)
+
+        p7b = p7.experiment_p7b_confounded_intervention_vs_observational(seed=20261221)
+        self.assertTrue(p7b["obs_reversal_present"])
+        self.assertTrue(p7b["causal_reversal_corrected"])
+        self.assertGreater(p7b["backdoor_marginal_boost"], p7b["backdoor_marginal_wait"])
+
+        p7c = p7.experiment_p7c_dynamic_pomdp_hidden_state(seed=20261221)
+        self.assertGreater(p7c["hmm_post_switch_accuracy"], 0.80)
+        self.assertGreater(p7c["hmm_post_switch_accuracy"], p7c["static_ablation_post_switch_accuracy"] + 0.20)
+
+    def test_phase7_lockbox_hierarchy_counterfactual_and_dyna_non_hallucination(self):
+        from marrow.research.phase7_world_model_study import (
+            LockboxDelayedEnv,
+            experiment_p7e_counterfactual_one_shot_avoidance,
+            experiment_p7f_dyna_imagination_q_transfer,
+        )
+
+        # 1. Closed-loop hierarchical horizon planning vs myopic ablation on LockboxDelayedEnv
+        with support.temp_dir() as root:
+            with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=11) as uo:
+                st = uo.load_or_init_state()
+                for ep in range(12):
+                    res = uo.run_episode(LockboxDelayedEnv(step_limit=7), episode_idx=ep, state=st, seed=1100 + ep, regime="train")
+                    st = res["state"]
+                con = uo.consolidate()
+                self.assertGreaterEqual(con["macro_options_count"], 1)
+                diag = uo.diagnostics()
+                self.assertIn("world_model_calibration", diag)
+                self.assertGreaterEqual(diag["world_model_calibration"]["discrete_samples"], 10)
+                full_wins = 0
+                for ep in range(6):
+                    r = uo.run_episode(LockboxDelayedEnv(step_limit=7), episode_idx=20 + ep, state=st, seed=11000 + ep, regime="test")
+                    st = r["state"]
+                    full_wins += int(bool(r["solved"]))
+                self.assertEqual(full_wins, 6)
+
+                # Ablation: disabling multi-step forward/macro world-model search fails the 4-step prerequisite chain.
+                uo.world_model.plan_horizon_k = lambda *a, **kw: None
+                uo.world_model.plan_rollout_efe = lambda *a, **kw: None
+                myopic_wins = 0
+                for ep in range(6):
+                    r = uo.run_episode(LockboxDelayedEnv(step_limit=7), episode_idx=30 + ep, state=st, seed=12000 + ep, regime="test")
+                    st = r["state"]
+                    myopic_wins += int(bool(r["solved"]))
+                self.assertLess(myopic_wins, full_wins)
+
+        # 2. Counterfactual 1-shot safety hindsight & bounded Dyna imagination without hypothesis hallucination
+        p7e = experiment_p7e_counterfactual_one_shot_avoidance(seeds=(11, 13))
+        self.assertGreaterEqual(p7e["mean_cf_updates"], 1.0)
+        self.assertGreater(p7e["mean_q_gap_safe_minus_fatal_cf"], p7e["mean_q_gap_safe_minus_fatal_nocf"])
+
+        p7f = experiment_p7f_dyna_imagination_q_transfer(seeds=(11, 13))
+        self.assertTrue(p7f["real_evidence_invariance_preserved"])
+        self.assertEqual(p7f["strict_uncertainty_cutoff_steps"], [0, 0])
+        self.assertGreater(p7f["mean_q_gap_commit_minus_probe_imag"], p7f["mean_q_gap_commit_minus_probe_noimag"])
+
 
 if __name__ == "__main__":
     unittest.main()

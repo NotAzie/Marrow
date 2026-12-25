@@ -565,11 +565,12 @@ class PrioritizedReplayBuffer:
             "tick": t,
             "replays": self._items.get(iid, {}).get("replays", 0),
         }
+        snap = dict(self._items[iid])
         while len(self._order) > self.capacity:
             victim = min(self._order, key=lambda k: (self._items[k]["priority"], self._items[k]["tick"], k))
             self._order.remove(victim)
             self._items.pop(victim, None)
-        return dict(self._items[iid])
+        return dict(self._items.get(iid, snap))
 
     def sample(self, k, seed=17, beta=0.4):
         lim = _chk_tick(k, "k")

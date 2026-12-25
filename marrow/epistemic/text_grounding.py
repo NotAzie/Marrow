@@ -633,11 +633,23 @@ def _outcome_label(verb, step_res, prev_obs=None):
         return "solved"
     if verb in ("submit", "ship"):
         return "wrong_submission"
-    if step_res.terminated and not step_res.info.get("solved") and step_res.external_score < 0:
-        txt = step_res.observation.text.lower()
-        if "goal" not in (prev_obs.entities if prev_obs else {}) and any(tok in txt for tok in ("fail", "wrong", "mismatch", "dispatched")):
+    res_meta = getattr(step_res.observation, "metadata", None) or {}
+    prev_prof = (
+        res_meta.get("action_risk_profiles", {}).get(verb)
+        or (
+            (getattr(prev_obs, "metadata", None) or {}).get("action_risk_profiles", {}).get(verb)
+            if prev_obs is not None and not isinstance(prev_obs, dict)
+            else ((prev_obs.get("metadata") or {}).get("action_risk_profiles", {}).get(verb) if isinstance(prev_obs, dict) else None)
+        )
+    )
+    if step_res.terminated and not step_res.info.get("solved"):
+        if prev_prof == "terminal":
             return "wrong_submission"
-        return "terminal_failure"
+        if step_res.external_score < 0:
+            txt = step_res.observation.text.lower()
+            if "goal" not in (prev_obs.entities if prev_obs else {}) and any(tok in txt for tok in ("fail", "wrong", "mismatch", "dispatched")):
+                return "wrong_submission"
+            return "terminal_failure"
     if verb == "purify":
         return "purified_ok"
     if verb == "run_smoke":

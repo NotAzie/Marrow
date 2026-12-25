@@ -218,7 +218,12 @@ class CausalModel:
                 relevant_keys.update(rule.get("confounders", ()))
             elif isinstance(rule, tuple) and len(rule) == 2:
                 relevant_keys.update(rule[1])
-        relevant_keys.update(("target.purified", "purified", "target.reactive", "reactive", f"latent_hazard_{action_verb}"))
+        if "heat_unpurified_hazard" in known_hazards:
+            relevant_keys.add("target.purified")
+        for ck in pre_features:
+            if ck.endswith(("reactive", f"latent_hazard_{action_verb}")):
+                relevant_keys.add(ck)
+        relevant_keys.add(f"latent_hazard_{action_verb}")
 
         feat_sig = tuple(sorted((k, self._feature_lookup(pre_features, k).lower()) for k in relevant_keys))
         rules_sig = hashlib.sha256(json.dumps(
@@ -279,9 +284,11 @@ class CausalModel:
                     if latent_explicit in ("false", "0"):
                         conds.append(latent_susceptible)
                     hazard_clauses.append(z3.And(*conds))
-            elif verb == "heat":
-                pur_var = z3_vars.setdefault("target.purified", self._z3_var_for("target.purified"))
-                conds = [act_sym == z3.StringVal("heat"), pur_var != z3.StringVal("true")]
+            elif confounders:
+                conds = [act_sym == z3.StringVal(verb)]
+                for ck in confounders:
+                    cv = z3_vars.setdefault(ck, self._z3_var_for(ck))
+                    conds.append(cv != z3.StringVal("true"))
                 if latent_explicit in ("false", "0"):
                     conds.append(latent_susceptible)
                 hazard_clauses.append(z3.And(*conds))

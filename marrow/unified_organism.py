@@ -162,7 +162,8 @@ def _infer_step_outcome(previous_action, reward, text_obs, obs_obj, prev_obs=Non
         return "destroyed"
     if rew >= 0.8 or "solved" in low or "correct" in low:
         return "solved"
-    if verb in ("submit", "ship"):
+    obs_prof = (obs_obj.get("metadata") or {}).get("action_risk_profiles", {}).get(verb)
+    if verb in ("submit", "ship") or (obs_prof == "terminal" and rew < 0):
         return "wrong_submission"
     if rew > 0.2:
         return "progress"
@@ -225,6 +226,15 @@ class UnifiedOrganism:
         self._ground_raw_text = False
         self._active_rl_dom = None
         self._rl_heads = {}
+        self._counterfactual_updates = 0
+        self._imagination_replay_count = 0
+
+    def _feats_to_vec(self, feats):
+        vec = [0.0] * self.obs_dim
+        for fk, fv in sorted((feats or {}).items()):
+            slot = int.from_bytes(hashlib.sha256(f"{fk}={fv}".encode("utf-8")).digest()[:2], "big") % self.obs_dim
+            vec[slot] = _clamp(vec[slot] + 0.25, -1.0, 1.0)
+        return vec
 
     def __enter__(self):
         return self
@@ -270,6 +280,8 @@ class UnifiedOrganism:
         self._pos_claim_labels = {}
         self._active_rl_dom = None
         self._rl_heads = {}
+        self._counterfactual_updates = 0
+        self._imagination_replay_count = 0
         ep_meta = self.kernel.store.load_trust_meta("unified_epistemic")
         if isinstance(ep_meta, dict):
             if "planner" in ep_meta:
@@ -292,6 +304,10 @@ class UnifiedOrganism:
                 })
             if "consolidated" in ep_meta:
                 self._consolidated = bool(ep_meta["consolidated"])
+            if "counterfactual_updates" in ep_meta:
+                self._counterfactual_updates = int(ep_meta["counterfactual_updates"])
+            if "imagination_replay_count" in ep_meta:
+                self._imagination_replay_count = int(ep_meta["imagination_replay_count"])
         trust_meta = self.kernel.store.load_trust_meta("unified_trust")
         if isinstance(trust_meta, dict):
             self.beliefs.load_state(trust_meta)
@@ -432,10 +448,7 @@ class UnifiedOrganism:
                 obs_obj["metadata"]["target"] = inferred_target
 
         if obs_vec is None:
-            obs_vec = [0.0] * self.obs_dim
-            for fk, fv in sorted(extract_factored_features(obs_obj).items()):
-                slot = int.from_bytes(hashlib.sha256(f"{fk}={fv}".encode("utf-8")).digest()[:2], "big") % self.obs_dim
-                obs_vec[slot] = _clamp(obs_vec[slot] + 0.25, -1.0, 1.0)
+            obs_vec = self._feats_to_vec(extract_factored_features(obs_obj))
 
         # 3. Memory Capture + World/Learning Transition Attribution
         mem_tick = max(
@@ -475,7 +488,7 @@ class UnifiedOrganism:
             )
             out_lbl = _infer_step_outcome(previous_action, reward, text_obs, obs_obj, prev_obs=prev_obj, step_res=step_res)
 
-            # Update causal/sensor likelihoods & KnowledgeGraph incrementally inside episode
+            # Update causal/sensor likelihoods & dynamic POMDP HMM belief inside episode
             if "goal" not in obs_obj["entities"] and p_verb != "query_agent":
                 dom_tag = _obs_domain_tag(obs_obj["entities"])
                 dom_latent = self.world_model._is_latent_domain(legal_actions=candidate_actions)
@@ -485,16 +498,20 @@ class UnifiedOrganism:
                 goal_t = (obs_obj.get("metadata") or {}).get("target")
                 if abs(llr) > 1e-6 and (goal_t is None or p_target is None or p_target == goal_t):
                     self.beliefs._obs_log_odds[self._active_prop_id] += llr
+                if goal_t is None or p_target is None or p_target == goal_t:
+                    self.world_model.update_hidden_belief(pre_feats, p_verb, post_feats, dom_tag=dom_tag)
 
+            tracked_post = self.world_model.track_object_step(post_feats, tick=cur_st.tick)
             self._active_traj.append({
                 "pre_obs": prev_obj,
                 "action": previous_action,
                 "action_schema": p_verb,
                 "pre_features": pre_feats,
-                "post_features": post_feats,
+                "post_features": tracked_post,
                 "outcome_label": out_lbl,
                 "reward": float(reward),
                 "external_score": float(step_res.external_score) if hasattr(step_res, "external_score") else float(reward),
+                "legal_actions": list((episode_context or {}).get("prev_legal") or ()),
             })
             # Standalone single steps (snapshot_states=True) update HypothesisEngine immediately;
             # full episodes ingest once via world_model.observe_episode() to avoid double counting.
@@ -896,6 +913,8 @@ class UnifiedOrganism:
                 "rl_heads": dict(self._rl_heads),
                 "inferred_pos_labels": dict(self.world_model._inferred_pos_labels),
                 "consolidated": bool(self._consolidated),
+                "counterfactual_updates": int(self._counterfactual_updates),
+                "imagination_replay_count": int(self._imagination_replay_count),
             },
         )
         for _, _, data in self.world_model.causal.graph.edges(data=True):
@@ -1068,6 +1087,8 @@ class UnifiedOrganism:
         use_learning=True,
         use_perception=True,
         use_representation=True,
+        use_counterfactual=True,
+        use_imagination=True,
     ):
         """Run one complete closed-loop episode against any ConsequentialEnv / Gymnasium environment."""
         st = self.load_or_init_state() if state is None else state
@@ -1113,6 +1134,8 @@ class UnifiedOrganism:
         self._last_obs_obj = None
         step_limit = int(getattr(env, "step_limit", 20))
         entities = getattr(obs, "entities", None) or (obs.get("entities", {}) if isinstance(obs, dict) else {})
+        self.world_model.reset_object_tracks()
+        self.world_model.reset_hidden_belief(prior_p=0.5, domain_tag=_obs_domain_tag(entities))
         init_cands, init_txt, _, _, init_rgb, init_touch = self._unpack_obs(obs, env=env)
         has_raw_sensors = init_rgb is not None or init_touch is not None
         self._ground_raw_text = (not has_raw_sensors) and isinstance(entities, dict) and not entities
@@ -1167,7 +1190,11 @@ class UnifiedOrganism:
                 if cur_room and cur_room != "unknown_room":
                     visited_rooms.add(cur_room)
 
-            cur_belief_p = self.beliefs.posterior(prop_id)
+            cur_belief_p = (
+                self.world_model.hidden_belief()
+                if self.world_model._hmm_filter.stay_prob < 0.99
+                else self.beliefs.posterior(prop_id)
+            )
             ep_ctx = {
                 "target_belief_p": cur_belief_p,
                 "episode_actions": episode_actions,
@@ -1350,6 +1377,23 @@ class UnifiedOrganism:
                 oracle={"positive_label": ep_pos_lbl} if ep_pos_lbl is not None else {},
                 episode_id=ep_id,
             )
+            # Closed-loop hindsight counterfactual regret attribution on failed/hazardous episodes.
+            if use_counterfactual and (destroyed or (not solved and total_rew <= 0.0)):
+                self._apply_counterfactual_hindsight(
+                    self._active_traj,
+                    st=st,
+                    episode_id=ep_id,
+                    use_memory=use_memory,
+                )
+            # Bounded uncertainty-gated Dyna imagination updates TD/Memory WITHOUT mutating real hypothesis counts.
+            if use_imagination and len(self.world_model._episodes) >= 4 and len(self._trajectory_buffer) % 4 == 0:
+                self._apply_dyna_imagination(
+                    max_rollouts=4,
+                    horizon=3,
+                    rng_seed=ep_seed + int(st.tick),
+                    tick=int(st.tick),
+                    use_memory=use_memory,
+                )
             ser_traj = [
                 {
                     "pre_obs": {"entities": s["pre_obs"].get("entities", {})},
@@ -1436,8 +1480,112 @@ class UnifiedOrganism:
         self.kernel.actions.complete_episode(scope_id, scope_result)
         return episode_result
 
+    def _apply_counterfactual_hindsight(self, factual_traj, st=None, episode_id="ep", use_memory=True):
+        """Abduce latent state from failed episode and update regret/policy/memory on safer counterfactuals."""
+        if not factual_traj or len(self.world_model._episodes) < 3:
+            return 0
+        haz_outcomes = ("destroyed", "terminal_failure", "fatal", "hazard", "ruptured", "wrong_submission")
+        fail_step = next(
+            (s for s in reversed(factual_traj) if s.get("outcome_label") in haz_outcomes or float(s.get("reward", 0.0)) < -0.2),
+            None,
+        )
+        if fail_step is None:
+            return 0
+        abduced = self.counterfactual.abduce(factual_traj, causal_model=self.world_model.causal)
+        pre_feats = fail_step.get("pre_features") or {}
+        failed_act = str(fail_step.get("action", ""))
+        cands = list(fail_step.get("legal_actions") or ())
+        if not cands:
+            cands = list((fail_step.get("pre_obs") or {}).get("legal_actions") or ())
+        if not cands:
+            return 0
+        x_vec = self._feats_to_vec(pre_feats)
+        s_fail, _ = _action_slots(failed_act, self.n_actions)
+        mem = self.kernel.mem
+        tick_val = int(st.tick) if st is not None else 0
+        lrn = self.kernel.learner
+        applied = 0
+        fail_out = str(fail_step.get("outcome_label", ""))
+        is_decision_fail = fail_out == "wrong_submission"
+        if is_decision_fail and extract_action_schema(failed_act)[1].get("arg"):
+            return 0
+        for alt_act in cands:
+            if alt_act == failed_act:
+                continue
+            cf_pred = self.counterfactual.predict_counterfactual(
+                abduced, pre_feats, alt_act, self.world_model.causal, self.world_model.hypotheses
+            )
+            if cf_pred.get("status") != "identifiable":
+                continue
+            alt_out = str(cf_pred.get("outcome", ""))
+            alt_prob = float(cf_pred.get("prob", 0.0))
+            if alt_out in haz_outcomes or alt_prob < 0.60:
+                continue
+            # Wrong terminal decision counterfactuals must not credit unrelated exploratory/irreversible ops as decision fixes.
+            if is_decision_fail and alt_out != "solved":
+                continue
+            applied += 1
+            stat_f = self._action_stats.setdefault(failed_act, [0.0, 0])
+            stat_f[0] -= 0.5
+            stat_f[1] += 1
+            stat_a = self._action_stats.setdefault(alt_act, [0.0, 0])
+            stat_a[0] += 0.35
+            stat_a[1] += 1
+            s_alt, _ = _action_slots(alt_act, self.n_actions)
+            lrn.td_rl.update(x_vec, s_fail, -1.0, next_x=x_vec, done=True)
+            lrn.td_rl.update(x_vec, s_alt, 0.85, next_x=x_vec, done=False)
+            if use_memory:
+                fid = f"cf:{failed_act}->{alt_act}:{len(pre_feats)}"
+                if fid not in mem.records:
+                    mem.record_episode(
+                        episode_id=fid,
+                        tick=tick_val,
+                        text=f"Counterfactual hindsight: {failed_act} led to {fail_step.get('outcome_label')}; {alt_act} predicts safe {alt_out}",
+                        body={"action": failed_act, "outcome": fail_step.get("outcome_label", "terminal_failure"), "state_sig": dict(pre_feats)},
+                        source="counterfactual_hindsight",
+                        prediction_error=0.8,
+                        salience=0.85,
+                    )
+        self._counterfactual_updates += applied
+        return applied
+
+    def _apply_dyna_imagination(self, max_rollouts=6, horizon=3, rng_seed=29, tick=0, use_memory=True):
+        """Replay uncertainty-gated imagined rollouts to RL & defensive memory without hallucinating beliefs."""
+        imagined = self.world_model.imagine_rollouts(
+            max_rollouts=max_rollouts,
+            horizon=horizon,
+            max_epistemic_std=1.0,
+            rng_seed=rng_seed,
+        )
+        if not imagined:
+            return 0
+        lrn = self.kernel.learner
+        mem = self.kernel.mem
+        for step in imagined:
+            x_t = self._feats_to_vec(step["pre_features"])
+            x_nxt = self._feats_to_vec(step["post_features"])
+            s1, _ = _action_slots(step["action"], self.n_actions)
+            # Conservative 0.5x Dyna reward scaling protects against residual model approximation bias.
+            dyna_rew = 0.5 * float(step["pred_reward"])
+            lrn.td_rl.update(x_t, s1, dyna_rew, next_x=x_nxt, done=not step["safe"])
+            if use_memory and not step["safe"]:
+                sig_hash = hashlib.sha256(repr(sorted(step["pre_features"].items())).encode("utf-8")).hexdigest()[:8]
+                fid = f"imag:haz:{step['action_schema']}:{sig_hash}"
+                if fid not in mem.records:
+                    mem.record_episode(
+                        episode_id=fid,
+                        tick=int(tick),
+                        text=f"Imagined rollout unsafe hazard risk under {step['action']}",
+                        body={"action": step["action"], "outcome": "destroyed", "state_sig": dict(step["pre_features"])},
+                        source="dyna_imagination",
+                        prediction_error=0.7,
+                        salience=0.8,
+                    )
+        self._imagination_replay_count += len(imagined)
+        return len(imagined)
+
     def consolidate(self) -> dict[str, Any]:
-        """Consolidate world-model abstractions, memory semantics/sleep, and unified procedural skills."""
+        """Consolidate world-model abstractions, SMDP options, memory sleep, and bounded Dyna imagination."""
         wm_report = self.world_model.consolidate()
         if wm_report.get("causal_edges"):
             self.kernel.rep.graph.sync_causal_edges(wm_report["causal_edges"])
@@ -1471,6 +1619,13 @@ class UnifiedOrganism:
                     source="consolidation",
                     confidence=min(0.95, 0.60 + 0.30 * min(1.0, abs(ate))),
                 )
+        imagined_sleep = self._apply_dyna_imagination(
+            max_rollouts=8,
+            horizon=4,
+            rng_seed=self.seed + mem_tick + 7,
+            tick=mem_tick,
+            use_memory=True,
+        )
         if any(r.get("kind") == "episodic" for r in mem.records.values()):
             mem.consolidate_sleep(current_tick=mem_tick, batch_size=24, min_support=2)
         self._consolidated = True
@@ -1480,6 +1635,8 @@ class UnifiedOrganism:
             "world_model": wm_report,
             "skill_count": len(self._skills),
             "procedure_count": len(self.kernel.rep.procedures()),
+            "macro_options_count": len(self.world_model._macro_transitions),
+            "imagined_sleep_steps": imagined_sleep,
             "memory_semantic_count": sum(1 for r in mem.records.values() if r.get("kind") in ("semantic", "abstraction")),
         }
 
@@ -1506,7 +1663,7 @@ class UnifiedOrganism:
 
     def explain_counterfactual(self, factual_trace, pre_features, alt_action):
         """Evaluate Pearl counterfactual `do(alt_action)` over `factual_trace` and learned SCM."""
-        abduced = self.counterfactual.abduce(factual_trace)
+        abduced = self.counterfactual.abduce(factual_trace, causal_model=self.world_model.causal)
         return {
             "abduced": abduced,
             "prediction": self.counterfactual.predict_counterfactual(
@@ -1522,6 +1679,12 @@ class UnifiedOrganism:
             "drives": dict(st.drives),
             "hypotheses": self.world_model.hypotheses.summary(),
             "calibration": self.beliefs.calibration_report(),
+            "world_model_calibration": self.world_model.calibration_report(),
+            "hidden_belief": round(self.world_model.hidden_belief(), 4),
+            "hidden_belief_entropy": round(self.world_model.hidden_state_entropy(), 4),
+            "macro_options_count": len(self.world_model._macro_transitions),
+            "counterfactual_updates": self._counterfactual_updates,
+            "imagination_replay_count": self._imagination_replay_count,
             "domain_calibration": {
                 dom: self.kernel.calibration_report(st, dom)
                 for dom in sorted((st.self_model.get("calibration_domains") or {}).keys())

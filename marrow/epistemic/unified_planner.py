@@ -79,12 +79,17 @@ class UnifiedActiveInferencePlanner:
             )
 
         base_feats = extract_factored_features(observation)
+        plan_feats = (
+            extract_factored_features(observation, target_entity=goal_target)
+            if goal_target and isinstance(raw_entities, dict) and goal_target in raw_entities
+            else base_feats
+        )
         cur_dom = _obs_domain_tag(raw_entities)
         candidate_verbs = sorted({extract_action_schema(a)[0] for a in legal_actions})
         is_latent_domain = bool(world_model._is_latent_domain(legal_actions)) if world_model is not None else False
 
         if world_model is not None:
-            bfs_plan = world_model.plan_horizon_k(base_feats, legal_actions, horizon=6)
+            bfs_plan = world_model.plan_horizon_k(plan_feats, legal_actions, horizon=6)
             if bfs_plan:
                 first_act = bfs_plan[0]
                 if is_learning:
@@ -101,12 +106,74 @@ class UnifiedActiveInferencePlanner:
                         "eig_gated": 0.0,
                         "risk": 0.0,
                     }
+            # Fallback to hierarchical SMDP + continuous/stochastic EFE rollout planner when deterministic BFS finds no path.
+            has_cont_or_macro = bool(
+                getattr(world_model, "_macro_transitions", ())
+                or getattr(getattr(world_model, "_cont_dynamics", None), "_verbs", {})
+            )
+            if has_cont_or_macro and not is_latent_domain:
+                all_sampled_efe = (
+                    all(world_model.verb_experience_count(v, domain_tag=cur_dom) >= 2 for v in candidate_verbs)
+                    if is_learning
+                    else True
+                )
+                if all_sampled_efe:
+                    efe_plan = world_model.plan_rollout_efe(
+                        plan_feats,
+                        legal_actions,
+                        horizon=5,
+                        is_learning=is_learning,
+                        epistemic_scale=float(context.get("epistemic_scale", 1.0)),
+                        risk_penalty=eff_risk_penalty,
+                        dom_tag=cur_dom,
+                        visited_actions=visited_actions,
+                        causal_model=causal_model,
+                    )
+                    if efe_plan is not None and (efe_plan.get("solved_projected") or efe_plan.get("used_macro")):
+                        return {
+                            "action": efe_plan["action"],
+                            "total": float(efe_plan["score"]),
+                            "pragmatic": float(efe_plan["score"]),
+                            "eig_raw": 0.0,
+                            "eig_gated": 0.0,
+                            "risk": 0.0,
+                        }
 
         has_undersampled_op = (
             is_learning
             and world_model is not None
             and any(world_model.verb_experience_count(v, domain_tag=cur_dom) < 3 for v in candidate_verbs)
         )
+        # Check whether any low-risk unvisited non-decision action remains in the current state before lifting unknown-irreversible caution.
+        prof_map = (getattr(observation, "metadata", None) or {}).get("action_risk_profiles") or (
+            observation.get("metadata", {}).get("action_risk_profiles", {}) if isinstance(observation, dict) else {}
+        )
+        has_fresh_low_risk_op = False
+        has_fresh_irrev_op = False
+        if is_learning and world_model is not None and prof_map:
+            for c_act in legal_actions:
+                c_verb, c_roles = extract_action_schema(c_act)
+                if c_verb in world_model._decision_verbs or prof_map.get(c_verb) == "terminal":
+                    continue
+                c_targ = c_roles.get("target")
+                c_feats = (
+                    extract_factored_features(observation, target_entity=c_targ)
+                    if c_targ and isinstance(raw_entities, dict) and c_targ in raw_entities
+                    else base_feats
+                )
+                c_on_goal = (goal_target is None) or (c_targ is None) or (c_targ == goal_target) or (goal_target not in (raw_entities or {}))
+                if not c_on_goal:
+                    continue
+                c_sig = tuple(sorted(c_feats.items()))
+                c_seen = (c_act, c_sig) in visited_state_actions if visited_state_actions else (c_act in visited_actions)
+                c_saf = causal_model.verify_action_safety(c_feats, c_verb) if causal_model else {"status": "unknown"}
+                if c_saf.get("status") == "unsafe" or world_model.empirical_hazard_risk(c_verb, c_feats) >= 0.25:
+                    continue
+                if prof_map.get(c_verb, "") == "irreversible":
+                    if not c_seen and world_model.state_action_experience_count(c_act, c_feats) == 0:
+                        has_fresh_irrev_op = True
+                elif not c_seen and c_act not in visited_actions:
+                    has_fresh_low_risk_op = True
         learning_scores = context.get("learning_scores") or {}
 
         scored = []
@@ -185,6 +252,13 @@ class UnifiedActiveInferencePlanner:
                         eig_raw = max(0.0, h_prior - h_post)
                 elif world_model is not None and on_goal:
                     eig_raw = world_model.sensor_eig(belief_p, verb, target_feats, is_latent=is_latent_domain, dom_tag=cur_dom)
+                    # Incorporate continuous ensemble epistemic uncertainty when probing continuous dynamics during learning.
+                    if is_learning and hasattr(world_model, "predict_continuous"):
+                        cont_p = world_model.predict_continuous(target_feats, verb)
+                        if cont_p is not None:
+                            epi_c = float(cont_p.get("total_epistemic_std", 0.0))
+                            if epi_c > 0.05:
+                                eig_raw = max(eig_raw, min(0.85, 0.25 * epi_c))
                     if sa_seen:
                         eig_raw = 0.0
                         pragmatic -= 12.0
@@ -199,7 +273,9 @@ class UnifiedActiveInferencePlanner:
                 # Cold-start structured curiosity for unexplored (state, action) operators during active learning.
                 if eig_raw < 0.05 and pred.get("status") == "unknown" and not sa_seen:
                     if is_learning:
-                        if not on_goal:
+                        if prof_map.get(verb) == "observation" and action in visited_actions and not is_latent_domain:
+                            eig_raw = 0.0
+                        elif not on_goal:
                             if isinstance(raw_entities, dict) and target in raw_entities:
                                 eig_raw = 0.0
                                 pragmatic -= 15.0
@@ -218,39 +294,62 @@ class UnifiedActiveInferencePlanner:
                     pragmatic -= 8.0
 
                 # During active learning, ensure under-sampled safe operators get calibrated cleanly!
-                if is_learning and world_model is not None and on_goal and not sa_seen and risk < self.risk_penalty * 0.15:
+                if is_learning and world_model is not None and on_goal and not sa_seen:
                     v_cnt = world_model.verb_experience_count(verb, domain_tag=cur_dom)
-                    if v_cnt < 3:
-                        if is_untargeted_ctrl:
-                            ep_novel = (0.58 if action not in visited_actions else 0.52) if g_sa == 0 else (0.40 if action not in visited_actions else 0.30)
-                        else:
-                            ep_novel = 0.55
-                        eig_raw = max(eig_raw, ep_novel)
-                        if v_cnt == 0 and not roles.get("target") and not roles.get("arg") and risk > 0.0 and (len(visited_actions) >= 2 or remaining_steps <= 3):
-                            pragmatic += risk
-                    # Boost state-changing operators whose successor unlocks an uncalibrated operator or high-reward transition!
-                    if not is_latent_domain and not roles:
-                        exp_r = world_model.expected_operator_reward(action, target_feats)
-                        if exp_r > 0.5:
-                            pragmatic += min(25.0, 2.5 * exp_r)
-                    sim_feats = world_model.simulate_step(target_feats, action)
-                    if sim_feats != target_feats:
+                    sa_wm_cnt = world_model.state_action_experience_count(action, target_feats)
+                    if risk < self.risk_penalty * 0.15:
+                        if v_cnt < 3:
+                            if is_untargeted_ctrl:
+                                ep_novel = (0.58 if action not in visited_actions else 0.52) if g_sa == 0 else (0.40 if action not in visited_actions else 0.30)
+                            else:
+                                ep_novel = 0.55
+                            if not (prof_map.get(verb) == "observation" and action in visited_actions and not is_latent_domain):
+                                eig_raw = max(eig_raw, ep_novel)
+                            if v_cnt == 0 and not roles.get("target") and not roles.get("arg") and risk > 0.0 and (len(visited_actions) >= 2 or remaining_steps <= 3):
+                                pragmatic += risk
+                        # Boost state-changing operators whose successor unlocks an uncalibrated operator or high-reward transition!
                         if not is_latent_domain and not roles:
-                            best_nxt_r = max(
-                                (world_model.expected_operator_reward(nc, sim_feats) for nc in legal_actions),
-                                default=0.0,
+                            exp_r = world_model.expected_operator_reward(action, target_feats)
+                            if exp_r > 0.5:
+                                pragmatic += min(25.0, 2.5 * exp_r)
+                        sim_feats = world_model.simulate_step(target_feats, action)
+                        qual_changed = any(
+                            k in target_feats
+                            and str(sim_feats.get(k)) != str(target_feats.get(k))
+                            and (
+                                str(sim_feats.get(k)) in ("True", "False")
+                                or not str(sim_feats.get(k)).replace(".", "", 1).lstrip("-").isdigit()
                             )
-                            if best_nxt_r > 0.5:
-                                pragmatic += min(20.0, 2.0 * best_nxt_r)
-                        for nxt_cand in legal_actions:
-                            nxt_verb, nxt_roles = extract_action_schema(nxt_cand)
-                            if world_model.verb_experience_count(nxt_verb, domain_tag=cur_dom) < 3 or (
-                                not is_latent_domain
-                                and not nxt_roles
-                                and world_model.state_action_experience_count(nxt_cand, sim_feats) == 0
-                            ):
-                                pragmatic += 15.0
-                                break
+                            for k in sim_feats
+                        )
+                        if sim_feats != target_feats and (not prof_map or (qual_changed and not (prof_map.get(verb) == "observation" and action in visited_actions))):
+                            if not is_latent_domain and not roles:
+                                best_nxt_r = max(
+                                    (world_model.expected_operator_reward(nc, sim_feats) for nc in legal_actions),
+                                    default=0.0,
+                                )
+                                if best_nxt_r > 0.5:
+                                    pragmatic += min(20.0, 2.0 * best_nxt_r)
+                            for nxt_cand in legal_actions:
+                                nxt_verb, nxt_roles = extract_action_schema(nxt_cand)
+                                if world_model.verb_experience_count(nxt_verb, domain_tag=cur_dom) < 3 or (
+                                    not is_latent_domain
+                                    and (not nxt_roles or bool(prof_map))
+                                    and world_model.state_action_experience_count(nxt_cand, sim_feats) == 0
+                                ):
+                                    pragmatic += 15.0
+                                    break
+                    elif (
+                        prof_map
+                        and not has_fresh_low_risk_op
+                        and not is_latent_domain
+                        and sa_wm_cnt == 0
+                        and emp_destroy < 0.25
+                        and safety.get("status") != "unsafe"
+                    ):
+                        # When safe bounded options in this state are exhausted, waive unknown-irreversible conservatism once in an unseen stratum.
+                        pragmatic += risk
+                        eig_raw = max(eig_raw, 0.58)
 
                 # 3. Two-step belief-space planning over stochastic transition outcomes T(s, a)!
                 if (
@@ -313,8 +412,13 @@ class UnifiedActiveInferencePlanner:
                         pragmatic = max(pragmatic, 110.0)
                     elif is_learning and abs(dec_eu) < 1e-6 and len(visited_actions) >= 1 and not sa_seen:
                         if max_diag_eig < 0.45:
-                            pragmatic = max(pragmatic, 20.0)
-                            eig_raw = max(eig_raw, 0.62)
+                            # Defer terminal curiosity below untested non-terminal prep/irreversible ops when explicitly profiled.
+                            if not is_latent_domain and prof_map and (has_fresh_low_risk_op or has_fresh_irrev_op):
+                                pragmatic = max(pragmatic, 12.0)
+                                eig_raw = max(eig_raw, 0.25)
+                            else:
+                                pragmatic = max(pragmatic, 20.0)
+                                eig_raw = max(eig_raw, 0.62)
                     elif not is_learning and (dec_eu > 0.0 or probs.get("solved", 0.0) > 0.5 or remaining_steps <= 2) and belief_p >= 0.48 and len(visited_actions) >= 1 and max_diag_eig < 0.45:
                         pragmatic = max(pragmatic, 25.0)
 

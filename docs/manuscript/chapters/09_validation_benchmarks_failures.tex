@@ -107,6 +107,13 @@ Strategic Social (\code{full_team}) & Colluding coordinated team & Sticky-HMM \c
 \textbf{Lifelong 3:} \code{CodeArena} & & Train \code{8/16} $\rightarrow$ Test \textbf{\code{6/8}} & \\
 \textbf{Lifelong 4:} \code{SocialArena(adv)} & & Train \code{14/16} $\rightarrow$ Test \textbf{\code{5/8}} & \\
 \textbf{Lifelong 5:} \code{EmbodimentEnv} & & Train \code{7/8} $\rightarrow$ Test \textbf{\code{8/8}} & \\
+\midrule
+P7-A Continuous Ensemble & 2D oscillator + 36 occlusion steps & CI95 \code{92.61\%}, $\hat{\sigma}_{\text{ale}}=0.0839$ & True $\sigma=0.08$; OOD/ID $\sigma_{\text{epi}}$ ratio \code{13.88x}; occ RMSE \code{0.0} vs \code{2.6974} (\code{p=0.0}) \\
+P7-B Backdoor Intervention & Confounded Simpson's Paradox & \code{do(boost)=0.4342} $>$ \code{0.2171} & Corrects observational reversal (\code{0.3947} $<$ \code{0.6364}) \\
+P7-C Switching POMDP HMM & 37 switched-regime episodes & HMM \code{0.9095} vs Static \code{0.4685} & Paired gain \code{+0.4411} (\code{t=7.627, p=0.0}) \\
+P7-D \code{LockboxDelayedEnv} & 6 seeds $\times$ 8 held-out test eps & Full \code{1.0000} vs Myopic \code{0.0000} & \code{+10.25} vs \code{-2.3563} reward; 9 induced SMDP macros \\
+P7-E 1-Shot CF Attribution & 6 seeds fatal counterfactuals & Q-gap \code{+0.0347} vs \code{0.0000} & \code{1.0} CF update/memory trace (\code{t=99.0, p=0.0}) \\
+P7-F Uncertainty Dyna & 6 seeds bounded replay & Q-gap \code{+0.1163} vs \code{+0.0794} & \code{0} fabricated hypotheses; OOD cutoff \code{0/6} (\code{p=0.037}) \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -128,11 +135,12 @@ Four orthogonal ablation experiments verify which components perform causal comp
 Repository stress checks verify scaling without unbounded memory growth or silent corruption:
 (i) $5{,}000$-tick needle retention amid $500$ noise items (\code{0.68 ms} recall); (ii) $1{,}000$-step multimodal perception soak (\code{<= 3} Kalman tracks, \code{<= 256} events bounded deterministically); (iii) $150$-episode / $450$-transition SQLite WAL benchmark (\code{0.1511s} ingest, \code{0.0387s} consolidation, \code{0.0052s} WAL backup/restore); (iv) 4-worker concurrent \code{flock} snapshot contention; (v) exhaustive 2PC \code{failpoint_fn} and \code{os._exit} recovery; and (vi) adversarial DRM stopword-spoofed false-memory probes (\code{integrity.py}).
 
-After the final edit on commit \code{40351c1}, full repository verification passed with zero errors and zero leaked file descriptors or SQLite handles:
+After the final Phase~7 code edits, repository-wide verification passed cleanly with zero `ResourceWarning` leaks:
 \begin{itemize}
     \item \code{.venv/bin/python -m compileall -q marrow && git diff --check} $\longrightarrow$ \textbf{exit 0};
-    \item \code{.venv/bin/python regression/run_regression.py} $\longrightarrow$ \textbf{39/39 tests OK} (\code{106.629s});
-    \item \code{.venv/bin/python -W error::ResourceWarning -m unittest discover -s marrow/tests -p "test_*.py" -v} $\longrightarrow$ \textbf{785/785 tests OK} (\code{386.552s}).
+    \item \code{.venv/bin/python -W error::ResourceWarning regression/run_regression.py} $\longrightarrow$ \textbf{39/39 tests OK} (\code{54.359s});
+    \item \code{.venv/bin/python -W error::ResourceWarning -m unittest discover -s marrow/tests -p "test_*.py" -v} $\longrightarrow$ \textbf{786/787 OK} (\code{393.803s}; 1 external HTTP~429 rate-limit error on live \code{test_search_returns_arxiv_ids}), followed by \code{.venv/bin/python -W error::ResourceWarning -m unittest marrow/tests/test_senses.py -v} $\longrightarrow$ \textbf{31/31 OK} (\code{13.137s});
+    \item \code{.venv/bin/python -m marrow.research.phase7_world_model_study} $\longrightarrow$ \textbf{P7A--P7F OK}.
 \end{itemize}
 
 \section{Failure Analysis and Negative Results Ledger}
@@ -164,6 +172,10 @@ Passive Bayesian trust vs \code{reactive_bait} & Adversary conditioned on real-t
 ScienceWorld \code{boil} (\code{0--2}) & Reached only \code{3.0} mean score without pretrained commonsense priors or continuous temporal options & Documented honest open-world thermodynamic procedure ceiling \\
 Out-of-lexicon paraphrase NLI & \code{0.0} recall on held-out world-knowledge paraphrases lacking stemmed lexical overlap & Documented hard symbolic NatLog+Z3 boundary vs pretrained neural NLI embeddings \\
 Cross-module breaker bugs (Phases~3--6) & Independent audits surfaced 15 defects in Phase~3, 12 in Phase~4, 23 in Phase~5, and 24 in Phase~6 (DC offset, ACF sub-harmonics, SPD scaling, NaN/bool contamination, gradient scaling) & Every defect converted into permanent deterministic regression tests across \code{test_*.py} \\
+Noisy-TV observation starvation & \code{probe_gauge} incrementing \code{target.decoy} kept \code{sa_seen=False} indefinitely (\code{0/48} on \code{LockboxDelayedEnv}) & Filtered monotonic numeric observation loops and waived unknown-irreversible conservatism once safe ops in state exhausted \\
+\code{target.*} vs \code{entity.*} prefix mismatch & \code{UnifiedActiveInferencePlanner} queried \code{base_feats} (\code{unit_a.*}) against \code{_operator_transitions} (\code{target.*}) & Bound \code{plan_feats} via \code{goal_target} and enforced operator precondition checks during \code{plan_rollout_efe} \\
+Latent-arg CF hindsight bias & \code{CounterfactualEngine} updates after \code{wrong_submission} on hidden-$Z$ arenas lowered \code{CausalLab} solve masks & Restricted CF decision hindsight away from latent-arg guesses and enforced state-signature-bound CF hazard memories \\
+\code{PrioritizedReplayBuffer} self-eviction & Pushing lowest-priority item at \code{capacity=512} popped \code{iid} before returning copy (\code{KeyError}) & Preserved snapshot prior to eviction inside \code{marrow/memory/dynamics.py} \\
 \bottomrule
 \end{longtable}
 
