@@ -202,7 +202,16 @@ class DeonticLegalReasoner:
             act_s = str(act)
             applicable = []
             for idx, r in enumerate(rules or ()):
-                if str(r.get("action")) != act_s:
+                r_act = r.get("action")
+                r_pref = r.get("action_prefix")
+                r_verb = r.get("verb")
+                if r_act is not None and str(r_act) != act_s:
+                    continue
+                if r_pref is not None and not act_s.startswith(str(r_pref)):
+                    continue
+                if r_verb is not None and act_s.split()[0] != str(r_verb):
+                    continue
+                if r_act is None and r_pref is None and r_verb is None:
                     continue
                 conds = frozenset(str(c) for c in (r.get("when") or ()))
                 if not conds.issubset(fact_set):

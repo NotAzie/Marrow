@@ -292,6 +292,8 @@ class UnifiedOrganism:
         if isinstance(ep_meta, dict):
             if "planner" in ep_meta:
                 self.planner.load_state(ep_meta["planner"])
+            if isinstance(ep_meta.get("tom"), dict):
+                self.tom.load_state(ep_meta["tom"])
             if "action_stats" in ep_meta:
                 self._action_stats = {k: list(v) for k, v in ep_meta["action_stats"].items()}
             if "rel_token_rewards" in ep_meta:
@@ -913,6 +915,7 @@ class UnifiedOrganism:
             "unified_epistemic",
             {
                 "planner": self.planner.export_state(),
+                "tom": self.tom.export_state(),
                 "action_stats": self._action_stats,
                 "rel_token_rewards": self._rel_token_rewards,
                 "pos_claim_label": self._pos_claim_label,

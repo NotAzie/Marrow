@@ -35,7 +35,17 @@ class UnifiedActiveInferencePlanner:
         self._metacog_ema_error = 0.0
 
     def export_state(self):
-        return {"rng": self._rng.export_state()}
+        return {
+            "rng": self._rng.export_state(),
+            "replan_count": int(self.replan_count),
+            "metacog": {
+                "n": int(self._metacog_n),
+                "brier_sum": float(self._metacog_brier_sum),
+                "conf_sum": float(self._metacog_conf_sum),
+                "acc_sum": float(self._metacog_acc_sum),
+                "ema_error": float(self._metacog_ema_error),
+            },
+        }
 
     def allocate_budget(self, items, budget, cost_key="cost", value_key="value"):
         """Exact branch-and-bound 0-1 resource allocator maximizing utility under scalar or multi-dimensional `budget`."""
@@ -139,17 +149,18 @@ class UnifiedActiveInferencePlanner:
         }
 
     def load_state(self, state):
-        if not isinstance(state, dict) or set(state) != {"rng"}:
+        if not isinstance(state, dict) or "rng" not in state or not set(state).issubset({"rng", "replan_count", "metacog"}):
             raise ValueError("invalid unified active-inference planner state")
         self._rng.load_state(state["rng"])
         self._cached_plan = []
         self._expected_next_feats = None
-        self.replan_count = 0
-        self._metacog_n = 0
-        self._metacog_brier_sum = 0.0
-        self._metacog_conf_sum = 0.0
-        self._metacog_acc_sum = 0.0
-        self._metacog_ema_error = 0.0
+        self.replan_count = int(state.get("replan_count", 0))
+        mc = state.get("metacog") or {}
+        self._metacog_n = int(mc.get("n", 0))
+        self._metacog_brier_sum = float(mc.get("brier_sum", 0.0))
+        self._metacog_conf_sum = float(mc.get("conf_sum", 0.0))
+        self._metacog_acc_sum = float(mc.get("acc_sum", 0.0))
+        self._metacog_ema_error = float(mc.get("ema_error", 0.0))
 
     def observe_outcome(self, predicted_success_p, actual_success, surprise=0.0):
         """Record prequential decision outcome for closed-loop metacognitive calibration."""

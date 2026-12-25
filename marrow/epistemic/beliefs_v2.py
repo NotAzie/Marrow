@@ -767,7 +767,20 @@ class TheoryOfMindEngine:
     def __init__(self):
         self._reality = {}
         self._agent_beliefs = defaultdict(dict)  # agent_id -> {fact_id: value}
+        self._second_order = defaultdict(dict)  # (observer_id, target_id) -> {fact_id: value}
         self._agent_stats = defaultdict(lambda: {"deceptions": 0, "honest_mistakes": 0, "truthful": 0})
+
+    def observe_second_order(self, observer_id, target_id, fact_id, value):
+        """Record what `observer_id` believes `target_id` believes about `fact_id`."""
+        if not isinstance(observer_id, str) or not observer_id.strip() or not isinstance(target_id, str) or not target_id.strip():
+            raise ValueError("observer_id and target_id must be non-empty strings")
+        if not isinstance(fact_id, str) or not fact_id.strip():
+            raise ValueError("fact_id must be a non-empty string")
+        self._second_order[(observer_id, target_id)][fact_id] = value
+
+    def second_order_belief(self, observer_id, target_id, fact_id, default=None):
+        """Return what `observer_id` believes `target_id` believes about `fact_id`."""
+        return self._second_order.get((observer_id, target_id), {}).get(fact_id, default)
 
     def observe_for_agent(self, agent_id, fact_id, value):
         """Record that `agent_id` directly observed `fact_id = value`."""
@@ -905,6 +918,7 @@ class TheoryOfMindEngine:
         return {
             "reality": dict(self._reality),
             "agent_beliefs": {k: dict(v) for k, v in self._agent_beliefs.items()},
+            "second_order": {f"{k[0]}||{k[1]}": dict(v) for k, v in self._second_order.items()},
             "agent_stats": {k: dict(v) for k, v in self._agent_stats.items()},
         }
 
@@ -913,6 +927,11 @@ class TheoryOfMindEngine:
             raise ValueError("invalid TheoryOfMindEngine state")
         self._reality = dict(state.get("reality", {}))
         self._agent_beliefs = defaultdict(dict, {k: dict(v) for k, v in state.get("agent_beliefs", {}).items()})
+        self._second_order = defaultdict(dict)
+        for key, vals in state.get("second_order", {}).items():
+            if "||" in key:
+                obs_id, tgt_id = key.split("||", 1)
+                self._second_order[(obs_id, tgt_id)] = dict(vals)
         self._agent_stats = defaultdict(
             lambda: {"deceptions": 0, "honest_mistakes": 0, "truthful": 0},
             {k: dict(v) for k, v in state.get("agent_stats", {}).items()},

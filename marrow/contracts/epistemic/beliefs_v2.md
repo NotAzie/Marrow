@@ -10,7 +10,7 @@
 - `HybridTrustEngine(prior_prob=0.5, hmm_switch_prior=0.10, bocpd_hazard=0.08, model_stickiness=0.98)` (Sticky Bayesian Model Averaging over Sticky-HMM and BOCPD)
 - `MinimaxTrustEngine(prior_prob=0.5, eta=1.4, gamma=0.18, decay=0.90, seed=17)` (Non-stationary Discounted Hedge / EXP3.S randomized trust engine for feedback-reactive adversaries)
 - `LazyBeliefEvaluator(prior_prob=0.5)` with `evaluate(claims_history, reality_history, target_prop_id, target_claims)`
-- `TheoryOfMindEngine()` with `observe_for_agent(agent_id, fact_id, value)`, `update_reality(fact_id, value, observers=())`, `agent_belief(agent_id, fact_id, default=None)`, `false_belief(agent_id, fact_id)`, `predict_agent_action(agent_id, fact_id, action_map, default_action=None)`, `evaluate_statement(agent_id, fact_id, claimed_value)`, `agent_report(agent_id)`, `solve_payoff_game(payoff_matrix, opponent_probs=None)`, `export_state()`, `load_state(state)`
+- `TheoryOfMindEngine()` with `observe_for_agent(agent_id, fact_id, value)`, `update_reality(fact_id, value, observers=())`, `agent_belief(agent_id, fact_id, default=None)`, `false_belief(agent_id, fact_id)`, `predict_agent_action(agent_id, fact_id, action_map, default_action=None)`, `observe_second_order(observer_id, target_id, fact_id, value)`, `second_order_belief(observer_id, target_id, fact_id, default=None)`, `evaluate_statement(agent_id, fact_id, claimed_value)`, `agent_report(agent_id)`, `solve_payoff_game(payoff_matrix, opponent_probs=None)`, `export_state()`, `load_state(state)`
 
 **Inputs:** Proposition IDs, non-empty source IDs, boolean claims, physical likelihoods, and boolean ground-truth outcomes.
 

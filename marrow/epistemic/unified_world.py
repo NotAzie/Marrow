@@ -2016,10 +2016,18 @@ class UnifiedWorldModel:
             return None, cur_map
 
         start_map = {str(k): str(v) for k, v in (state_feats or {}).items()}
+        from itertools import permutations
+
         for goal_act, goal_req, _ in solve_ops:
-            sub_plan, final_map = _achieve_all(start_map, goal_req, 0, frozenset())
-            if sub_plan is not None and all(str(final_map.get(gk)) == str(gv) for gk, gv in goal_req):
-                full = sub_plan + [goal_act]
-                if full and full[0] in legal_set:
-                    return full
+            orderings = [goal_req]
+            if 2 <= len(goal_req) <= 4:
+                orderings = [goal_req] + [p for p in permutations(goal_req) if p != goal_req]
+            elif len(goal_req) > 4:
+                orderings.append(tuple(reversed(goal_req)))
+            for ord_req in orderings:
+                sub_plan, final_map = _achieve_all(start_map, ord_req, 0, frozenset())
+                if sub_plan is not None and all(str(final_map.get(gk)) == str(gv) for gk, gv in goal_req):
+                    full = sub_plan + [goal_act]
+                    if full and full[0] in legal_set:
+                        return full
         return None

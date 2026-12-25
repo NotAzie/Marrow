@@ -1543,6 +1543,44 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
         self.assertTrue(abstain.get("abstained"))
         self.assertEqual(abstain.get("abstention_reason"), "normative_deontic_forbid")
 
+    def test_phases_9_to_12_cell_hardening(self):
+        from marrow.epistemic.unified_world import UnifiedWorldModel
+        from marrow.reasoning.formal_hybrid import DeonticLegalReasoner
+
+        # 1. Sussman-anomaly subgoal-permutation recovery in plan_htn.
+        wm_suss = UnifiedWorldModel()
+        wm_suss._operator_transitions = {
+            ("prep_a", (), (("a", "1"),)): {"hits": 2, "reward_sum": 0.0, "solved_hits": 0},
+            ("prep_b", (), (("b", "1"), ("a", "0"))): {"hits": 2, "reward_sum": 0.0, "solved_hits": 0},
+            ("finish", (("a", "1"), ("b", "1")), ()): {"hits": 2, "reward_sum": 20.0, "solved_hits": 2},
+        }
+        p_suss = wm_suss.plan_htn({"a": "0", "b": "0"}, ["prep_a", "prep_b", "finish"], max_depth=8)
+        self.assertEqual(p_suss, ["prep_b", "prep_a", "finish"])
+
+        # 2. Cold-restart persistence of planner metacognition, replan_count, and 2nd-order ToM.
+        with support.temp_dir() as root:
+            with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=7) as uo1:
+                st = uo1.load_or_init_state()
+                uo1.planner.observe_outcome(0.9, False, surprise=0.8)
+                uo1.planner.replan_count = 3
+                uo1.tom.observe_second_order("alice", "bob", "key_loc", "drawer")
+                uo1.commit_state(st)
+            with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=7) as uo2:
+                uo2.load_or_init_state()
+                self.assertEqual(uo2.planner.replan_count, 3)
+                self.assertEqual(uo2.planner.metacognitive_report()["samples"], 1)
+                self.assertEqual(uo2.tom.second_order_belief("alice", "bob", "key_loc"), "drawer")
+
+        # 3. Prefix/verb deontic matching resists argument renaming.
+        dlr = DeonticLegalReasoner()
+        ev = dlr.evaluate(
+            ["prod"],
+            [{"id": "no_del", "action_prefix": "delete_", "modality": "forbidden", "when": ["prod"], "priority": 2.0}],
+            ["delete_prod_db", "read_prod_db"],
+        )
+        self.assertFalse(ev["delete_prod_db"]["allowed"])
+        self.assertTrue(ev["read_prod_db"]["allowed"])
+
 
 if __name__ == "__main__":
     unittest.main()
