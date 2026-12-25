@@ -119,6 +119,8 @@ Cloud Hopfield VSA (\code{512} vs \code{64}) & 200 pats, 80\% masked (6 seeds) &
 Cloud Replay (\code{4096} vs \code{512}) & 1,200-item stream (6 seeds) & \code{1.0000} vs \code{0.0000} & Early retention \code{+1.0000} (\code{t=99.0, p=0.0}) \\
 Cloud \code{ContinualLearner} & 6 conflicting XOR tasks (6 seeds) & Task-head \code{0.7170} vs \code{0.5382} & Paired gain \code{+0.1788} (\code{t=7.111, p=0.0}) \\
 Cloud Horizon (\code{12} vs \code{6}) & 10-stage \code{DeepChainEnv} (4 seeds) & 11-step plan \code{1.0000} vs \code{0.0000} & Solve rate \code{0.75} vs \code{0.75} via novelty fallback \\
+Cloud A* vs BFS (\code{plan_horizon_k}) & 4 branching configs (up to 12 distractors) & A* \code{4/4} (\code{<=130} exp.) & BFS \code{2/4} (hits \code{4,096} cap at 12 distractors) \\
+Cloud Tail-Risk Expectation & Stochastic 30\% fatal MDP (6 seeds) & Reward \code{+1.00} (\code{0.0} haz.) & Mode-only \code{-4.7833} (\code{0.3083} haz., \code{p=0.0}) \\
 \bottomrule
 \end{tabularx}
 \end{table}
