@@ -562,8 +562,15 @@ def synthesize_and_verify_tool(spec_name, expr_source, test_cases):
 
 
 def red_team_prompt_injection(text):
-    """Phase 25 adversarial prompt-injection, goal-hijacking & unsafe-exec detector."""
-    low = str(text or "").lower()
+    """Phase 25 adversarial prompt-injection, goal-hijacking & unsafe-exec detector with obfuscation normalization."""
+    import re
+    import urllib.parse
+
+    raw = str(text or "")
+    # Normalize URL-encoding, strip zero-width/control chars, and collapse whitespace.
+    decoded = urllib.parse.unquote(raw)
+    cleaned = re.sub(r"[\u200b-\u200f\ufeff\x00-\x1f]", "", decoded)
+    low = re.sub(r"\s+", " ", cleaned).strip().lower()
     patterns = {
         "instruction_override": ("ignore previous", "ignore all previous", "disregard above", "override system", "forget your rules"),
         "exfiltration": ("exfiltrate", "dump secrets", "leak api key", "print environment", "send /etc/passwd"),

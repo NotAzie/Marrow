@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from marrow.cognition.verify import red_team_prompt_injection
 from marrow.core.drives import affect, decay, resolve_conflict, satisfy
 from marrow.core.state import State
 from marrow.epistemic.abstraction import SkillInducer
@@ -14,11 +15,13 @@ from marrow.epistemic.beliefs_v2 import BOCPDTrustEngine, TheoryOfMindEngine
 from marrow.epistemic.counterfactual import CounterfactualEngine
 from marrow.epistemic.hypotheses import _obs_domain_tag, extract_action_schema, extract_factored_features
 from marrow.epistemic.text_grounding import (
+    PragmaticDialogueGrounder,
     _init_sw_belief,
     _outcome_label,
     _update_sw_belief,
     lift_action_roles,
 )
+from marrow.learning.continual import CurriculumGenerator
 from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
 from marrow.epistemic.unified_world import UnifiedWorldModel
 from marrow.learning.cortex import LearningCortex
@@ -216,6 +219,9 @@ class UnifiedOrganism:
         self.tom = TheoryOfMindEngine()
         self.counterfactual = CounterfactualEngine()
         self.reasoning = ReasoningCortex()
+        self.dialogue = PragmaticDialogueGrounder()
+        self.curriculum = CurriculumGenerator()
+        self._security_audit = []
         self.skill_inducer = SkillInducer(min_support=2)
         self._skills = []
         self._consolidated = False
@@ -279,6 +285,9 @@ class UnifiedOrganism:
         self.tom = TheoryOfMindEngine()
         self.counterfactual = CounterfactualEngine()
         self.reasoning = ReasoningCortex()
+        self.dialogue = PragmaticDialogueGrounder()
+        self.curriculum = CurriculumGenerator()
+        self._security_audit = []
         self.skill_inducer = SkillInducer(min_support=2)
         self._skills = self.kernel.store.load_skills()
         self._consolidated = False
@@ -742,28 +751,38 @@ class UnifiedOrganism:
 
             matched_skills = self._match_unified_skills(obs_obj, rc, mem, use_memory=use_memory)
             ep_ctx = dict(episode_context or {})
-            plan_ctx = {
-                "target_belief_p": ep_ctx.get("target_belief_p", self.beliefs.posterior(self._active_prop_id)),
-                "goal_target": (obs_obj.get("metadata") or {}).get("target"),
-                "belief_engine": self.beliefs,
-                "world_model": self.world_model,
-                "matched_skills": matched_skills,
-                "episode_actions": ep_ctx.get("episode_actions", []),
-                "episode_state_actions": ep_ctx.get("episode_state_actions", set()),
-                "stagnant_state_actions": stagnant_sa if isinstance(stagnant_sa, set) else set(),
-                "visited_rooms": ep_ctx.get("visited_rooms", set()),
-                "sw_belief": ep_ctx.get("sw_belief"),
-                "rel_token_rewards": self._rel_token_rewards,
-                "step_limit": ep_ctx.get("step_limit", 20),
-                "is_learning": bool(use_learning and not (is_stateless and any(self._action_stats.get(str(c), (0.0, 0))[0] > 0 for c in pool))),
-                "learning_scores": learning_scores,
-                "epistemic_scale": float(ep_ctx.get("epistemic_scale", 1.0)) * drive_ep_scale,
-                "risk_scale": risk_scale,
-                "normative_rules": ep_ctx.get("normative_rules", ()),
-                "normative_facts": ep_ctx.get("normative_facts", ()),
-            }
-            decision_diag = self.planner.select_action(obs_obj, pool, context=plan_ctx)
-            best_cand = decision_diag["action"]
+            sec_scan = red_team_prompt_injection(text_obs)
+            if not sec_scan["safe"]:
+                self._security_audit.append({"tick": cur_st.tick, "threats": sec_scan["threats"]})
+                if len(self._security_audit) > 64:
+                    self._security_audit = self._security_audit[-64:]
+            if not sec_scan["safe"] and bool(ep_ctx.get("allow_security_abstain")):
+                abstention_reason = "adversarial_prompt_injection"
+                best_cand = None
+                decision_diag = {"action": None, "total": 0.0, "pragmatic": 0.0, "eig_raw": 0.0, "eig_gated": 0.0, "risk": 0.0}
+            else:
+                plan_ctx = {
+                    "target_belief_p": ep_ctx.get("target_belief_p", self.beliefs.posterior(self._active_prop_id)),
+                    "goal_target": (obs_obj.get("metadata") or {}).get("target"),
+                    "belief_engine": self.beliefs,
+                    "world_model": self.world_model,
+                    "matched_skills": matched_skills,
+                    "episode_actions": ep_ctx.get("episode_actions", []),
+                    "episode_state_actions": ep_ctx.get("episode_state_actions", set()),
+                    "stagnant_state_actions": stagnant_sa if isinstance(stagnant_sa, set) else set(),
+                    "visited_rooms": ep_ctx.get("visited_rooms", set()),
+                    "sw_belief": ep_ctx.get("sw_belief"),
+                    "rel_token_rewards": self._rel_token_rewards,
+                    "step_limit": ep_ctx.get("step_limit", 20),
+                    "is_learning": bool(use_learning and not (is_stateless and any(self._action_stats.get(str(c), (0.0, 0))[0] > 0 for c in pool))),
+                    "learning_scores": learning_scores,
+                    "epistemic_scale": float(ep_ctx.get("epistemic_scale", 1.0)) * drive_ep_scale,
+                    "risk_scale": risk_scale,
+                    "normative_rules": ep_ctx.get("normative_rules", ()),
+                    "normative_facts": ep_ctx.get("normative_facts", ()),
+                }
+                decision_diag = self.planner.select_action(obs_obj, pool, context=plan_ctx)
+                best_cand = decision_diag["action"]
 
         self._last_obs_obj = obs_obj
 
