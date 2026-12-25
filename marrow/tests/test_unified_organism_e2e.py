@@ -1375,6 +1375,35 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
         self.assertEqual(set(alloc_md["selected_ids"]), {"p1", "p2"})
         self.assertAlmostEqual(alloc_md["total_value"], 14.0, places=6)
 
+        # 5. UnifiedActiveInferencePlanner.select_action routes stochastic horizon>4 queries to plan_mcts_uct.
+        uct_sel = planner.select_action(
+            SimpleNamespace(step=0, entities={"core": {"ready": "false"}}),
+            ["probe core", "recover core", "commit core"],
+            context={"world_model": wm_uct, "is_learning": False, "step_limit": 10},
+        )
+        # Note: wm_uct used unprefixed {"ready": "false"} keys; check direct select_action routing with matching prefixed world model.
+        wm_uct_pref = UnifiedWorldModel()
+        for ep in range(4):
+            if ep % 2 == 0:
+                traj = [
+                    {"pre_obs": {"entities": {"core": {"ready": "false"}}}, "action": "probe core", "action_schema": "probe", "pre_features": {"core.ready": "false"}, "post_features": {"core.ready": "true"}, "outcome_label": "ok", "reward": 0.0},
+                    {"pre_obs": {"entities": {"core": {"ready": "true"}}}, "action": "commit core", "action_schema": "commit", "pre_features": {"core.ready": "true"}, "post_features": {"solved": "true"}, "outcome_label": "solved", "reward": 12.0},
+                ]
+            else:
+                traj = [
+                    {"pre_obs": {"entities": {"core": {"ready": "false"}}}, "action": "probe core", "action_schema": "probe", "pre_features": {"core.ready": "false"}, "post_features": {"core.ready": "jolted"}, "outcome_label": "jolt", "reward": -0.5},
+                    {"pre_obs": {"entities": {"core": {"ready": "jolted"}}}, "action": "recover core", "action_schema": "recover", "pre_features": {"core.ready": "jolted"}, "post_features": {"core.ready": "true"}, "outcome_label": "rec", "reward": 0.5},
+                    {"pre_obs": {"entities": {"core": {"ready": "true"}}}, "action": "commit core", "action_schema": "commit", "pre_features": {"core.ready": "true"}, "post_features": {"solved": "true"}, "outcome_label": "solved", "reward": 12.0},
+                ]
+            wm_uct_pref.observe_episode(traj, solved=True, episode_id=f"uctp_{ep}")
+        uct_sel = planner.select_action(
+            SimpleNamespace(step=0, entities={"core": {"ready": "false"}}),
+            ["probe core", "recover core", "commit core"],
+            context={"world_model": wm_uct_pref, "is_learning": False, "step_limit": 10},
+        )
+        self.assertEqual(uct_sel["action"], "probe core")
+        self.assertGreater(uct_sel["total"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

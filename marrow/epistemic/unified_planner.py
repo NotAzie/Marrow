@@ -276,23 +276,41 @@ class UnifiedActiveInferencePlanner:
                             "eig_gated": 0.0,
                             "risk": 0.0,
                         }
-            # If discrete transitions are genuinely stochastic (multi-branch outcomes) and not latent/continuous/spatial, consult AND-OR contingency planner.
+            # If discrete transitions are genuinely stochastic (multi-branch outcomes) and not latent/continuous/spatial, consult AND-OR contingency or MCTS-UCT planner.
             if wm_search_enabled and not is_latent_domain and not has_cont_or_macro and not goal_target and hasattr(world_model, "plan_contingency_tree"):
                 has_stoch = any(
                     len(bs := world_model.simulate_outcomes(plan_feats, a)) >= 2 and float(bs[1][0]) >= 0.15
                     for a in legal_actions
                 )
                 if has_stoch and all(world_model.verb_experience_count(v, domain_tag=cur_dom) >= 2 for v in candidate_verbs):
-                    ctree = world_model.plan_contingency_tree(plan_feats, legal_actions, horizon=4, max_branches=3)
-                    if ctree and ctree.get("expected_value", -1e9) > 1.0 and ctree.get("action") in legal_actions:
-                        return {
-                            "action": ctree["action"],
-                            "total": float(ctree["expected_value"]),
-                            "pragmatic": float(ctree["expected_value"]),
-                            "eig_raw": 0.0,
-                            "eig_gated": 0.0,
-                            "risk": 0.0,
-                        }
+                    if len(legal_actions) <= 6 and remaining_steps <= 4:
+                        ctree = world_model.plan_contingency_tree(plan_feats, legal_actions, horizon=4, max_branches=3)
+                        if ctree and ctree.get("expected_value", -1e9) > 1.0 and ctree.get("action") in legal_actions:
+                            return {
+                                "action": ctree["action"],
+                                "total": float(ctree["expected_value"]),
+                                "pragmatic": float(ctree["expected_value"]),
+                                "eig_raw": 0.0,
+                                "eig_gated": 0.0,
+                                "risk": 0.0,
+                            }
+                    if hasattr(world_model, "plan_mcts_uct"):
+                        uct = world_model.plan_mcts_uct(
+                            plan_feats,
+                            legal_actions,
+                            horizon=min(8, max(4, remaining_steps)),
+                            n_simulations=120,
+                            seed=int(self._rng.randint(1, 100000)),
+                        )
+                        if uct and uct.get("q_value", -1e9) > 1.0 and uct.get("action") in legal_actions:
+                            return {
+                                "action": uct["action"],
+                                "total": float(uct["q_value"]),
+                                "pragmatic": float(uct["q_value"]),
+                                "eig_raw": 0.0,
+                                "eig_gated": 0.0,
+                                "risk": 0.0,
+                            }
 
         has_undersampled_op = (
             is_learning
