@@ -22,3 +22,16 @@ docs/manuscript/*.lof
 docs/manuscript/*.lot
 docs/manuscript/chapters/*.aux
 docs/manuscript/appendices/*.aux
+# Large cloud/experiment artifacts belong in Google Drive (MARROW_Cloud), not Git.
+cloud_artifacts/
+experiments_out/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.npz
+*.npy
+*.parquet
+*.sqlite
+*.sqlite3
+!marrow/tests/**/*.sqlite*
