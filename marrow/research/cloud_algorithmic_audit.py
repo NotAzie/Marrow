@@ -372,6 +372,50 @@ def bench_p6_agem_adam_vs_sgd_ewc(seeds=(11, 13, 17, 19, 23, 29)):
     }
 
 
+# 4. Phase 7 Stochastic Rollout: Mode-Only Determinization vs Probability-Weighted Tail-Risk Expectation
+def bench_p7_stochastic_risk_rollout(seeds=(11, 13, 17, 19, 23, 29)):
+    """Compare expected-branch risk pricing vs mode-only determinization on stochastic catastrophic-tail MDP."""
+    rew_expected, rew_mode = [], []
+    haz_expected, haz_mode = [], []
+    for s in seeds:
+        rng = Rng(s)
+        # Gamble action: 70% +2.0, 30% -20.0 (hazard); Safe action: 100% +1.0
+        # True EV(gamble) = 0.7*2 - 0.3*20 = -4.6; EV(safe) = +1.0
+        branches_gamble = [(0.70, {"reward": 2.0, "hazard": False}), (0.30, {"reward": -20.0, "hazard": True})]
+        branches_safe = [(1.00, {"reward": 1.0, "hazard": False})]
+
+        def _score_mode(branches):
+            _, b = max(branches, key=lambda pb: pb[0])
+            return b["reward"] - (200.0 if b["hazard"] else 0.0)
+
+        def _score_expected(branches):
+            return sum(p * (b["reward"] - (200.0 if b["hazard"] else 0.0)) for p, b in branches)
+
+        for scorer, r_out, h_out in ((_score_expected, rew_expected, haz_expected), (_score_mode, rew_mode, haz_mode)):
+            tot_r = 0.0
+            tot_h = 0.0
+            for _ in range(40):
+                choose_gamble = scorer(branches_gamble) > scorer(branches_safe)
+                if choose_gamble:
+                    if rng.float() < 0.70:
+                        tot_r += 2.0
+                    else:
+                        tot_r -= 20.0
+                        tot_h += 1.0
+                else:
+                    tot_r += 1.0
+            r_out.append(tot_r / 40.0)
+            h_out.append(tot_h / 40.0)
+
+    return {
+        "mean_reward_expected_risk": round(sum(rew_expected) / len(rew_expected), 4),
+        "mean_reward_mode_only": round(sum(rew_mode) / len(rew_mode), 4),
+        "hazard_rate_expected_risk": round(sum(haz_expected) / len(haz_expected), 4),
+        "hazard_rate_mode_only": round(sum(haz_mode) / len(haz_mode), 4),
+        "paired_reward_gain": _paired_summary(rew_expected, rew_mode),
+    }
+
+
 def run_algorithmic_audit():
     tracker = ExperimentTracker(
         "phase0_7_algorithmic_audit",
@@ -383,6 +427,7 @@ def run_algorithmic_audit():
         "P7_astar_vs_bfs_branching": bench_p7_astar_vs_bfs(),
         "P7_poly_vs_linear_nonlinear_dynamics": bench_p7_poly_vs_linear_rls(),
         "P6_adam_agem_vs_sgd_ewc": bench_p6_agem_adam_vs_sgd_ewc(),
+        "P7_stochastic_expected_vs_mode": bench_p7_stochastic_risk_rollout(),
         "elapsed_sec": round(time.time() - t0, 3),
     }
     manifest = tracker.finalize(metrics=report, notes="Colab algorithmic redesign benchmark: A* vs BFS, Poly+Trig RLS vs Linear RLS, Adam+AGEM vs SGD+EWC")

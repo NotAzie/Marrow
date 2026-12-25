@@ -1561,7 +1561,7 @@ class UnifiedWorldModel:
             haz_emp = self.empirical_hazard_risk(verb, feats_map)
             if safety.get("status") == "unsafe" or haz_emp >= 0.45:
                 return None
-            warn_pen = 0.08 * risk_penalty if safety.get("status") == "unknown" and haz_emp > 0.0 else 0.0
+            warn_pen = haz_emp * risk_penalty if safety.get("status") == "unknown" and haz_emp > 0.0 else 0.0
 
             exp_rew = self.expected_operator_reward(act, feats_map)
             # Check learned solved termination reliability cleanly.
