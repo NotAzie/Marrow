@@ -1472,6 +1472,19 @@ class TestPhase1SecondPassHardening(unittest.TestCase):
         self.assertTrue(rep["matched"])
         self.assertEqual(rep["events_applied"], 3)
 
+    def test_event_bus_publish_batch_crc_order_and_throughput(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "batch_events.jsonl"
+            bus = EventBus(log_path=log_path, max_queue=256)
+            seen = []
+            bus.subscribe("cloud.*", lambda ev: seen.append((ev.seq, ev.topic, ev.payload["i"])))
+            evs = bus.publish_batch([("cloud.step", {"i": i}) for i in range(64)])
+            self.assertEqual(len(evs), 64)
+            self.assertEqual([s[0] for s in seen], list(range(1, 65)))
+            records, corrupt = EventBus(log_path=log_path).read_log()
+            self.assertEqual(corrupt, 0)
+            self.assertEqual([r["seq"] for r in records], list(range(1, 65)))
+
 
 if __name__ == "__main__":
     unittest.main()

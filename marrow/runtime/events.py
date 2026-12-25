@@ -157,6 +157,74 @@ class EventBus:
                 self._dispatching = False
         return ev
 
+    def publish_batch(self, items):
+        """Atomically persist and dispatch a batch of events with a single durable fsync."""
+        specs = []
+        for item in items:
+            if isinstance(item, dict):
+                specs.append((
+                    item["topic"],
+                    item.get("payload"),
+                    item.get("trace_id", "trace-0"),
+                    item.get("span_id", "span-0"),
+                    item.get("cause_seq"),
+                    item.get("wall_time"),
+                ))
+            elif isinstance(item, (tuple, list)) and len(item) >= 1:
+                specs.append((
+                    item[0],
+                    item[1] if len(item) > 1 else None,
+                    item[2] if len(item) > 2 else "trace-0",
+                    item[3] if len(item) > 3 else "span-0",
+                    item[4] if len(item) > 4 else None,
+                    item[5] if len(item) > 5 else None,
+                ))
+            else:
+                raise ValueError("each batch item must be a dict or (topic, ...) tuple")
+        if not specs:
+            return []
+
+        with self._dispatch_lock:
+            if self._dispatching and len(self._dispatch_queue) + len(specs) > self.max_queue:
+                raise RuntimeError("reentrant event dispatch queue reached max_queue")
+            with self._publish_lock:
+                if self.log_path is None:
+                    base_seq = self._seq
+                    events = [
+                        self._make_event(base_seq + i + 1, *spec)
+                        for i, spec in enumerate(specs)
+                    ]
+                    self._seq = base_seq + len(events)
+                else:
+                    lock_path = self.log_path.with_name(self.log_path.name + ".lock")
+                    with advisory_file_lock(lock_path):
+                        base_seq = max(self._seq, self._latest_log_sequence())
+                        events = [
+                            self._make_event(base_seq + i + 1, *spec)
+                            for i, spec in enumerate(specs)
+                        ]
+                        self._append_framed_batch(events)
+                        self._seq = base_seq + len(events)
+                for ev in events:
+                    self._history.append(ev)
+                    if len(self._history) > self.max_queue:
+                        del self._history[0]
+                subscribers = tuple(self._subscribers)
+
+            for ev in events:
+                self._dispatch_queue.append((ev, subscribers))
+            if self._dispatching:
+                return events
+
+            self._dispatching = True
+            try:
+                while self._dispatch_queue:
+                    queued_event, queued_subscribers = self._dispatch_queue.popleft()
+                    self._dispatch_subscribers(queued_event, queued_subscribers)
+            finally:
+                self._dispatching = False
+        return events
+
     def _dispatch_subscribers(self, event, subscribers):
         for _, sub_id, pattern, handler in subscribers:
             if fnmatch.fnmatchcase(event.topic, pattern):
@@ -229,12 +297,17 @@ class EventBus:
             raise RuntimeError(f"event log final frame is corrupt: {exc}") from exc
 
     def _append_framed(self, ev):
+        self._append_framed_batch((ev,))
+
+    def _append_framed_batch(self, events):
         mkdir_durable(self.log_path.parent)
-        raw_body = json.dumps(ev.to_dict(), sort_keys=True, allow_nan=False)
-        crc = zlib.crc32(raw_body.encode("utf-8")) & 0xFFFFFFFF
-        line = json.dumps({"crc32": crc, "event": ev.to_dict()}, sort_keys=True, allow_nan=False) + "\n"
+        lines = []
+        for ev in events:
+            raw_body = json.dumps(ev.to_dict(), sort_keys=True, allow_nan=False)
+            crc = zlib.crc32(raw_body.encode("utf-8")) & 0xFFFFFFFF
+            lines.append(json.dumps({"crc32": crc, "event": ev.to_dict()}, sort_keys=True, allow_nan=False) + "\n")
         with self.log_path.open("a", encoding="utf-8") as handle:
-            handle.write(line)
+            handle.write("".join(lines))
             handle.flush()
             os.fsync(handle.fileno())
         fsync_directory(self.log_path.parent)
