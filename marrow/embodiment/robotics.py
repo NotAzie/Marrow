@@ -63,6 +63,7 @@ def planar_ik(
     tx, ty = float(target_xy[0]), float(target_xy[1])
 
     err = float("inf")
+    cur_damping = max(1e-4, float(damping))
     for it in range(int(max_iters)):
         fk = planar_fk(link_lengths, q, base_xy=base_xy, base_theta=base_theta)
         ex, ey, _ = fk["end_effector"]
@@ -88,19 +89,30 @@ def planar_ik(
             jx[j] = sx
             jy[j] = sy
 
-        # (J J^T + lambda^2 I) y = e  (2x2 linear solve for arbitrary N >= 1)
-        lam2 = float(damping) ** 2
-        a00 = sum(jx[j] * jx[j] for j in range(n)) + lam2
-        a01 = sum(jx[j] * jy[j] for j in range(n))
-        a11 = sum(jy[j] * jy[j] for j in range(n)) + lam2
-        det = a00 * a11 - a01 * a01
-        if abs(det) < 1e-12:
+        # Adaptive Levenberg-Marquardt: (J J^T + lambda^2 I) y = e with backtracking damping adjustment
+        accepted = False
+        for _ in range(4):
+            lam2 = cur_damping ** 2
+            a00 = sum(jx[j] * jx[j] for j in range(n)) + lam2
+            a01 = sum(jx[j] * jy[j] for j in range(n))
+            a11 = sum(jy[j] * jy[j] for j in range(n)) + lam2
+            det = a00 * a11 - a01 * a01
+            if abs(det) < 1e-12:
+                cur_damping = min(10.0, cur_damping * 2.5)
+                continue
+            y0 = (a11 * dx - a01 * dy) / det
+            y1 = (-a01 * dx + a00 * dy) / det
+            q_cand = [((q[j] + (jx[j] * y0 + jy[j] * y1) + math.pi) % (2.0 * math.pi)) - math.pi for j in range(n)]
+            fk_cand = planar_fk(link_lengths, q_cand, base_xy=base_xy, base_theta=base_theta)
+            err_cand = math.hypot(tx - fk_cand["end_effector"][0], ty - fk_cand["end_effector"][1])
+            if err_cand <= err + 1e-9:
+                q = q_cand
+                cur_damping = max(1e-4, cur_damping * 0.7)
+                accepted = True
+                break
+            cur_damping = min(10.0, cur_damping * 2.5)
+        if not accepted:
             break
-        y0 = (a11 * dx - a01 * dy) / det
-        y1 = (-a01 * dx + a00 * dy) / det
-        for j in range(n):
-            dq = jx[j] * y0 + jy[j] * y1
-            q[j] = ((q[j] + dq + math.pi) % (2.0 * math.pi)) - math.pi
 
     fk = planar_fk(link_lengths, q, base_xy=base_xy, base_theta=base_theta)
     err = math.hypot(tx - fk["end_effector"][0], ty - fk["end_effector"][1])
