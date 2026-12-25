@@ -114,6 +114,11 @@ P7-C Switching POMDP HMM & 37 switched-regime episodes & HMM \code{0.9095} vs St
 P7-D \code{LockboxDelayedEnv} & 6 seeds $\times$ 8 held-out test eps & Full \code{1.0000} vs Myopic \code{0.0000} & \code{+10.25} vs \code{-2.3563} reward; 9 induced SMDP macros \\
 P7-E 1-Shot CF Attribution & 6 seeds fatal counterfactuals & Q-gap \code{+0.0347} vs \code{0.0000} & \code{1.0} CF update/memory trace (\code{t=99.0, p=0.0}) \\
 P7-F Uncertainty Dyna & 6 seeds bounded replay & Q-gap \code{+0.1163} vs \code{+0.0794} & \code{0} fabricated hypotheses; OOD cutoff \code{0/6} (\code{p=0.037}) \\
+\midrule
+Cloud Hopfield VSA (\code{512} vs \code{64}) & 200 pats, 80\% masked (6 seeds) & \code{1.0000} vs \code{0.9733} & Paired gain \code{+0.0267} (\code{t=5.219, p=0.0}) \\
+Cloud Replay (\code{4096} vs \code{512}) & 1,200-item stream (6 seeds) & \code{1.0000} vs \code{0.0000} & Early retention \code{+1.0000} (\code{t=99.0, p=0.0}) \\
+Cloud \code{ContinualLearner} & 6 conflicting XOR tasks (6 seeds) & Task-head \code{0.7170} vs \code{0.5382} & Paired gain \code{+0.1788} (\code{t=7.111, p=0.0}) \\
+Cloud Horizon (\code{12} vs \code{6}) & 10-stage \code{DeepChainEnv} (4 seeds) & 11-step plan \code{1.0000} vs \code{0.0000} & Solve rate \code{0.75} vs \code{0.75} via novelty fallback \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -176,6 +181,8 @@ Noisy-TV observation starvation & \code{probe_gauge} incrementing \code{target.d
 \code{target.*} vs \code{entity.*} prefix mismatch & \code{UnifiedActiveInferencePlanner} queried \code{base_feats} (\code{unit_a.*}) against \code{_operator_transitions} (\code{target.*}) & Bound \code{plan_feats} via \code{goal_target} and enforced operator precondition checks during \code{plan_rollout_efe} \\
 Latent-arg CF hindsight bias & \code{CounterfactualEngine} updates after \code{wrong_submission} on hidden-$Z$ arenas lowered \code{CausalLab} solve masks & Restricted CF decision hindsight away from latent-arg guesses and enforced state-signature-bound CF hazard memories \\
 \code{PrioritizedReplayBuffer} self-eviction & Pushing lowest-priority item at \code{capacity=512} popped \code{iid} before returning copy (\code{KeyError}) & Preserved snapshot prior to eviction inside \code{marrow/memory/dynamics.py} \\
+Naive \code{ContinualLearner} width scaling & Widening \code{hidden_dim} \code{16 -> 48} yielded \code{0.00} gain (\code{0.5451}) on 6 opposing tasks & Diagnosed single-readout collapse; added task-balanced replay + task-conditioned linear heads (\code{0.7170}) \\
+Naive \code{_ContinuousDynamicsEnsemble} & Scaling \code{n_heads=10, max_dims=48} regressed \code{P7F} Dyna Q-gap (\code{0.1048 < 0.1066}) & Falsified and reverted to \code{(n_heads=5, max_dims=20)}, restoring \code{0.1163 > 0.0794} \\
 \bottomrule
 \end{longtable}
 

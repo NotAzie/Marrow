@@ -40,6 +40,9 @@ Source: [`marrow/research/phase7_world_model_study.py`](file:///home/Azie/marrow
 - **P7-F Bounded Dyna Imagination Replay (`6` seeds):**
   - Real evidence invariance preserved (`0` synthetic episodes/hypotheses added); OOD uncertainty cutoff (`max_epistemic_std=0.0001`) truncates cleanly (`[0, 0, 0, 0, 0, 0]`).
   - Low-shot TD Q-value separation (`commit - probe_gauge` on energized state): `Dyna = +0.1163` vs `NO_Dyna = +0.0794` (`mean_paired_gain = +0.0369, t = 2.085, p = 0.037066`).
+- **Colab Cloud Scaling & Post-Upgrade Verification (`20261225T062123Z_2b1407c8`, `20261225T062418Z_83f06914`):**
+  - Upgraded `plan_horizon_k(horizon=12, expansions < 4096)` and `plan_rollout_efe(horizon=8, beam_width=12)` (`P7` 11-step plan found `1.0000` vs `0.0000`, `p = 0.0`), `_ep_raw_sequences` cap `1024`, `vsa_dim=512`, and `PrioritizedReplayBuffer(capacity=4096)` (`1.0000` vs `0.0000` early retention).
+  - Reverted naive `_ContinuousDynamicsEnsemble(n_heads=10, max_dims=48)` after falsification showed it regressed `P7F` (`0.1048 < 0.1066`); post-upgrade 6-seed Colab run preserved `P7E` (`0.0347 vs 0.0, p = 0.0`) and `P7F` (`0.1163 vs 0.0794, p = 0.037066`).
 
 ## Falsified Defects Discovered & Resolved During Phase 7 Audits
 1. **Noisy-TV counter starvation (`probe_gauge` changing `decoy=0,1,2...`):** Unfiltered state-action sets kept `sa_seen=False` on monotonic counters, starving `irreversible` exploration (`0/48` baseline). Solved via qualitative boolean delta checks, explicit observation-verb saturation, and exhausted-safe relaxation.
