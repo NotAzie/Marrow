@@ -125,6 +125,7 @@ Cloud \code{ContinuousCognitiveDaemon} & 4 seeds $\times$ (12 train + 6 test) & 
 Phase 0 \code{MinimaxTrustEngine} & \code{reactive_bait} (90 rounds $\times$ 3 seeds) & Brier \code{0.22818} & Beats stationary \code{0.23769}, \code{Sticky-HMM} \code{0.25262}, \code{BOCPD} \code{0.25856} \\
 Cloud \code{EventBus.publish_batch} & 500 CRC-32 events (Colab overlayfs) & \code{15,086.1 ev/s} (\code{33.1 ms}) & \code{73.54x} over per-event \code{205.1 ev/s} (\code{2.437 s}) \\
 Cloud Adaptive LM \code{planar_ik} & 60 singular-init 3-link targets & \code{60/60} (\code{2.0e-05} err) & \code{37.5\%} lower error vs fixed DLS (\code{3.2e-05}) \\
+Cloud Full Test Discovery & \code{unittest discover} (Colab 2-vCPU) & \code{792/792 OK} (\code{14} skipped) & \code{2438.61s}, \code{-W error::ResourceWarning} \\
 \bottomrule
 \end{tabularx}
 \end{table}
