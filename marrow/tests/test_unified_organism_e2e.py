@@ -1697,6 +1697,22 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 self.assertTrue(res_ok["promoted"])
                 self.assertGreaterEqual(uo.planner.epistemic_weight, 45.0)
                 self.assertGreaterEqual(uo.planner.risk_penalty, 100.0)
+                self.assertEqual(len(res_ok["proposal_digest"]), 64)
+
+                # 3. Evolutionary QD search discovers non-grid optimum outside static candidate pool.
+                def _non_grid_eval(cfg):
+                    ep = float(cfg["epistemic_weight"])
+                    rp = float(cfg.get("risk_penalty", 150.0))
+                    if (70.0 <= ep <= 110.0) and (200.0 <= rp <= 280.0):
+                        sc = 98.0
+                    else:
+                        sc = max(10.0, 90.0 - 0.4 * (abs(ep - 90.0) + abs(rp - 240.0)))
+                    return {"mean_score": sc, "destroyed_rate": 0.0, "invariant_ok": True}
+
+                res_evo = sie.evolve_candidates(_non_grid_eval, suite_id="evo_nongrid", holdout_fn=_non_grid_eval, n_generations=45, seed=11)
+                self.assertTrue(res_evo["promoted"])
+                self.assertGreaterEqual(res_evo["qd_niches_filled"], 4)
+                self.assertGreaterEqual(uo.planner.risk_penalty, 200.0)
 
 
 if __name__ == "__main__":

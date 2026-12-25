@@ -3,7 +3,7 @@
 **Purpose:** Diagnose organism bottlenecks from recorded prequential performance, synthesize candidate configuration/policy updates, evaluate them in isolated stores against locked validation suites, and commit or roll back transactionally.
 
 **Signature:**
-- `SelfImprovementEngine(organism, min_score_gain=1.0)` with `diagnose()`, `propose_candidates()`, `evaluate_and_apply(eval_fn, suite_id, holdout_fn=None)`
+- `SelfImprovementEngine(organism, min_score_gain=1.0)` with `diagnose()`, `propose_candidates()`, `evaluate_and_apply(eval_fn, suite_id, holdout_fn=None)`, `evolve_candidates(eval_fn, suite_id, holdout_fn=None, n_generations=10, seed=7)`
 
 **Inputs:** Running `CognitiveOrganism`, positive `min_score_gain`, external locked dev callable `eval_fn(candidate_config) -> dict`, `suite_id` string, and optional held-out confirmation callable `holdout_fn(candidate_config) -> dict`.
 

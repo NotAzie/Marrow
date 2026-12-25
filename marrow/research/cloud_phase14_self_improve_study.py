@@ -40,6 +40,18 @@ def run_p14_seed(seed: int) -> dict:
                 return {"mean_score": 92.0 if ok else 12.0, "destroyed_rate": 0.0, "invariant_ok": True}
 
             promo = sie.evaluate_and_apply(_valid_eval, suite_id=f"p14_ok_{seed}", holdout_fn=_valid_eval)
+
+            # C. Evolutionary QD search discovers non-grid optimum outside static pool
+            def _non_grid_eval(cfg):
+                ep = float(cfg["epistemic_weight"])
+                rp = float(cfg.get("risk_penalty", 150.0))
+                if (70.0 <= ep <= 115.0) and (200.0 <= rp <= 280.0):
+                    sc = 98.0
+                else:
+                    sc = max(10.0, 90.0 - 0.4 * (abs(ep - 90.0) + abs(rp - 240.0)))
+                return {"mean_score": sc, "destroyed_rate": 0.0, "invariant_ok": True}
+
+            evo = sie.evolve_candidates(_non_grid_eval, suite_id=f"p14_evo_{seed}", holdout_fn=_non_grid_eval, n_generations=45, seed=seed)
             return {
                 "diagnosed_both": "under_exploring_policy" in issues and "metacognitive_overconfidence" in issues,
                 "goodhart_rejected": not goodhart["promoted"],
@@ -47,6 +59,9 @@ def run_p14_seed(seed: int) -> dict:
                 "valid_promoted": bool(promo["promoted"]),
                 "new_ep_weight": uo.planner.epistemic_weight,
                 "risk_floor_held": uo.planner.risk_penalty >= 100.0,
+                "evo_promoted": bool(evo["promoted"]),
+                "evo_niches": evo["qd_niches_filled"],
+                "has_digest": len(evo["proposal_digest"]) == 64,
             }
 
 
@@ -60,6 +75,9 @@ def main() -> int:
         and r["tamper_rejected"]
         and r["valid_promoted"]
         and r["risk_floor_held"]
+        and r["evo_promoted"]
+        and r["evo_niches"] >= 4
+        and r["has_digest"]
         for r in per_seed
     )
     summary = {
@@ -68,6 +86,7 @@ def main() -> int:
         "p14_diagnosis_rate": sum(1 for r in per_seed if r["diagnosed_both"]) / len(seeds),
         "p14_guard_rejection_rate": sum(1 for r in per_seed if r["goodhart_rejected"] and r["tamper_rejected"]) / len(seeds),
         "p14_promotion_rate": sum(1 for r in per_seed if r["valid_promoted"] and r["risk_floor_held"]) / len(seeds),
+        "p14_evo_qd_rate": sum(1 for r in per_seed if r["evo_promoted"] and r["evo_niches"] >= 4 and r["has_digest"]) / len(seeds),
         "per_seed": per_seed,
     }
     manifest = tracker.finalize(metrics=summary, notes="Phase 14 UnifiedOrganism SelfImprovementEngine, metacog diagnosis & Goodhart/tamper guards")

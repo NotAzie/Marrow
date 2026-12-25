@@ -221,10 +221,14 @@ class SelfImprovementEngine:
         suite_digest = hashlib.sha256(
             json.dumps({"suite_id": suite_id, "look": look_count, "baseline": baseline}, sort_keys=True).encode("utf-8")
         ).hexdigest()
+        proposal_digest = hashlib.sha256(
+            json.dumps({"suite_digest": suite_digest, "selected": best["config"] if best else None}, sort_keys=True).encode("utf-8")
+        ).hexdigest()
         record = {
             "suite_id": suite_id,
             "suite_looks": look_count,
             "suite_digest": suite_digest,
+            "proposal_digest": proposal_digest,
             "diagnosis": proposals_res["diagnosis"],
             "checkpoint_id": cp_id,
             "baseline": baseline,
@@ -234,6 +238,67 @@ class SelfImprovementEngine:
         }
         self.history.append(record)
         return record
+
+    def evolve_candidates(self, eval_fn, suite_id, holdout_fn=None, n_generations=10, seed=7):
+        """Run MAP-Elites Quality-Diversity search over safe hyperparameter niches and promote via held-out gate."""
+        if not callable(eval_fn):
+            raise ValueError("eval_fn must be callable")
+        from marrow.reasoning.abduction_analogy import CreativeSynthesizer
+
+        seeds_pop = self.propose_candidates()["candidates"]
+        eval_cache = {}
+
+        def _cached_eval(cfg):
+            key = (
+                round(float(cfg["epistemic_weight"]), 4),
+                round(float(cfg["shrinkage_c"]), 4),
+                round(float(cfg["mdl_kappa"]), 4),
+                round(float(cfg.get("risk_penalty", 150.0)), 4),
+                bool(cfg.get("use_mdl", True)),
+            )
+            if key not in eval_cache:
+                eval_cache[key] = self._validate_eval(eval_fn(dict(cfg)))
+            return eval_cache[key]
+
+        def _desc(cfg):
+            return (min(4, int(float(cfg["epistemic_weight"]) // 25)), min(5, int(float(cfg.get("risk_penalty", 150.0)) // 50)))
+
+        def _fit(cfg):
+            m = _cached_eval(cfg)
+            if m.get("baseline_override") is not None or not m["invariant_ok"]:
+                return -1e9
+            return float(m["mean_score"]) - 1000.0 * float(m["destroyed_rate"])
+
+        def _mut(cfg, rng):
+            ep = min(130.0, max(15.0, float(cfg["epistemic_weight"]) + rng.choice([-15.0, 0.0, 15.0])))
+            sh = min(0.45, max(0.05, round(float(cfg["shrinkage_c"]) + rng.choice([-0.04, 0.0, 0.04]), 4)))
+            kp = min(1.5, max(0.25, round(float(cfg["mdl_kappa"]) + rng.choice([-0.15, 0.0, 0.15]), 4)))
+            rp = min(300.0, max(100.0, float(cfg.get("risk_penalty", 150.0)) + rng.choice([-25.0, 0.0, 25.0])))
+            return {
+                "name": f"evo_ep{int(ep)}_rp{int(rp)}",
+                "epistemic_weight": ep,
+                "shrinkage_c": sh,
+                "mdl_kappa": kp,
+                "risk_penalty": rp,
+                "use_mdl": True,
+            }
+
+        qd = CreativeSynthesizer(seed=seed).map_elites_search(
+            seeds_pop, _desc, _fit, mutate_fn=_mut, n_generations=int(n_generations), seed=seed
+        )
+        # Evaluate the evolved frontier through the standard transactional + holdout + tamper gate.
+        orig_propose = self.propose_candidates
+        self.propose_candidates = lambda: {
+            "diagnosis": orig_propose()["diagnosis"],
+            "candidates": [rec["candidate"] for rec in qd["frontier"][:6]],
+        }
+        try:
+            res = self.evaluate_and_apply(eval_fn, suite_id=suite_id, holdout_fn=holdout_fn)
+        finally:
+            self.propose_candidates = orig_propose
+        res["qd_niches_filled"] = qd["niches_filled"]
+        res["qd_score"] = qd["qd_score"]
+        return res
 
     @staticmethod
     def _validate_eval(metrics):
