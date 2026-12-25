@@ -1773,3 +1773,72 @@ class UnifiedWorldModel:
                 cur_map = nxt_map
         self._imagined_count += len(imagined)
         return imagined
+
+    def plan_contingency_tree(self, state_feats, legal_actions, horizon=4, max_branches=3, gamma=0.92):
+        """Build an AND-OR conditional contingency policy tree over stochastic `simulate_outcomes` branches."""
+        if not legal_actions:
+            raise ValueError("legal_actions must be non-empty")
+        cur_map = {str(k): str(v) for k, v in (state_feats or {}).items()}
+        h_lim = max(1, int(horizon))
+        b_lim = max(1, int(max_branches))
+        memo = {}
+
+        def _solve(feats_map, depth):
+            sig = (tuple(sorted(feats_map.items())), depth)
+            if sig in memo:
+                return memo[sig]
+            if depth <= 0:
+                return {"action": None, "expected_value": 0.0, "branches": {}}
+
+            best_act = None
+            best_ev = -1e18
+            best_branches = {}
+            for act in sorted(legal_actions):
+                verb = extract_action_schema(act)[0]
+                haz = self.empirical_hazard_risk(verb, feats_map)
+                if haz >= 0.45:
+                    continue
+                exp_rew = self.expected_operator_reward(act, feats_map) - haz * 150.0
+                act_rules = [
+                    (req, eff, meta)
+                    for (op_act, req, eff), meta in self._operator_transitions.items()
+                    if op_act == act
+                ]
+                if act_rules and not any(all(feats_map.get(rk) == rv for rk, rv in req) for req, _, _ in act_rules):
+                    continue
+                branches = self.simulate_outcomes(feats_map, act)
+                if not branches:
+                    ev = exp_rew
+                    sub_map = {}
+                else:
+                    top_b = sorted(branches, key=lambda pb: -pb[0])[:b_lim]
+                    p_norm = sum(p for p, _ in top_b) or 1.0
+                    ev = exp_rew
+                    sub_map = {}
+                    for p, delta in top_b:
+                        prob = p / p_norm
+                        nxt = dict(feats_map)
+                        for dk, dv in delta.items():
+                            nxt[str(dk)] = str(dv)
+                        is_terminal = str(delta.get("solved", "")).lower() == "true" or str(delta.get("destroyed", "")).lower() == "true"
+                        if is_terminal or depth == 1:
+                            child = {"action": None, "expected_value": 0.0, "branches": {}}
+                        else:
+                            child = _solve(nxt, depth - 1)
+                        ev += float(gamma) * prob * child["expected_value"]
+                        bkey = ",".join(f"{k}={v}" for k, v in sorted(delta.items()) if str(feats_map.get(k)) != str(v)) or "noop"
+                        sub_map[bkey] = {"prob": round(prob, 4), "subtree": child}
+                if ev > best_ev:
+                    best_ev = ev
+                    best_act = act
+                    best_branches = sub_map
+
+            res = {
+                "action": best_act if best_act is not None else sorted(legal_actions)[0],
+                "expected_value": round(float(best_ev if best_act is not None else -150.0), 6),
+                "branches": best_branches,
+            }
+            memo[sig] = res
+            return res
+
+        return _solve(cur_map, h_lim)

@@ -1245,6 +1245,40 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
                 self.assertGreaterEqual(len(tel_lines), 1)
                 self.assertTrue(all(row["chain_ok"] for row in tel_lines))
 
+    def test_phase9_contingency_tree_and_budget_allocation(self):
+        from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
+        from marrow.epistemic.unified_world import UnifiedWorldModel
+
+        wm = UnifiedWorldModel()
+        # Stochastic probe: 50% branch "ready=true" -> commit (+10), 50% branch "ready=false,jolt=true" -> recover -> commit (+10)
+        for ep in range(4):
+            if ep % 2 == 0:
+                traj = [
+                    {"pre_obs": {"entities": {}}, "action": "probe core", "action_schema": "probe", "pre_features": {"ready": "false"}, "post_features": {"ready": "true"}, "outcome_label": "probe_ok", "reward": 0.0},
+                    {"pre_obs": {"entities": {}}, "action": "commit core", "action_schema": "commit", "pre_features": {"ready": "true"}, "post_features": {"solved": "true"}, "outcome_label": "solved", "reward": 10.0},
+                ]
+            else:
+                traj = [
+                    {"pre_obs": {"entities": {}}, "action": "probe core", "action_schema": "probe", "pre_features": {"ready": "false"}, "post_features": {"ready": "jolted"}, "outcome_label": "probe_jolt", "reward": -0.5},
+                    {"pre_obs": {"entities": {}}, "action": "recover core", "action_schema": "recover", "pre_features": {"ready": "jolted"}, "post_features": {"ready": "true"}, "outcome_label": "recovered", "reward": 0.5},
+                    {"pre_obs": {"entities": {}}, "action": "commit core", "action_schema": "commit", "pre_features": {"ready": "true"}, "post_features": {"solved": "true"}, "outcome_label": "solved", "reward": 10.0},
+                ]
+            wm.observe_episode(traj, solved=True, episode_id=f"c_{ep}")
+
+        tree = wm.plan_contingency_tree({"ready": "false"}, ["probe core", "recover core", "commit core"], horizon=4, max_branches=3)
+        self.assertEqual(tree["action"], "probe core")
+        self.assertGreater(tree["expected_value"], 5.0)
+        self.assertGreaterEqual(len(tree["branches"]), 2)
+
+        planner = UnifiedActiveInferencePlanner()
+        # Classic greedy-ratio trap: item_a (c=6, v=9, ratio=1.5), item_b (c=5, v=7, ratio=1.4), item_c (c=5, v=7, ratio=1.4), budget=10 => b+c=14 > a=9
+        alloc = planner.allocate_budget(
+            [{"id": "a", "cost": 6.0, "value": 9.0}, {"id": "b", "cost": 5.0, "value": 7.0}, {"id": "c", "cost": 5.0, "value": 7.0}],
+            budget=10.0,
+        )
+        self.assertEqual(set(alloc["selected_ids"]), {"b", "c"})
+        self.assertAlmostEqual(alloc["total_value"], 14.0, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

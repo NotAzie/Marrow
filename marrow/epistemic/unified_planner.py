@@ -29,6 +29,58 @@ class UnifiedActiveInferencePlanner:
     def export_state(self):
         return {"rng": self._rng.export_state()}
 
+    def allocate_budget(self, items, budget, cost_key="cost", value_key="value"):
+        """Exact branch-and-bound 0-1 resource allocator maximizing utility under finite `budget`."""
+        if float(budget) < 0.0:
+            raise ValueError("budget must be >= 0")
+        cap = float(budget)
+        clean = []
+        for idx, it in enumerate(items or ()):
+            c = float(it.get(cost_key, 0.0))
+            v = float(it.get(value_key, 0.0))
+            if c < 0.0:
+                raise ValueError("item cost must be >= 0")
+            if c <= cap:
+                clean.append((v / max(1e-9, c), c, v, str(it.get("id", f"item_{idx}"))))
+        clean.sort(key=lambda x: (-x[0], x[1], x[3]))
+        n = len(clean)
+        best_val = 0.0
+        best_ids = []
+
+        def _ub(i, rem_cap, cur_val):
+            tot = cur_val
+            rc = rem_cap
+            for j in range(i, n):
+                _, cj, vj, _ = clean[j]
+                if cj <= rc:
+                    rc -= cj
+                    tot += vj
+                else:
+                    tot += vj * (rc / max(1e-9, cj))
+                    break
+            return tot
+
+        def _dfs(i, rem_cap, cur_val, chosen):
+            nonlocal best_val, best_ids
+            if cur_val > best_val:
+                best_val = cur_val
+                best_ids = list(chosen)
+            if i >= n or _ub(i, rem_cap, cur_val) <= best_val + 1e-12:
+                return
+            _, ci, vi, iid = clean[i]
+            if ci <= rem_cap + 1e-12:
+                chosen.append(iid)
+                _dfs(i + 1, rem_cap - ci, cur_val + vi, chosen)
+                chosen.pop()
+            _dfs(i + 1, rem_cap, cur_val, chosen)
+
+        _dfs(0, cap, 0.0, [])
+        return {
+            "selected_ids": best_ids,
+            "total_value": round(best_val, 6),
+            "budget": cap,
+        }
+
     def load_state(self, state):
         if not isinstance(state, dict) or set(state) != {"rng"}:
             raise ValueError("invalid unified active-inference planner state")

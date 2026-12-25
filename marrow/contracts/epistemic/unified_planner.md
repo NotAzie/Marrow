@@ -3,7 +3,7 @@
 **Purpose:** Select actions via domain-general belief-space Expected Free Energy (`E[U] + lambda * EIG - Risk`) over learned `UnifiedWorldModel` precondition-effect operators, SMDP macro-options, continuous epistemic variance, and Markov-blanket sensors without domain-specific verb rules.
 
 **Signature:**
-- `UnifiedActiveInferencePlanner(epistemic_weight=60.0, shrinkage_c=0.12, risk_penalty=150.0, seed=7)` with `select_action(observation, legal_actions, context=None)`
+- `UnifiedActiveInferencePlanner(epistemic_weight=60.0, shrinkage_c=0.12, risk_penalty=150.0, seed=7)` with `select_action(observation, legal_actions, context=None)`, `allocate_budget(items, budget, cost_key="cost", value_key="value")`
 
 **Inputs:** `Observation`, non-empty `legal_actions`, and `context` holding `world_model`, `belief_engine`, and episode history.
 
