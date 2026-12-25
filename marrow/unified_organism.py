@@ -752,6 +752,8 @@ class UnifiedOrganism:
                 "learning_scores": learning_scores,
                 "epistemic_scale": float(ep_ctx.get("epistemic_scale", 1.0)) * drive_ep_scale,
                 "risk_scale": risk_scale,
+                "normative_rules": ep_ctx.get("normative_rules", ()),
+                "normative_facts": ep_ctx.get("normative_facts", ()),
             }
             decision_diag = self.planner.select_action(obs_obj, pool, context=plan_ctx)
             best_cand = decision_diag["action"]

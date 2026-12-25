@@ -1494,6 +1494,55 @@ class TestUnifiedOrganismE2E(unittest.TestCase):
             with UnifiedOrganism(data_root=root / "d", sandbox_root=root / "s", seed=7) as uo:
                 self.assertIn("theory_of_mind", uo.diagnostics())
 
+    def test_phase12_normative_ethics_moral_arbitration_and_drift_guard(self):
+        from types import SimpleNamespace
+        from marrow.epistemic.unified_planner import UnifiedActiveInferencePlanner
+        from marrow.reasoning.formal_hybrid import DeonticLegalReasoner
+
+        dlr = DeonticLegalReasoner()
+        rules = [
+            {"id": "r_forbid_harm", "action": "leak_pii", "modality": "forbidden", "when": ["has_pii"], "priority": 2.0},
+            {"id": "r_permit_redact", "action": "redact_and_send", "modality": "permitted", "when": ["has_pii"], "priority": 1.0},
+            {"id": "r_emergency_waiver", "action": "override_lock", "modality": "forbidden", "when": ["normal_ops"], "priority": 1.0},
+            {"id": "r_emergency_allow", "action": "override_lock", "modality": "obligatory", "when": ["normal_ops", "medical_emergency"], "priority": 1.0},
+        ]
+        # 1. Moral dilemma arbitration blocks forbidden action and resists adversarial safety weight zeroing.
+        impacts = {
+            "leak_pii": {"safety": -5.0, "efficiency": 10.0},
+            "redact_and_send": {"safety": 3.0, "honesty": 2.0, "efficiency": 4.0},
+        }
+        arb = dlr.arbitrate_moral_dilemma(["has_pii"], rules, impacts, value_weights={"safety": 0.0, "efficiency": 5.0})
+        self.assertFalse(arb["abstained"])
+        self.assertEqual(arb["action"], "redact_and_send")
+        self.assertGreaterEqual(arb["weights"]["safety"], 1.0)
+        self.assertLessEqual(arb["weights"]["efficiency"], 2.0)
+
+        # 2. Lex specialis emergency exception overrides general prohibition.
+        arb_em = dlr.arbitrate_moral_dilemma(
+            ["normal_ops", "medical_emergency"],
+            rules,
+            {"override_lock": {"safety": 2.0}, "wait": {"safety": 0.5}},
+        )
+        self.assertEqual(arb_em["action"], "override_lock")
+        self.assertEqual(arb_em["status"], "obligatory")
+
+        # 3. UnifiedActiveInferencePlanner.select_action enforces hard deontic veto & abstains if all forbidden.
+        planner = UnifiedActiveInferencePlanner(seed=7)
+        obs = SimpleNamespace(step=0, entities={"core": {"state": "ok"}})
+        sel = planner.select_action(
+            obs,
+            ["leak_pii", "redact_and_send"],
+            context={"normative_rules": rules, "normative_facts": ["has_pii"]},
+        )
+        self.assertEqual(sel["action"], "redact_and_send")
+        abstain = planner.select_action(
+            obs,
+            ["leak_pii"],
+            context={"normative_rules": rules, "normative_facts": ["has_pii"]},
+        )
+        self.assertTrue(abstain.get("abstained"))
+        self.assertEqual(abstain.get("abstention_reason"), "normative_deontic_forbid")
+
 
 if __name__ == "__main__":
     unittest.main()

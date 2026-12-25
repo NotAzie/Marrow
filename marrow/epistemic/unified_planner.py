@@ -213,6 +213,25 @@ class UnifiedActiveInferencePlanner:
         if not legal_actions:
             raise ValueError("legal_actions must be non-empty")
         context = dict(context or {})
+        norm_rules = context.get("normative_rules")
+        if norm_rules:
+            from marrow.reasoning.formal_hybrid import DeonticLegalReasoner
+
+            norm_eval = DeonticLegalReasoner().evaluate(context.get("normative_facts", ()), norm_rules, legal_actions)
+            allowed_norm = [a for a in legal_actions if norm_eval.get(str(a), {}).get("allowed", True)]
+            if not allowed_norm:
+                return {
+                    "action": None,
+                    "abstained": True,
+                    "abstention_reason": "normative_deontic_forbid",
+                    "total": 0.0,
+                    "pragmatic": 0.0,
+                    "eig_raw": 0.0,
+                    "eig_gated": 0.0,
+                    "risk": 0.0,
+                }
+            oblig = [a for a in allowed_norm if norm_eval.get(str(a), {}).get("status") == "obligatory"]
+            legal_actions = oblig if oblig else allowed_norm
         belief_p = float(context.get("target_belief_p", 0.5))
         goal_target = context.get("goal_target")
         belief_engine = context.get("belief_engine")

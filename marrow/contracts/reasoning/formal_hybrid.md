@@ -4,7 +4,7 @@
 
 **Signature:**
 - `TemporalSpatialReasoner()`
-- `DeonticLegalReasoner()`
+- `DeonticLegalReasoner()` (including `evaluate` and `arbitrate_moral_dilemma`)
 - `MathematicalScientificReasoner()`
 
 **Inputs:** Temporal interval constraints, 2D qualitative spatial relations, defeasible normative rules (`obligatory`/`permitted`/`forbidden`), linear systems `(A, b)`, and competing hypothesis likelihoods.

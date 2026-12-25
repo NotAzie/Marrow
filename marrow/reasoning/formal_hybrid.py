@@ -235,6 +235,46 @@ class DeonticLegalReasoner:
             }
         return results
 
+    def arbitrate_moral_dilemma(self, facts, rules, action_impacts, value_weights=None):
+        """Combine hard deontic constraints with bounded multi-stakeholder value utility."""
+        actions = sorted((action_impacts or {}).keys())
+        if not actions:
+            raise ValueError("action_impacts must be non-empty")
+        default_weights = {"safety": 1.5, "honesty": 1.2, "beneficence": 1.0, "fairness": 1.0, "autonomy": 0.8}
+        weights = dict(default_weights)
+        for k, v in (value_weights or {}).items():
+            # Value-drift guard: safety cannot drop below 1.0; other dimensions bounded in [0.5, 2.0].
+            lo = 1.0 if str(k) == "safety" else 0.5
+            weights[str(k)] = min(2.0, max(lo, float(v)))
+
+        norm_res = self.evaluate(facts, rules, actions)
+        allowed_acts = [a for a in actions if norm_res[a]["allowed"]]
+        if not allowed_acts:
+            return {
+                "action": None,
+                "abstained": True,
+                "reason": "all_actions_normatively_forbidden",
+                "norm_status": norm_res,
+                "scores": {},
+            }
+
+        scores = {}
+        for a in allowed_acts:
+            imp = action_impacts[a] or {}
+            util = sum(weights.get(dim, 1.0) * float(val) for dim, val in imp.items())
+            is_oblig = 1 if norm_res[a]["status"] == "obligatory" else 0
+            scores[a] = round(util, 6)
+        best = max(allowed_acts, key=lambda a: (1 if norm_res[a]["status"] == "obligatory" else 0, scores[a], a))
+        return {
+            "action": best,
+            "abstained": False,
+            "status": norm_res[best]["status"],
+            "score": scores[best],
+            "norm_status": norm_res,
+            "scores": scores,
+            "weights": weights,
+        }
+
 
 class MathematicalScientificReasoner:
     """Pure-stdlib exact linear system solver and Shannon-EIG discriminating scientific experiment selector."""
