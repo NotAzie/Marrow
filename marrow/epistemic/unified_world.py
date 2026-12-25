@@ -566,8 +566,8 @@ class UnifiedWorldModel:
                 "is_intervention": bool(is_intervention),
                 "steps": ep_seq,
             })
-            if len(self._ep_raw_sequences) > 256:
-                self._ep_raw_sequences = self._ep_raw_sequences[-256:]
+            if len(self._ep_raw_sequences) > 1024:
+                self._ep_raw_sequences = self._ep_raw_sequences[-1024:]
             if ep_dom_last is not None and self._hmm_filter._switches_detected > 0:
                 self._dom_hmm_stay[ep_dom_last] = min(self._dom_hmm_stay[ep_dom_last], 0.84)
 
@@ -1103,7 +1103,7 @@ class UnifiedWorldModel:
             branches.append((cnt / total, branch))
         return branches
 
-    def plan_horizon_k(self, state_feats, legal_actions, horizon=6):
+    def plan_horizon_k(self, state_feats, legal_actions, horizon=12):
         """Domain-agnostic Horizon-K BFS forward operator planner over learned predicate transitions."""
         if self._is_latent_domain(legal_actions=legal_actions) or not self._operator_transitions:
             return None
@@ -1154,7 +1154,7 @@ class UnifiedWorldModel:
         queue = deque([(start, [])])
         visited = {start}
         expansions = 0
-        while queue and expansions < 512:
+        while queue and expansions < 4096:
             cur_items, path = queue.popleft()
             if len(path) >= int(horizon):
                 continue
@@ -1491,8 +1491,8 @@ class UnifiedWorldModel:
         self,
         state_feats,
         legal_actions,
-        horizon=5,
-        beam_width=6,
+        horizon=8,
+        beam_width=12,
         is_learning=True,
         epistemic_scale=1.0,
         risk_penalty=200.0,
@@ -1674,7 +1674,7 @@ class UnifiedWorldModel:
             "solved_projected": bool(best_result[5]),
         }
 
-    def imagine_rollouts(self, max_rollouts=8, horizon=4, max_epistemic_std=1.25, rng_seed=29):
+    def imagine_rollouts(self, max_rollouts=16, horizon=6, max_epistemic_std=1.25, rng_seed=29):
         """Generate uncertainty-gated Dyna rollouts WITHOUT mutating _episodes or HypothesisEngine.n_eff."""
         if not self._ep_raw_sequences:
             return []

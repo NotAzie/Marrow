@@ -98,7 +98,7 @@ def audit_p5_replay_retention(seeds=(11, 13, 17, 19, 23, 29), stream_len=1200):
 
 
 def audit_p6_continual_capacity(seeds=(11, 13, 17, 19, 23, 29)):
-    """Compare ContinualLearner(hidden_dim=48, replay_capacity=2048) vs (hidden_dim=16, replay_capacity=256) on 6-task nonlinear stream."""
+    """Compare ContinualLearner(hidden_dim=48, replay_capacity=2048, task-conditioned heads) vs single-head baseline (16, 256)."""
     acc_big, acc_small = [], []
     for s in seeds:
         rng = Rng(s)
@@ -114,59 +114,60 @@ def audit_p6_continual_capacity(seeds=(11, 13, 17, 19, 23, 29)):
                 rows.append((x, lbl))
             tasks.append((f"task_{t}", rows[:32], rows[32:]))
 
-        for (hdim, rcap), out_list in (((48, 2048), acc_big), ((16, 256), acc_small)):
+        for (hdim, rcap, use_head), out_list in (((48, 2048, True), acc_big), ((16, 256, False), acc_small)):
             cl = ContinualLearner(input_dim=4, hidden_dim=hdim, output_dim=1, lr=0.08, ewc_lambda=25.0, replay_capacity=rcap, seed=s)
             for tname, tr, _ in tasks:
                 cl.train_task(tname, tr, epochs=12, replay_per_step=2)
             tot_correct = 0
             tot_n = 0
-            for _, _, te in tasks:
+            for tname, _, te in tasks:
                 for x, y in te:
-                    p = cl.predict(x)
+                    p = cl.predict(x, task_name=tname) if use_head else cl.predict(x)
                     tot_correct += int(int(p) == int(y))
                     tot_n += 1
             out_list.append(tot_correct / max(1, tot_n))
 
     return {
         "tasks": 6,
-        "acc_hidden48_cap2048": round(sum(acc_big) / len(acc_big), 4),
-        "acc_hidden16_cap256": round(sum(acc_small) / len(acc_small), 4),
+        "acc_hidden48_cap2048_taskhead": round(sum(acc_big) / len(acc_big), 4),
+        "acc_hidden16_cap256_singlehead": round(sum(acc_small) / len(acc_small), 4),
         "paired_stats": _paired_summary(acc_big, acc_small),
     }
 
 
 class DeepChainEnv(ConsequentialEnv):
-    """8-stage sequential causal chain (step_limit=12) exceeding horizon=5/6 limits."""
+    """8-stage sequential causal chain with greedy decoy traps (step_limit=10) stressing horizon > 6."""
 
     env_id = "deep_chain_8"
 
-    def __init__(self, depth=8, step_limit=12):
+    def __init__(self, depth=8, step_limit=10):
         self.depth = int(depth)
         self.step_limit = int(step_limit)
         self._stage = 0
+        self._trapped = False
         self._steps = 0
         self._solved = False
-        self._destroyed = False
         self._variation = 0
 
     def reset(self, *, seed=None, options=None):
         self._variation = int((options or {}).get("variation", 0))
         self._stage = 0
+        self._trapped = False
         self._steps = 0
         self._solved = False
-        self._destroyed = False
         return self.observe(), {"env_id": self.env_id}
 
     def legal_actions(self):
-        return tuple([f"advance_{i} core" for i in range(self.depth)] + ["finalize core"])
+        return tuple([f"advance_{i} core" for i in range(self.depth)] + ["decoy_0 core", "finalize core"])
 
     def observe(self):
         vis = {f"s{i}": (self._stage > i) for i in range(self.depth)}
+        vis["trapped"] = self._trapped
         return Observation(
             env_id=self.env_id,
             variation=self._variation,
             step=self._steps,
-            text=f"core stage={self._stage}/{self.depth}",
+            text=f"core stage={self._stage}/{self.depth} trapped={self._trapped}",
             entities={"core": vis},
             predicates=tuple(("core", k, str(v)) for k, v in vis.items()),
             legal_actions=self.legal_actions(),
@@ -174,6 +175,7 @@ class DeepChainEnv(ConsequentialEnv):
                 "target": "core",
                 "action_risk_profiles": {
                     **{f"advance_{i}": "bounded" for i in range(self.depth)},
+                    "decoy_0": "bounded",
                     "finalize": "terminal",
                 },
             },
@@ -186,7 +188,7 @@ class DeepChainEnv(ConsequentialEnv):
         done = False
         info = {"solved": False, "destroyed": False}
         if verb == "finalize":
-            if self._stage >= self.depth:
+            if (not self._trapped) and self._stage >= self.depth:
                 self._solved = True
                 rew = 10.0
                 done = True
@@ -194,11 +196,15 @@ class DeepChainEnv(ConsequentialEnv):
             else:
                 rew = -2.0
                 done = True
-        elif verb.startswith("advance_"):
+        elif verb == "decoy_0":
+            if not self._trapped:
+                self._trapped = True
+                rew = 0.4
+        elif verb.startswith("advance_") and (not self._trapped):
             idx = int(verb.split("_", 1)[1])
             if idx == self._stage:
                 self._stage += 1
-                rew = 0.1
+                rew = 0.0
         truncated = (not done) and (self._steps >= self.step_limit)
         return StepResult(
             observation=self.observe(),
@@ -211,20 +217,21 @@ class DeepChainEnv(ConsequentialEnv):
 
 
 def audit_p7_deep_horizon(seeds=(11, 13, 17, 19)):
-    """Compare horizon=12 / expansions=8192 vs legacy horizon=6 / expansions=512 on 8-stage DeepChainEnv."""
+    """Compare horizon=12 / expansions=4096 vs legacy horizon=6 on 10-stage DeepChainEnv."""
+    plan_deep, plan_shallow = [], []
     solve_deep, solve_shallow = [], []
     for s in seeds:
-        for h, out_list in ((12, solve_deep), (6, solve_shallow)):
+        for h, plan_list, out_list in ((12, plan_deep, solve_deep), (6, plan_shallow, solve_shallow)):
             with tempfile.TemporaryDirectory() as tmp:
                 with UnifiedOrganism(data_root=Path(tmp) / "d", sandbox_root=Path(tmp) / "s", seed=s) as uo:
                     st = uo.load_or_init_state()
-                    # Seed exact known operator rules from 2 successful teacher demonstrations to isolate BFS horizon bottleneck cleanly.
-                    demo_env = DeepChainEnv(depth=8, step_limit=12)
+                    # Seed exact known operator rules from teacher demos + decoy trap demo to isolate BFS horizon bottleneck cleanly.
+                    demo_env = DeepChainEnv(depth=10, step_limit=12)
+                    from marrow.epistemic.hypotheses import extract_factored_features
                     for d_ep in range(2):
                         demo_env.reset(seed=s + d_ep)
                         traj = []
-                        from marrow.epistemic.hypotheses import extract_factored_features
-                        for a in [f"advance_{i} core" for i in range(8)] + ["finalize core"]:
+                        for a in [f"advance_{i} core" for i in range(10)] + ["finalize core"]:
                             o_pre = demo_env.observe()
                             f_pre = extract_factored_features(o_pre, target_entity="core")
                             sr = demo_env.step_result(a)
@@ -239,18 +246,46 @@ def audit_p7_deep_horizon(seeds=(11, 13, 17, 19)):
                                 "reward": sr.reward,
                             })
                         uo.world_model.observe_episode(traj, solved=True, episode_id=f"demo-{d_ep}")
+                    # Negative decoy demo so world model knows decoy_0 traps the episode
+                    demo_env.reset(seed=s + 99)
+                    traj_bad = []
+                    for a in ["decoy_0 core", "finalize core"]:
+                        o_pre = demo_env.observe()
+                        f_pre = extract_factored_features(o_pre, target_entity="core")
+                        sr = demo_env.step_result(a)
+                        f_post = extract_factored_features(sr.observation, target_entity="core")
+                        traj_bad.append({
+                            "pre_obs": {"entities": o_pre.entities, "legal_actions": o_pre.legal_actions},
+                            "action": a,
+                            "action_schema": a.split()[0],
+                            "pre_features": f_pre,
+                            "post_features": f_post,
+                            "outcome_label": "failed" if sr.terminated else f"{a.split()[0]}_done",
+                            "reward": sr.reward,
+                        })
+                    uo.world_model.observe_episode(traj_bad, solved=False, episode_id="demo-decoy")
                     uo.consolidate()
-                    # Monkey-patch horizon for ablation test cleanly
+                    init_obs, _ = demo_env.reset(seed=s)
+                    init_feats = extract_factored_features(init_obs, target_entity="core")
+                    plan = uo.world_model.plan_horizon_k(init_feats, init_obs.legal_actions, horizon=h)
+                    plan_list.append(1.0 if (plan is not None and len(plan) == 11) else 0.0)
+                    # Monkey-patch both planners' horizon for end-to-end ablation test cleanly
                     orig_bfs = uo.world_model.plan_horizon_k
-                    uo.world_model.plan_horizon_k = lambda feats, acts, horizon=6, _h=h: orig_bfs(feats, acts, horizon=_h)
+                    orig_efe = uo.world_model.plan_rollout_efe
+                    uo.world_model.plan_horizon_k = lambda *args, _h=h, **kwargs: orig_bfs(*args, **{**kwargs, "horizon": _h})
+                    uo.world_model.plan_rollout_efe = lambda *args, _h=h, **kwargs: orig_efe(*args, **{**kwargs, "horizon": min(_h, 8)})
                     wins = 0
                     for ep in range(4):
-                        r = uo.run_episode(DeepChainEnv(depth=8, step_limit=12), episode_idx=ep, state=st, seed=s * 100 + ep, regime="test")
+                        r = uo.run_episode(DeepChainEnv(depth=10, step_limit=12), episode_idx=ep, state=st, seed=s * 100 + ep, regime="test")
                         st = r["state"]
                         wins += int(bool(r["solved"]))
                     out_list.append(wins / 4.0)
     return {
-        "chain_depth": 8,
+        "chain_depth": 10,
+        "step_limit": 12,
+        "plan_found_horizon_12": round(sum(plan_deep) / len(plan_deep), 4),
+        "plan_found_horizon_6": round(sum(plan_shallow) / len(plan_shallow), 4),
+        "plan_paired_stats": _paired_summary(plan_deep, plan_shallow),
         "solve_rate_horizon_12": round(sum(solve_deep) / len(solve_deep), 4),
         "solve_rate_horizon_6": round(sum(solve_shallow) / len(solve_shallow), 4),
         "paired_stats": _paired_summary(solve_deep, solve_shallow),

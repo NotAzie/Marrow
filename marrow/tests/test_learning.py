@@ -538,6 +538,30 @@ class TestPhase6AdversarialRegressions(unittest.TestCase):
         with self.assertRaises(ValueError):
             OnlineLinearLearner(2).load_state(st_lin)
 
+    def test_continual_learner_task_heads_and_balanced_replay_roundtrip(self):
+        cl = ContinualLearner(2, hidden_dim=16, output_dim=1, lr=0.1, ewc_lambda=25.0, replay_capacity=8, seed=17)
+        t1 = [([1.0, 1.0], 1), ([-1.0, -1.0], 1), ([1.0, -1.0], 0), ([-1.0, 1.0], 0)] * 3
+        t2 = [([1.0, 1.0], 0), ([-1.0, -1.0], 0), ([1.0, -1.0], 1), ([-1.0, 1.0], 1)] * 3
+        cl.train_task("xor_pos", t1, epochs=10, replay_per_step=1)
+        cl.train_task("xor_neg", t2, epochs=10, replay_per_step=1)
+
+        counts = {}
+        for item in cl.replay_buffer:
+            counts[item["task"]] = counts.get(item["task"], 0) + 1
+        self.assertGreater(counts.get("xor_pos", 0), 0)
+        self.assertGreater(counts.get("xor_neg", 0), 0)
+
+        rep = cl.forgetting_report({"xor_pos": 1.0, "xor_neg": 1.0}, {"xor_pos": t1[:4], "xor_neg": t2[:4]}, use_task_heads=True)
+        self.assertGreaterEqual(rep["per_task"]["xor_pos"]["current"]["accuracy"], 0.75)
+        self.assertGreaterEqual(rep["per_task"]["xor_neg"]["current"]["accuracy"], 0.75)
+
+        blob = cl.export_state()
+        cl2 = ContinualLearner(2, hidden_dim=16, output_dim=1)
+        cl2.load_state(blob)
+        self.assertEqual(set(cl2.task_heads.keys()), {"xor_pos", "xor_neg"})
+        self.assertEqual(cl2.predict([1.0, 1.0], task_name="xor_pos"), cl.predict([1.0, 1.0], task_name="xor_pos"))
+        self.assertEqual(cl2.predict([1.0, 1.0], task_name="xor_neg"), cl.predict([1.0, 1.0], task_name="xor_neg"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,7 @@ from marrow.representation.spaces import ConceptSpace, LatentSpace, SymbolicSpac
 class RepresentationCortex:
     """Closed-loop neuro-symbolic representation engine maintaining unified latent/VSA, graphical, episodic, and procedural structures."""
 
-    def __init__(self, latent_dim=6, vsa_dim=512, seed=17, max_traces=512):
+    def __init__(self, latent_dim=6, vsa_dim=512, seed=17, max_traces=4096):
         self.latent_dim = int(latent_dim)
         self.latent = LatentSpace(input_dim=12, latent_dim=self.latent_dim, lr=0.08)
         self.symbolic = SymbolicSpace(dim=int(vsa_dim), seed=int(seed))

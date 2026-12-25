@@ -89,7 +89,7 @@ class UnifiedActiveInferencePlanner:
         is_latent_domain = bool(world_model._is_latent_domain(legal_actions)) if world_model is not None else False
 
         if world_model is not None:
-            bfs_plan = world_model.plan_horizon_k(plan_feats, legal_actions, horizon=6)
+            bfs_plan = world_model.plan_horizon_k(plan_feats, legal_actions, horizon=12)
             if bfs_plan:
                 first_act = bfs_plan[0]
                 if is_learning:
@@ -121,7 +121,8 @@ class UnifiedActiveInferencePlanner:
                     efe_plan = world_model.plan_rollout_efe(
                         plan_feats,
                         legal_actions,
-                        horizon=5,
+                        horizon=8,
+                        beam_width=12,
                         is_learning=is_learning,
                         epistemic_scale=float(context.get("epistemic_scale", 1.0)),
                         risk_penalty=eff_risk_penalty,

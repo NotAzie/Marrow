@@ -37,20 +37,51 @@ class ContinualLearner:
         self.replay_buffer = []
         self.tasks_consolidated = []
         self.seen_count = 0
+        self.task_heads = {}
 
     def _add_reservoir(self, task_name, x, y):
         if self.replay_capacity == 0:
             return
         self.seen_count += 1
+        tname = str(task_name)
         y_copy = list(y) if isinstance(y, (list, tuple)) else y
-        item = {"task": str(task_name), "x": list(x), "y": y_copy}
+        item = {"task": tname, "x": list(x), "y": y_copy}
         if len(self.replay_buffer) < self.replay_capacity:
             self.replay_buffer.append(item)
+            return
+
+        # Task-balanced reservoir replacement so late tasks never evict all early-task exemplars.
+        by_task = {}
+        for idx, entry in enumerate(self.replay_buffer):
+            by_task.setdefault(entry["task"], []).append(idx)
+        n_tasks = len(by_task) + (0 if tname in by_task else 1)
+        target_quota = max(1, self.replay_capacity // max(1, n_tasks))
+        cur_indices = by_task.get(tname, [])
+        rng = Rng(self.seed + self.seen_count)
+        if len(cur_indices) < target_quota:
+            max_task = max(by_task.keys(), key=lambda k: (len(by_task[k]), k))
+            victim = rng.choice(by_task[max_task])
+            self.replay_buffer[victim] = item
         else:
-            rng = Rng(self.seed + self.seen_count)
-            j = rng.choice(list(range(self.seen_count)))
-            if j < self.replay_capacity:
-                self.replay_buffer[j] = item
+            j = rng.choice(list(range(len(cur_indices) + 1)))
+            if j < len(cur_indices):
+                self.replay_buffer[cur_indices[j]] = item
+
+    def _fit_task_head(self, task_name, samples, epochs=4):
+        head = self.task_heads.get(task_name)
+        if head is None:
+            head = OnlineLinearLearner(
+                self.hidden_dim,
+                self.output_dim,
+                task=self.task,
+                lr=max(0.05, self.lr),
+                l2=1e-4,
+                ewc_lambda=0.0,
+            )
+            self.task_heads[task_name] = head
+        encoded = [(self.net.encode_hidden(xv), yv) for xv, yv in samples]
+        for _ in range(max(1, epochs)):
+            head.fit_epoch(encoded)
 
     def train_task(self, task_name, samples, epochs=8, replay_per_step=1, consolidate=True):
         if not isinstance(task_name, str) or not task_name.strip():
@@ -69,14 +100,20 @@ class ContinualLearner:
             clean.append((xv, yv))
 
         rng = Rng(self.seed + len(self.tasks_consolidated) * 31)
+        replay_by_task = {}
+        for entry in self.replay_buffer:
+            replay_by_task.setdefault(entry["task"], []).append(entry)
+        replay_tasks = sorted(replay_by_task.keys())
+
         last_loss = 0.0
         for _ in range(ep):
             tot = 0.0
             for xv, yv in clean:
                 tot += self.net.step(xv, yv, lr=self.lr, ewc_lambda=self.ewc_lambda)
-                if rep_k > 0 and self.replay_buffer:
-                    for _ in range(min(rep_k, len(self.replay_buffer))):
-                        re = rng.choice(self.replay_buffer)
+                if rep_k > 0 and replay_tasks:
+                    for r_i in range(rep_k):
+                        rt = replay_tasks[(r_i + int(rng.float(0.0, len(replay_tasks)))) % len(replay_tasks)]
+                        re = rng.choice(replay_by_task[rt])
                         tot += self.net.step(re["x"], re["y"], lr=self.lr, ewc_lambda=self.ewc_lambda)
             last_loss = tot / float(len(clean))
 
@@ -86,23 +123,40 @@ class ContinualLearner:
             self.net.consolidate_fisher(clean)
         if task_name not in self.tasks_consolidated:
             self.tasks_consolidated.append(task_name)
+
+        self._fit_task_head(task_name, clean, epochs=max(4, ep))
+        if self.replay_buffer:
+            refreshed = {}
+            for entry in self.replay_buffer:
+                if entry["task"] != task_name and entry["task"] in self.task_heads:
+                    refreshed.setdefault(entry["task"], []).append((entry["x"], entry["y"]))
+            for prev_task, prev_samples in refreshed.items():
+                self._fit_task_head(prev_task, prev_samples, epochs=2)
+
         return {"task": task_name, "loss": last_loss, "replay_size": len(self.replay_buffer)}
 
-    def predict(self, x):
+    def predict(self, x, task_name=None):
+        if task_name is not None and task_name in self.task_heads:
+            return self.task_heads[task_name].predict(self.net.encode_hidden(x))
         return self.net.predict(x)
 
-    def predict_proba(self, x):
+    def predict_proba(self, x, task_name=None):
+        if task_name is not None and task_name in self.task_heads:
+            return self.task_heads[task_name].predict_proba(self.net.encode_hidden(x))
         return self.net.predict_proba(x)
 
-    def evaluate(self, samples):
+    def evaluate(self, samples, task_name=None):
+        if task_name is not None and task_name in self.task_heads:
+            encoded = [(self.net.encode_hidden(xv), yv) for xv, yv in samples]
+            return self.task_heads[task_name].evaluate(encoded)
         return self.net.evaluate(samples)
 
-    def forgetting_report(self, baseline_scores, eval_suites):
+    def forgetting_report(self, baseline_scores, eval_suites, use_task_heads=False):
         """Measure backward retention and forgetting delta across all consolidated tasks."""
         per_task = {}
         drops = []
         for tname, samples in eval_suites.items():
-            ev = self.evaluate(samples)
+            ev = self.evaluate(samples, task_name=(tname if use_task_heads else None))
             base = baseline_scores.get(tname)
             cur = ev.get("accuracy", -ev["loss"])
             drop = (base - cur) if base is not None else 0.0
@@ -134,6 +188,7 @@ class ContinualLearner:
                 }
                 for r in self.replay_buffer
             ],
+            "task_heads": {str(k): h.export_state() for k, h in self.task_heads.items()},
             "net": self.net.export_state(),
         }
 
@@ -162,6 +217,17 @@ class ContinualLearner:
             yv = _validate_target(item["y"], net.task, net.output_dim)
             rb.append({"task": str(item.get("task", "default")), "x": xv, "y": list(yv) if isinstance(yv, list) else yv})
 
+        raw_heads = data.get("task_heads", {})
+        if not isinstance(raw_heads, dict):
+            raise ValueError("task_heads must be a dict")
+        heads = {}
+        for tname, hstate in raw_heads.items():
+            head = OnlineLinearLearner(net.hidden_dim, net.output_dim, task=net.task)
+            head.load_state(hstate)
+            if head.input_dim != net.hidden_dim or head.output_dim != net.output_dim or head.task != net.task:
+                raise ValueError("Incompatible task head dimensions in ContinualLearner state")
+            heads[str(tname)] = head
+
         self.input_dim = net.input_dim
         self.hidden_dim = net.hidden_dim
         self.output_dim = net.output_dim
@@ -173,6 +239,7 @@ class ContinualLearner:
         self.tasks_consolidated = tasks
         self.seen_count = seen
         self.replay_buffer = rb[:rep_cap] if rep_cap > 0 else []
+        self.task_heads = heads
         self.net = net
 
 

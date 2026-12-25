@@ -206,8 +206,8 @@ class UnifiedOrganism:
             reconciliation_authorizer=reconciliation_authorizer,
             db_path=db_path,
         )
-        self.kernel.rep = RepresentationCortex(latent_dim=self.latent_dim, vsa_dim=256, seed=self.seed)
-        self.kernel.mem = MemoryCortex(working_capacity=6, vsa_dim=64, seed=self.seed)
+        self.kernel.rep = RepresentationCortex(latent_dim=self.latent_dim, vsa_dim=512, seed=self.seed)
+        self.kernel.mem = MemoryCortex(working_capacity=12, vsa_dim=512, seed=self.seed)
         self.kernel.learner = LearningCortex(obs_dim=self.obs_dim, latent_dim=self.latent_dim, n_actions=self.n_actions, n_clusters=4, seed=self.seed)
         self.world_model = UnifiedWorldModel(mdl_kappa=0.75, min_interventions=3)
         self.planner = UnifiedActiveInferencePlanner(epistemic_weight=60.0, shrinkage_c=0.12, risk_penalty=150.0, seed=self.seed)
@@ -253,8 +253,8 @@ class UnifiedOrganism:
     def load_or_init_state(self):
         """Restore cortices, world model, causal graph, trust calibration, and state from durable store."""
         st = self.kernel.load_or_init_state(default_drives={"curiosity": 0.45, "safety": 0.25, "energy": 0.35})
-        self.kernel.rep = RepresentationCortex(latent_dim=self.latent_dim, vsa_dim=256, seed=self.seed)
-        self.kernel.mem = MemoryCortex(working_capacity=6, vsa_dim=64, seed=self.seed)
+        self.kernel.rep = RepresentationCortex(latent_dim=self.latent_dim, vsa_dim=512, seed=self.seed)
+        self.kernel.mem = MemoryCortex(working_capacity=12, vsa_dim=512, seed=self.seed)
         self.kernel.learner = LearningCortex(obs_dim=self.obs_dim, latent_dim=self.latent_dim, n_actions=self.n_actions, n_clusters=4, seed=self.seed)
         if isinstance(st.self_model.get("cortex_state"), dict):
             self.kernel.cortex = PerceptualCortex.from_state(
@@ -1014,10 +1014,10 @@ class UnifiedOrganism:
                 reach_radius=self.kernel.cortex.affordances.reach_radius,
                 safe_clearance=self.kernel.cortex.affordances.safe_clearance,
             )
-            rc = RepresentationCortex(latent_dim=self.latent_dim, vsa_dim=256, seed=self.seed)
+            rc = RepresentationCortex(latent_dim=self.latent_dim, vsa_dim=512, seed=self.seed)
             if isinstance(cur_st.self_model.get("rep_state"), dict):
                 rc.load_state(cur_st.self_model["rep_state"])
-            mem = MemoryCortex(working_capacity=6, vsa_dim=64, seed=self.seed)
+            mem = MemoryCortex(working_capacity=12, vsa_dim=512, seed=self.seed)
             if isinstance(cur_st.self_model.get("memory_state"), dict):
                 mem.load_state(cur_st.self_model["memory_state"])
             lrn = LearningCortex(obs_dim=self.obs_dim, latent_dim=self.latent_dim, n_actions=self.n_actions, n_clusters=4, seed=self.seed)
@@ -1621,14 +1621,14 @@ class UnifiedOrganism:
                     confidence=min(0.95, 0.60 + 0.30 * min(1.0, abs(ate))),
                 )
         imagined_sleep = self._apply_dyna_imagination(
-            max_rollouts=8,
-            horizon=4,
+            max_rollouts=6,
+            horizon=3,
             rng_seed=self.seed + mem_tick + 7,
             tick=mem_tick,
             use_memory=True,
         )
         if any(r.get("kind") == "episodic" for r in mem.records.values()):
-            mem.consolidate_sleep(current_tick=mem_tick, batch_size=24, min_support=2)
+            mem.consolidate_sleep(current_tick=mem_tick, batch_size=64, min_support=2)
         self._consolidated = True
         self._persist_epistemic_store()
         self.commit_state(st)
