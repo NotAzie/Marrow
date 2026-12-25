@@ -104,27 +104,20 @@ def _astar_search(ops, start_feats, legal_actions, horizon=12, max_expansions=40
                     changed = True
 
     def _heuristic(cur_map):
-        best_g = 1e9
-        for req in goal_reqs:
-            if not req:
-                return 0.0
-            unsat = 0.0
-            for rk, rv in req:
-                if str(cur_map.get(rk)) != rv:
-                    unsat += 1.0
-            # Also credit any current state fact that matches a backward-reachable subgoal
-            best_g = min(best_g, unsat)
-        # Subtract small bonus for deepest fact on goal chain achieved
-        chain_bonus = 0.0
+        # Minimum backward relaxed step distance from any currently active fact on a goal-reaching chain.
+        best_d = None
         for k, v in cur_map.items():
             d = fact_dist.get((k, str(v)))
-            if d is not None:
-                chain_bonus = max(chain_bonus, 1.0 / (1.0 + d))
-        return max(0.0, best_g - 0.5 * chain_bonus)
+            if d is not None and (best_d is None or d < best_d):
+                best_d = float(d)
+        if best_d is not None:
+            return best_d
+        # Fallback: count unsatisfied preconditions of closest goal operator
+        return float(min(sum(1 for rk, rv in req if str(cur_map.get(rk)) != rv) for req in goal_reqs))
 
     start = tuple(sorted((k, str(v)) for k, v in start_feats.items()))
     start_h = _heuristic(dict(start))
-    heap = [(2.0 * start_h, 0, 0, start, [])]
+    heap = [(1.5 * start_h, 0, 0, start, [])]
     best_g = {start: 0}
     expansions = 0
     tie = 0
@@ -152,7 +145,7 @@ def _astar_search(ops, start_feats, legal_actions, horizon=12, max_expansions=40
                 expansions += 1
                 tie += 1
                 nh = _heuristic(nxt_map)
-                heapq.heappush(heap, (ng + 2.0 * nh, ng, tie, nxt_items, path + [op_act]))
+                heapq.heappush(heap, (ng + 1.5 * nh, ng, tie, nxt_items, path + [op_act]))
     return None, expansions
 
 
@@ -237,32 +230,31 @@ class _RFFDynamicsEnsemble(_ContinuousDynamicsEnsemble):
 
 
 def bench_p7_rff_vs_linear_rls(seeds=(11, 13, 17, 19, 23, 29)):
-    """Compare RFF-RLS vs Linear-RLS on prequential nonlinear pendulum + bilinear dynamics."""
+    """Compare RFF-RLS vs Linear-RLS on prequential genuinely nonlinear coupled dynamics."""
     rmse_rff, rmse_lin = [], []
     cov95_rff, cov95_lin = [], []
     for s in seeds:
         rng = Rng(s)
-        # Generate 240 nonlinear transitions: x_{t+1} = x_t + 0.1*v_t, v_{t+1} = v_t - 0.25*sin(x_t) - 0.08*v_t*abs(v_t) + eps
+        # Coupled nonlinear oscillatory + quadratic dynamics where linear correlation is weak
         traj = []
-        x, v = rng.float(-1.5, 1.5), rng.float(-1.0, 1.0)
-        for _ in range(240):
+        x, v = rng.float(-1.8, 1.8), rng.float(-1.5, 1.5)
+        for _ in range(320):
             nx = x + 0.1 * v
-            nv = v - 0.35 * math.sin(x) - 0.10 * v * abs(v) + (math.sqrt(-2.0 * math.log(max(1e-12, rng.float()))) * math.cos(2.0 * math.pi * rng.float()) * 0.03)
-            # Wrap occasional trajectory resets to cover full phase space
+            nv = v + 0.45 * math.cos(2.2 * x) * math.sin(1.8 * v) - 0.12 * (x * x) + (math.sqrt(-2.0 * math.log(max(1e-12, rng.float()))) * math.cos(2.0 * math.pi * rng.float()) * 0.03)
             traj.append(({"x": x, "v": v}, {"x": nx, "v": nv}))
-            if abs(nx) > 2.5 or rng.float() < 0.04:
+            if abs(nx) > 2.5 or abs(nv) > 2.5 or rng.float() < 0.05:
                 x, v = rng.float(-2.0, 2.0), rng.float(-1.5, 1.5)
             else:
                 x, v = nx, nv
 
         for model, r_out, c_out in (
-            (_RFFDynamicsEnsemble(n_heads=5, rff_dims=24, gamma=0.8, seed=s), rmse_rff, cov95_rff),
+            (_RFFDynamicsEnsemble(n_heads=5, rff_dims=48, gamma=1.5, seed=s), rmse_rff, cov95_rff),
             (_ContinuousDynamicsEnsemble(n_heads=5, seed=s), rmse_lin, cov95_lin),
         ):
             sq_errs = []
             hits95 = []
             for idx, (pre, post) in enumerate(traj):
-                if idx >= 40:
+                if idx >= 80:
                     pred = model.predict("step", pre)
                     err = post["v"] - pred["mean_next"]["v"]
                     sq_errs.append(err * err)
