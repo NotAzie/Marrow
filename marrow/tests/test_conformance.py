@@ -218,6 +218,7 @@ SIGNATURES = {
         "BOCPDTrustEngine": ("prior_prob", "trust_alpha", "trust_beta", "hazard", "max_run_length"),
         "RegimeSwitchingTrustEngine": ("prior_prob", "switch_prior", "drift_gamma"),
         "HybridTrustEngine": ("prior_prob", "hmm_switch_prior", "bocpd_hazard", "model_stickiness"),
+        "MinimaxTrustEngine": ("prior_prob", "eta", "gamma", "decay", "seed"),
         "LazyBeliefEvaluator": ("prior_prob",),
     },
     "epistemic/planner.py": {

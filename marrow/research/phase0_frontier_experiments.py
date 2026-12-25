@@ -19,6 +19,7 @@ from marrow.epistemic.beliefs_v2 import (
     BOCPDTrustEngine,
     BayesianBeliefEngine,
     HybridTrustEngine,
+    MinimaxTrustEngine,
     RegimeSwitchingTrustEngine,
 )
 from marrow.epistemic.organism import CognitiveOrganism
@@ -129,6 +130,7 @@ def experiment_f2_strategic_social_adversary(seeds=(20261203, 20261204, 20261205
             ("bocpd", lambda: BOCPDTrustEngine(hazard=0.08, max_run_length=48)),
             ("sticky_hmm", lambda: RegimeSwitchingTrustEngine(switch_prior=0.10)),
             ("bma_hybrid", lambda: HybridTrustEngine()),
+            ("minimax_exp3", lambda: MinimaxTrustEngine()),
         ):
             per_seed = []
             for s in seeds:

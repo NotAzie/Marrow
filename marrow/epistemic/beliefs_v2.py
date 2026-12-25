@@ -3,6 +3,8 @@
 import math
 from collections import defaultdict
 
+from marrow.core.rng import Rng
+
 
 class BayesianBeliefEngine:
     """Jointly tracks claim credence and source reliability (H3a)."""
@@ -643,3 +645,96 @@ class HybridTrustEngine(AdaptiveTrustEngine):
             self._hmm.load_state(state["hmm_state"])
         if "bocpd_state" in state:
             self._bocpd.load_state(state["bocpd_state"])
+
+
+class MinimaxTrustEngine(AdaptiveTrustEngine):
+    """Non-stationary Discounted Hedge / EXP3.S randomized trust engine defeating feedback-reactive adversaries."""
+
+    _EXPERTS = (0.85, 0.50, 0.15)
+
+    def __init__(self, prior_prob=0.5, eta=1.4, gamma=0.18, decay=0.90, seed=17):
+        super().__init__(prior_prob=prior_prob)
+        self.eta = float(eta)
+        self.gamma = float(gamma)
+        self.decay = float(decay)
+        self.seed = int(seed)
+        self._rng = Rng(self.seed)
+        self._hedge = {}  # source_id -> {"log_w": [0.0, 0.0, 0.0], "round_theta": 0.50}
+
+    def _ensure_hedge(self, source_id):
+        self._ensure_source(source_id)
+        if source_id not in self._hedge:
+            self._hedge[source_id] = {"log_w": [0.0, 0.0, 0.0], "round_theta": 0.50}
+        return self._hedge[source_id]
+
+    def _probs(self, log_w):
+        mx = max(log_w)
+        exps = [math.exp(max(-30.0, min(30.0, lw - mx))) for lw in log_w]
+        s = sum(exps) or 1.0
+        k = len(self._EXPERTS)
+        return [(1.0 - self.gamma) * (e / s) + (self.gamma / k) for e in exps]
+
+    def record_claim(self, prop_id, source_id, claimed_bool, tick=None):
+        super().record_claim(prop_id, source_id, claimed_bool, tick=tick)
+        rec = self._ensure_hedge(source_id)
+        probs = self._probs(rec["log_w"])
+        rec["round_theta"] = self._rng.weighted(list(self._EXPERTS), probs)
+
+    def source_reliability(self, source_id):
+        rec = self._ensure_hedge(source_id)
+        return min(0.98, max(0.02, float(rec["round_theta"])))
+
+    def verify_against_reality(self, prop_id, true_bool):
+        if not isinstance(prop_id, str) or not prop_id.strip():
+            raise ValueError("prop_id must be non-empty")
+        if not isinstance(true_bool, bool):
+            raise ValueError("true_bool must be bool")
+
+        pred = self.posterior(prop_id)
+        if prop_id not in self._verified:
+            self._preq_predictions.append((pred, true_bool))
+            self._verified[prop_id] = true_bool
+            claims = self._claims.get(prop_id, {})
+            self._update_pair_joint(claims, true_bool)
+            for sid, claimed in claims.items():
+                src = self._ensure_source(sid)
+                rec = self._ensure_hedge(sid)
+                match = claimed == true_bool
+                target = 1.0 if match else 0.0
+                for idx, th in enumerate(self._EXPERTS):
+                    loss = (th - target) ** 2
+                    rec["log_w"][idx] = self.decay * rec["log_w"][idx] - self.eta * loss
+                # Re-center log-weights and sample next round's randomized trust prior
+                mx = max(rec["log_w"])
+                rec["log_w"] = [lw - mx for lw in rec["log_w"]]
+                probs = self._probs(rec["log_w"])
+                rec["round_theta"] = self._rng.weighted(list(self._EXPERTS), probs)
+                src["alpha"] = 1.0 + 10.0 * rec["round_theta"]
+                src["beta"] = 1.0 + 10.0 * (1.0 - rec["round_theta"])
+                if match:
+                    src["claims_verified"] += 1
+                else:
+                    src["claims_falsified"] += 1
+        return {
+            "prop_id": prop_id,
+            "predicted_prob": pred,
+            "actual": true_bool,
+            "brier": (pred - float(true_bool)) ** 2,
+        }
+
+    def export_state(self):
+        base = super().export_state()
+        base["hedge"] = {
+            sid: {"log_w": list(rec["log_w"]), "round_theta": float(rec["round_theta"])}
+            for sid, rec in self._hedge.items()
+        }
+        return base
+
+    def load_state(self, state):
+        super().load_state(state)
+        self._hedge = {}
+        for sid, rec in state.get("hedge", {}).items():
+            self._hedge[sid] = {
+                "log_w": [float(v) for v in rec["log_w"]],
+                "round_theta": float(rec["round_theta"]),
+            }

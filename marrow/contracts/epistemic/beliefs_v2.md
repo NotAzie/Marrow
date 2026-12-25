@@ -8,6 +8,7 @@
 - `BOCPDTrustEngine(prior_prob=0.5, trust_alpha=1.0, trust_beta=1.0, hazard=0.06, max_run_length=48)` (Bayesian Online Change-Point Detection run-length mixture + Phi collusion attenuation)
 - `RegimeSwitchingTrustEngine(prior_prob=0.5, switch_prior=0.10, drift_gamma=0.88)` (Sticky 3-regime HMM with online transition adaptation + Phi collusion weighting)
 - `HybridTrustEngine(prior_prob=0.5, hmm_switch_prior=0.10, bocpd_hazard=0.08, model_stickiness=0.98)` (Sticky Bayesian Model Averaging over Sticky-HMM and BOCPD)
+- `MinimaxTrustEngine(prior_prob=0.5, eta=1.4, gamma=0.18, decay=0.90, seed=17)` (Non-stationary Discounted Hedge / EXP3.S randomized trust engine for feedback-reactive adversaries)
 - `LazyBeliefEvaluator(prior_prob=0.5)` with `evaluate(claims_history, reality_history, target_prop_id, target_claims)`
 
 **Inputs:** Proposition IDs, non-empty source IDs, boolean claims, physical likelihoods, and boolean ground-truth outcomes.
